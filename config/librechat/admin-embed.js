@@ -7,11 +7,67 @@
   var API_BASE = 'http://' + (window.location.hostname || 'localhost') + ':8005';
   var GUEST_TABS = ['people', 'locations', 'documents', 'test'];
 
-  var TRASH_SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/></svg>';
-  var TRASH_LG_SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/></svg>';
-  var DOTS_SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="5" r="1.2" fill="currentColor"/><circle cx="12" cy="12" r="1.2" fill="currentColor"/><circle cx="12" cy="19" r="1.2" fill="currentColor"/></svg>';
-  var EDIT_SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>';
-  var EYE_SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/></svg>';
+  function rfSvg(d, size) {
+    var s = size || 14;
+    return '<svg xmlns="http://www.w3.org/2000/svg" width="' + s + '" height="' + s + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + d + '</svg>';
+  }
+  var TRASH_SVG = rfSvg('<path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/>', 14);
+  var TRASH_LG_SVG = rfSvg('<path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/>', 20);
+  var DOTS_SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="5" r="1.2" fill="currentColor"/><circle cx="12" cy="12" r="1.2" fill="currentColor"/><circle cx="12" cy="19" r="1.2" fill="currentColor"/></svg>';
+  var EDIT_SVG = rfSvg('<path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/>', 14);
+  var EYE_SVG = rfSvg('<path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/>', 14);
+  var RF_ICONS = {
+    shield: rfSvg('<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>', 15),
+    shieldSm: rfSvg('<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>', 14),
+    eye: EYE_SVG,
+    lock: rfSvg('<rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>', 14),
+    refresh: rfSvg('<path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/>', 14),
+    logOut: rfSvg('<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/>', 14),
+    close: rfSvg('<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>', 14),
+    clipboard: rfSvg('<rect width="8" height="4" x="8" y="2" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/>', 14),
+    users: rfSvg('<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>', 14),
+    userLg: rfSvg('<path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>', 24),
+    userSm: rfSvg('<path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>', 16),
+    mapPin: rfSvg('<path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/>', 14),
+    mapPinLg: rfSvg('<path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/>', 24),
+    folder: rfSvg('<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>', 14),
+    folderPlus: rfSvg('<path d="M12 10v6"/><path d="M9 13h6"/><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>', 14),
+    fileText: rfSvg('<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/>', 14),
+    fileTextLg: rfSvg('<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/>', 24),
+    trendingUp: rfSvg('<polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/>', 14),
+    activity: rfSvg('<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>', 14),
+    search: rfSvg('<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>', 14),
+    tag: rfSvg('<path d="M12 2H2v10l9.29 9.29c.94.94 2.48.94 3.42 0l6.58-6.58c.94-.94.94-2.48 0-3.42L12 2Z"/><path d="M7 7h.01"/>', 14),
+    sliders: rfSvg('<line x1="4" x2="4" y1="21" y2="14"/><line x1="4" x2="4" y1="10" y2="3"/><line x1="12" x2="12" y1="21" y2="12"/><line x1="12" x2="12" y1="8" y2="3"/><line x1="20" x2="20" y1="21" y2="16"/><line x1="20" x2="20" y1="12" y2="3"/><line x1="2" x2="6" y1="14" y2="14"/><line x1="10" x2="14" y1="8" y2="8"/><line x1="18" x2="22" y1="16" y2="16"/>', 14),
+    plus: rfSvg('<path d="M12 5v14"/><path d="M5 12h14"/>', 14),
+    check: rfSvg('<polyline points="20 6 9 17 4 12"/>', 14),
+    checkCircle: rfSvg('<path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/>', 26),
+    alertTriangle: rfSvg('<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>', 15),
+    upload: rfSvg('<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>', 14),
+    uploadLg: rfSvg('<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>', 24),
+    download: rfSvg('<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>', 14),
+    clock: rfSvg('<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>', 14),
+    database: rfSvg('<ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/>', 14),
+    sparkles: rfSvg('<path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"/>', 14),
+    externalLink: rfSvg('<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>', 13),
+    image: rfSvg('<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/>', 14),
+    hardDrive: rfSvg('<line x1="22" x2="2" y1="12" y2="12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>', 14),
+    scan: rfSvg('<path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/>', 14),
+    globe: rfSvg('<circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>', 14)
+  };
+
+  function fmtInlineCode(text) {
+    return esc(text).replace(/`([^`]+)`/g, '<code class="rf-inline-code">$1</code>');
+  }
+  function fmtHealthStatus(st) {
+    var s = String(st || 'CHECKING').toUpperCase();
+    if (s === 'CRITICAL_OVERLOAD') return 'Critical Overload';
+    if (s === 'WARNING') return 'Warning';
+    if (s === 'HEALTHY') return 'Healthy';
+    if (s === 'VERIFIED_INTACT') return 'Verified Intact';
+    if (s === 'CHECKING') return 'Checking';
+    return s.toLowerCase().replace(/_/g, ' ').replace(/\b\w/g, function (c) { return c.toUpperCase(); });
+  }
 
   var state = {
     open: false,
@@ -332,6 +388,7 @@
     if (!stage) {
       stage = document.createElement('div');
       stage.id = STAGE_ID;
+      stage.className = 'arkib-portal';
       stage.setAttribute('role', 'region');
       stage.setAttribute('aria-label', 'Admin Portal');
       stage.style.display = 'none';
@@ -640,16 +697,16 @@
     if (!guestMode && !state.authed) {
       stage.innerHTML =
         '<div class="rf-login-wrap"><div class="rf-login-card">' +
-        '<span class="rf-pill">🛡️ ARKIBVISION · ADMIN PORTAL</span>' +
+        '<span class="rf-pill">' + RF_ICONS.shieldSm + '<span>ArkibVision · Admin Portal</span></span>' +
         '<h2>Sign in to Admin Portal</h2>' +
         '<p>Manage approvals, enrolled people, archival locations, documents, file integrity, and system health right inside LibreChat.</p>' +
         '<form id="rf-login-form" novalidate>' +
         '<div class="rf-field arkib-field" style="margin-bottom:14px"><label class="arkib-label" for="rf-u">Username</label><input class="rf-input arkib-input" id="rf-u" placeholder="Enter username" autocomplete="username" required/></div>' +
         '<div class="rf-field arkib-field" style="margin-bottom:18px"><label class="arkib-label" for="rf-p">Password</label><input class="rf-input arkib-input" id="rf-p" type="password" placeholder="Enter password" autocomplete="current-password" required/></div>' +
-        '<button type="submit" class="rf-btn rf-btn-primary" style="width:100%;padding:10px">Sign in</button>' +
+        '<button type="submit" class="rf-btn rf-btn-primary" style="width:100%;height:40px">Sign in</button>' +
         '</form>' +
         '<div class="rf-login-guest-sep"><span>or browse without signing in</span></div>' +
-        '<button type="button" class="rf-btn rf-btn-guest" id="rf-login-guest-btn" style="width:100%;padding:10px;justify-content:center">👁️ Open Guest Portal (Read-Only)</button>' +
+        '<button type="button" class="rf-btn rf-btn-guest" id="rf-login-guest-btn" style="width:100%;height:40px;justify-content:center">' + RF_ICONS.eye + '<span>Open Guest Portal (Read-Only)</span></button>' +
         '</div></div>';
       var guestJump = document.getElementById('rf-login-guest-btn');
       if (guestJump) guestJump.addEventListener('click', function () { openGuest(); });
@@ -701,49 +758,49 @@
       ? ((auditSnap.rule_alerts ? auditSnap.rule_alerts.length : 0) + (auditSnap.statistical_outliers ? auditSnap.statistical_outliers.length : 0))
       : 0;
     var tabs = guestMode ? [
-      { id: 'people', label: '👥 People', count: state.profiles.length },
-      { id: 'locations', label: '📍 Locations', count: state.locations.length },
-      { id: 'documents', label: '📁 Documents', count: state.documents.length },
-      { id: 'test', label: '🔍 Test Face' }
+      { id: 'people', label: 'People', icon: RF_ICONS.users, count: state.profiles.length },
+      { id: 'locations', label: 'Locations', icon: RF_ICONS.mapPin, count: state.locations.length },
+      { id: 'documents', label: 'Documents', icon: RF_ICONS.fileText, count: state.documents.length },
+      { id: 'test', label: 'Test Face', icon: RF_ICONS.scan }
     ] : [
-      { id: 'approvals', label: '📋 Approvals', count: pendingCnt },
-      { id: 'people', label: '👥 People', count: state.profiles.length },
-      { id: 'locations', label: '📍 Locations', count: state.locations.length },
-      { id: 'documents', label: '📁 Documents', count: state.documents.length },
-      { id: 'insights', label: '📈 User Insights' },
-      { id: 'audit', label: '🛡️ Audit & Changes', count: auditAlertsCnt > 0 ? auditAlertsCnt : undefined },
-      { id: 'system', label: '📊 System & Lab' },
-      { id: 'test', label: '🔍 Test Face' }
+      { id: 'approvals', label: 'Approvals', icon: RF_ICONS.clipboard, count: pendingCnt },
+      { id: 'people', label: 'People', icon: RF_ICONS.users, count: state.profiles.length },
+      { id: 'locations', label: 'Locations', icon: RF_ICONS.mapPin, count: state.locations.length },
+      { id: 'documents', label: 'Documents', icon: RF_ICONS.fileText, count: state.documents.length },
+      { id: 'insights', label: 'Insights', icon: RF_ICONS.trendingUp },
+      { id: 'audit', label: 'Audit', icon: RF_ICONS.shieldSm, count: auditAlertsCnt > 0 ? auditAlertsCnt : undefined },
+      { id: 'system', label: 'System & Lab', icon: RF_ICONS.activity },
+      { id: 'test', label: 'Test Face', icon: RF_ICONS.scan }
     ];
 
     var brandHtml = guestMode
-      ? '<div class="rf-brand"><span>👁️ Guest Portal</span><span class="rf-pill rf-pill-guest">READ-ONLY</span></div>'
-      : '<div class="rf-brand"><span>🛡️ Admin Portal</span><span class="rf-pill">LOCAL AI</span></div>';
+      ? '<div class="rf-brand">' + RF_ICONS.eye + '<span>Guest Portal</span><span class="rf-pill rf-pill-guest"><span class="rf-status-dot"></span><span>Read-Only</span></span></div>'
+      : '<div class="rf-brand">' + RF_ICONS.shield + '<span>Admin Portal</span><span class="rf-pill"><span class="rf-status-dot"></span><span>Local AI</span></span></div>';
 
     var actionsHtml = guestMode
       ? '<div class="rf-header-actions">' +
-        '<button type="button" class="rf-btn rf-btn-sm" id="rf-refresh-btn">↻ Refresh</button>' +
-        '<button type="button" class="rf-btn rf-btn-sm" id="rf-guest-close-btn">✕ Close</button>' +
+        '<button type="button" class="rf-ghost-btn" id="rf-refresh-btn">' + RF_ICONS.refresh + '<span>Refresh</span></button>' +
+        '<button type="button" class="rf-ghost-btn" id="rf-guest-close-btn">' + RF_ICONS.close + '<span>Close</span></button>' +
         '</div>'
       : '<div class="rf-header-actions">' +
-        '<button type="button" class="rf-btn rf-btn-sm" id="rf-refresh-btn">↻ Refresh</button>' +
-        '<button type="button" class="rf-btn rf-btn-sm" id="rf-logout-btn">↪ Log out</button>' +
+        '<button type="button" class="rf-ghost-btn" id="rf-refresh-btn">' + RF_ICONS.refresh + '<span>Refresh</span></button>' +
+        '<button type="button" class="rf-ghost-btn" id="rf-logout-btn">' + RF_ICONS.logOut + '<span>Log out</span></button>' +
         '</div>';
 
     var guestBannerHtml = guestMode
-      ? '<div class="rf-guest-banner"><span>👁️ <b>Guest Read-Only View</b> — Browse enrolled people, archival locations, digitized documents, and test face recognition. Editing, creating, deleting, and enrolling are restricted to Administrators.</span></div>'
+      ? '<div class="rf-guest-banner">' + RF_ICONS.lock + '<span><strong>Guest Read-Only View</strong> — Browse enrolled people, archival locations, digitized documents, and test face recognition. Editing and enrollment require Admin access.</span></div>'
       : '';
 
     stage.innerHTML =
       '<div class="rf-shell' + (guestMode ? ' rf-shell-guest' : '') + '">' +
       '<header class="rf-header">' +
       brandHtml +
-      '<nav class="rf-tabs">' +
+      '<nav class="rf-tabs" role="tablist" aria-label="Portal Navigation">' +
       tabs.map(function (t) {
         var cntHtml = typeof t.count === 'number'
           ? '<span class="rf-tab-count"' + (t.id === 'approvals' ? ' id="rf-pending-badge"' : '') + '>' + t.count + '</span>'
           : '';
-        return '<button type="button" class="rf-tab' + (state.tab === t.id ? ' active' : '') + '" data-rf-tab="' + t.id + '">' + t.label + cntHtml + '</button>';
+        return '<button type="button" role="tab" aria-selected="' + (state.tab === t.id ? 'true' : 'false') + '" class="rf-tab' + (state.tab === t.id ? ' active' : '') + '" data-rf-tab="' + t.id + '">' + t.icon + '<span>' + t.label + '</span>' + cntHtml + '</button>';
       }).join('') +
       '</nav>' +
       actionsHtml +
@@ -826,38 +883,43 @@
 
     body.innerHTML =
       '<div class="rf-section-head"><div><h2>Requests Awaiting Approval</h2><p>Review guest enrollment, profile update, and Jawi OCR correction requests before committing them to the trusted archive.</p></div></div>' +
-      '<div class="rf-stats">' +
-      '<div class="rf-stat"><strong>' + pending.length + '</strong><span>Waiting for review</span></div>' +
-      '<div class="rf-stat"><strong>' + enrollCnt + '</strong><span>New enrollments</span></div>' +
-      '<div class="rf-stat"><strong>' + updateCnt + '</strong><span>Profile updates</span></div>' +
-      '<div class="rf-stat"><strong>' + ocrCnt + '</strong><span>OCR corrections</span></div>' +
+      '<div class="rf-stat-strip">' +
+      '<div class="rf-stat-cell"><span>Waiting for review</span><strong>' + pending.length + '</strong></div>' +
+      '<div class="rf-stat-cell"><span>New enrollments</span><strong>' + enrollCnt + '</strong></div>' +
+      '<div class="rf-stat-cell"><span>Profile updates</span><strong>' + updateCnt + '</strong></div>' +
+      '<div class="rf-stat-cell"><span>OCR corrections</span><strong>' + ocrCnt + '</strong></div>' +
       '</div>' +
       '<div class="rf-toolbar">' +
-      '<input class="rf-input" id="rf-req-search" style="flex:1;min-width:220px" type="search" placeholder="Search by name, document, or request ID…" value="' + esc(state.search) + '"/>' +
+      '<div class="rf-search-wrap">' +
+      '<span class="rf-search-ico">' + RF_ICONS.search + '</span>' +
+      '<input class="rf-search-input" id="rf-req-search" type="search" placeholder="Search by name, document, or request ID…" value="' + esc(state.search) + '"/>' +
+      '</div>' +
+      '<div class="rf-seg-group" role="group" aria-label="Filter pending requests">' +
       ['all', 'enrollment', 'metadata_update', 'ocr_correction'].map(function (f) {
         var lbl = f === 'all' ? 'All' : f === 'enrollment' ? 'Enrollments' : f === 'metadata_update' ? 'Updates' : 'OCR Edits';
-        return '<button type="button" class="rf-btn' + (state.filter === f ? ' rf-btn-primary' : '') + '" data-rf-flt="' + f + '">' + lbl + '</button>';
+        return '<button type="button" class="rf-seg-btn' + (state.filter === f ? ' active' : '') + '" data-rf-flt="' + f + '">' + lbl + '</button>';
       }).join('') +
+      '</div>' +
       '</div>' +
       '<div class="rf-grid">' +
       (visible.length ? visible.map(function (req) {
         if (req.request_type === 'ocr_correction') {
           var pairs = Array.isArray(req.lexicon_suggestions) ? req.lexicon_suggestions : [];
           var lexHtml = pairs.length
-            ? '<div style="margin-top:6px;padding:6px 8px;border-radius:6px;background:rgba(37,99,235,.08);font-size:.74rem">' +
-              '<b>DBP Lexicon Pairs (' + pairs.length + '):</b> ' +
+            ? '<div style="margin-top:6px;padding:7px 9px;border-radius:6px;background:var(--ap-surface);border:1px solid var(--ap-border);font-size:.75rem">' +
+              '<strong>DBP Lexicon Pairs (' + pairs.length + '):</strong> ' +
               pairs.map(function (p) { return esc(p.jawi || '') + ' → ' + esc(p.rumi || ''); }).join(', ') +
               '<label style="display:flex;align-items:center;gap:6px;margin-top:5px;cursor:pointer">' +
               '<input type="checkbox" checked data-rf-lex-chk="' + esc(req.id) + '"/> Add pairs to DBP lexicon (dbp_jawi_rumi.tsv)</label></div>'
             : '';
           return '<article class="rf-card rf-card-col">' +
-            '<div style="display:flex;justify-content:space-between;align-items:center"><b>📜 ' + esc(req.document_title || req.name || 'Jawi OCR Correction') + '</b><span class="rf-meta">' + esc(req.id) + '</span></div>' +
-            (req.edited_jawi_text ? '<div dir="rtl" style="padding:7px 9px;border-radius:6px;border:1px solid rgb(var(--border-light));font-family:Amiri,Traditional Arabic,serif;font-size:1.05rem;max-height:90px;overflow:auto">' + esc(req.edited_jawi_text) + '</div>' : '') +
-            (req.edited_rumi_text ? '<div style="padding:7px 9px;border-radius:6px;background:rgba(16,185,129,.08);border:1px solid rgba(16,185,129,.28);font-size:.8rem;max-height:90px;overflow:auto"><b>Rumi:</b> ' + esc(req.edited_rumi_text) + '</div>' : '') +
-            (req.note ? '<div style="font-size:.76rem;color:rgb(var(--text-secondary))"><b>Note:</b> ' + esc(req.note) + '</div>' : '') +
+            '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><strong style="display:inline-flex;align-items:center;gap:6px">' + RF_ICONS.fileText + '<span>' + esc(req.document_title || req.name || 'Jawi OCR Correction') + '</span></strong><span class="rf-meta" style="margin:0">' + esc(req.id) + '</span></div>' +
+            (req.edited_jawi_text ? '<div dir="rtl" style="padding:7px 9px;border-radius:6px;background:var(--ap-surface);border:1px solid var(--ap-border);font-family:Amiri,Traditional Arabic,serif;font-size:1.05rem;max-height:90px;overflow:auto">' + esc(req.edited_jawi_text) + '</div>' : '') +
+            (req.edited_rumi_text ? '<div style="padding:7px 9px;border-radius:6px;background:var(--ap-ok-bg);font-size:.8rem;max-height:90px;overflow:auto"><strong>Rumi:</strong> ' + esc(req.edited_rumi_text) + '</div>' : '') +
+            (req.note ? '<div style="font-size:.76rem;color:var(--ap-text-secondary)"><strong>Note:</strong> ' + esc(req.note) + '</div>' : '') +
             lexHtml +
             '<div class="rf-actions">' +
-            '<button type="button" class="rf-btn rf-btn-ok" style="flex:1" data-rf-act="approve" data-rf-id="' + esc(req.id) + '">✅ Approve</button>' +
+            '<button type="button" class="rf-btn rf-btn-ok" style="flex:1" data-rf-act="approve" data-rf-id="' + esc(req.id) + '">' + RF_ICONS.check + '<span>Approve</span></button>' +
             '<button type="button" class="rf-btn rf-btn-danger" style="flex:1" data-rf-act="reject" data-rf-id="' + esc(req.id) + '">' + TRASH_SVG + '<span>Reject</span></button>' +
             '</div></article>';
         }
@@ -873,25 +935,27 @@
           ['Location', meta.location],
           ['Note', req.note]
         ].filter(function (p) { return p[1]; }).map(function (p) {
-          return '<div><b>' + esc(p[0]) + ':</b> ' + esc(p[1]) + '</div>';
+          return '<div><strong>' + esc(p[0]) + ':</strong> ' + esc(p[1]) + '</div>';
         }).join('');
         return '<article class="rf-card rf-card-col">' +
-          '<div style="display:flex;justify-content:space-between;align-items:center"><b>' + esc(req.name || 'Unknown') + '</b><span class="rf-meta">' + esc(req.id) + '</span></div>' +
+          '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><strong>' + esc(req.name || 'Unknown') + '</strong><span class="rf-meta" style="margin:0">' + esc(req.id) + '</span></div>' +
           '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">' +
-          '<img src="' + esc(srcImg) + '" alt="Source" style="width:100%;height:130px;object-fit:cover;border-radius:8px;border:1px solid rgb(var(--border-light))" onerror="this.style.opacity=\'.25\'"/>' +
-          '<img src="' + esc(cropImg) + '" alt="Crop" style="width:100%;height:130px;object-fit:cover;border-radius:8px;border:1px solid rgb(var(--border-light))" onerror="this.style.opacity=\'.25\'"/>' +
+          '<img src="' + esc(srcImg) + '" alt="Source" style="width:100%;height:130px;object-fit:cover;border-radius:8px;border:1px solid var(--ap-border)" onerror="this.style.opacity=\'.25\'"/>' +
+          '<img src="' + esc(cropImg) + '" alt="Crop" style="width:100%;height:130px;object-fit:cover;border-radius:8px;border:1px solid var(--ap-border)" onerror="this.style.opacity=\'.25\'"/>' +
           '</div>' +
-          '<div style="font-size:.8rem;color:rgb(var(--text-secondary));line-height:1.55">' + rows + '</div>' +
+          '<div style="font-size:.8rem;color:var(--ap-text-secondary);line-height:1.55">' + rows + '</div>' +
           '<div class="rf-actions">' +
-          '<button type="button" class="rf-btn rf-btn-ok" style="flex:1" data-rf-act="approve" data-rf-id="' + esc(req.id) + '">✅ Approve</button>' +
+          '<button type="button" class="rf-btn rf-btn-ok" style="flex:1" data-rf-act="approve" data-rf-id="' + esc(req.id) + '">' + RF_ICONS.check + '<span>Approve</span></button>' +
           '<button type="button" class="rf-btn rf-btn-danger" style="flex:1" data-rf-act="reject" data-rf-id="' + esc(req.id) + '">' + TRASH_SVG + '<span>Reject</span></button>' +
           '</div></article>';
-      }).join('') : '<div class="rf-empty"><b>All clear!</b><div style="margin-top:4px;font-size:.82rem">No pending requests need your attention.</div></div>') +
+      }).join('') : '<div class="rf-empty rf-empty-clean"><div class="rf-empty-icon">' + RF_ICONS.checkCircle + '</div><strong>All clear</strong><span style="font-size:.82rem">No pending requests need your attention.</span></div>') +
       '</div>';
 
     document.getElementById('rf-req-search').addEventListener('input', function (e) {
+      var pos = e.target.selectionStart;
       state.search = e.target.value;
       renderApprovals(body);
+      restoreFocus('rf-req-search', pos);
     });
     body.querySelectorAll('[data-rf-flt]').forEach(function (b) {
       b.addEventListener('click', function () {
@@ -916,7 +980,7 @@
             }
             var r = await api('/admin/api/' + act + '/' + encodeURIComponent(id), opts);
             if (r.ok) {
-              toast(act === 'approve' ? '✅ Approved: ' + (r.data.identity || id) : 'Rejected request: ' + id, act === 'approve');
+              toast(act === 'approve' ? 'Approved: ' + (r.data.identity || id) : 'Rejected request: ' + id, act === 'approve');
               await refreshAll(false);
             } else {
               toast('Error: ' + (r.data.reason || 'failed'), false);
@@ -952,10 +1016,10 @@
     wrap.className = 'rf-modal-backdrop';
     wrap.innerHTML =
       '<div class="rf-modal" style="width:min(680px,100%)">' +
-      '<div class="rf-modal-head"><div><span class="rf-pill ' + (guestMode ? 'rf-pill-guest' : '') + '" style="margin-bottom:6px;display:inline-flex">' + (guestMode ? '👁️ READ-ONLY PROFILE' : '👁️ PROFILE DETAILS') + '</span><h2>👤 ' + esc(p.identity) + '</h2></div>' +
+      '<div class="rf-modal-head"><div><span class="rf-pill ' + (guestMode ? 'rf-pill-guest' : '') + '" style="margin-bottom:6px;display:inline-flex">' + RF_ICONS.eye + '<span>' + (guestMode ? 'Read-Only Profile' : 'Profile Details') + '</span></span><h2>' + esc(p.identity) + '</h2></div>' +
       '<div style="display:flex;gap:8px">' +
       (guestMode ? '' : '<button type="button" class="rf-btn rf-btn-primary rf-btn-sm" id="rf-gp-edit">' + EDIT_SVG + '<span>Edit</span></button>') +
-      '<button type="button" class="rf-btn rf-btn-sm" id="rf-gp-close">✕ Close</button></div></div>' +
+      '<button type="button" class="rf-btn rf-btn-sm" id="rf-gp-close">' + RF_ICONS.close + '<span>Close</span></button></div></div>' +
       '<div class="rf-guest-kv-grid">' +
       '<div class="rf-guest-kv"><span>Group Folder</span><strong>' + esc(p.group || 'Unassigned') + '</strong></div>' +
       '<div class="rf-guest-kv"><span>Biometric Vectors</span><strong>' + Number(p.vector_count || 0) + ' vector(s) · ' + imgs.length + ' photo(s)</strong></div>' +
@@ -1003,60 +1067,62 @@
     });
 
     var folderDropdownHtml =
-      '<div class="rf-folder-dd-wrap">' +
-      '<label class="rf-dd-label" for="rf-ppl-grp-sel">📁 Group Folder</label>' +
-      '<select class="rf-select rf-folder-select" id="rf-ppl-grp-sel">' +
-      '<option value="all"' + (state.selectedGroup === 'all' ? ' selected' : '') + '>📂 All Folders (' + state.profiles.length + ')</option>' +
+      '<select class="rf-filter-select" id="rf-ppl-grp-sel" aria-label="Filter by group folder">' +
+      '<option value="all"' + (state.selectedGroup === 'all' ? ' selected' : '') + '>Folder: All (' + state.profiles.length + ')</option>' +
       state.peopleGroups.map(function (g) {
         var gs = String(g.slug || '').toLowerCase();
         var cnt = state.profiles.filter(function (p) { return personGroupSlug(p) === gs; }).length;
-        return '<option value="' + esc(gs) + '"' + (state.selectedGroup === gs ? ' selected' : '') + '>📁 ' + esc(g.name) + ' (' + cnt + ')</option>';
+        return '<option value="' + esc(gs) + '"' + (state.selectedGroup === gs ? ' selected' : '') + '>Folder: ' + esc(g.name) + ' (' + cnt + ')</option>';
       }).join('') +
-      '<option value="unassigned"' + (state.selectedGroup === 'unassigned' ? ' selected' : '') + '>📂 Unassigned (' + unassignedCnt + ')</option>' +
+      '<option value="unassigned"' + (state.selectedGroup === 'unassigned' ? ' selected' : '') + '>Folder: Unassigned (' + unassignedCnt + ')</option>' +
       '</select>' +
-      (!guestMode && activeGroupObj ? '<button type="button" class="rf-btn rf-btn-sm" id="rf-ppl-grp-manage" title="Rename or delete selected folder">' + DOTS_SVG + '<span>Manage Folder</span></button>' : '') +
-      '</div>';
+      (!guestMode && activeGroupObj ? '<button type="button" class="rf-btn" id="rf-ppl-grp-manage" style="height:40px" title="Rename or delete selected folder">' + DOTS_SVG + '<span>Manage Folder</span></button>' : '');
 
     var groupOpts = function (curSlug) {
-      return '<option value=""' + (!curSlug ? ' selected' : '') + '>📂 Unassigned</option>' +
+      return '<option value=""' + (!curSlug ? ' selected' : '') + '>Unassigned</option>' +
         state.peopleGroups.map(function (g) {
           var gs = String(g.slug || '').toLowerCase();
-          return '<option value="' + esc(gs) + '"' + (curSlug === gs ? ' selected' : '') + '>📁 ' + esc(g.name) + '</option>';
+          return '<option value="' + esc(gs) + '"' + (curSlug === gs ? ' selected' : '') + '>' + esc(g.name) + '</option>';
         }).join('');
     };
 
     body.innerHTML =
-      '<div class="rf-section-head"><div><h2>👥 Enrolled People' + (activeGroupObj ? ' — 📁 ' + esc(activeGroupObj.name) : state.selectedGroup === 'unassigned' ? ' — Unassigned' : '') + '</h2>' +
-      '<p>' + esc(activeGroupObj && activeGroupObj.description ? activeGroupObj.description : (guestMode ? 'Browse enrolled identities by group folder or keyword (read-only).' : 'Organize enrolled people into maintainable group folders. Select a folder from the dropdown to filter or manage it.')) + '</p></div>' +
-      (guestMode ? '' : '<div style="display:flex;gap:8px;flex-wrap:wrap">' +
-      '<button type="button" class="rf-btn" id="rf-add-group-btn">📁＋ New Group Folder</button>' +
-      '<button type="button" class="rf-btn rf-btn-primary" id="rf-add-person-btn">＋ Add Person</button>' +
+      '<div class="rf-section-head"><div><h2>Enrolled People' + (activeGroupObj ? ' — ' + esc(activeGroupObj.name) : state.selectedGroup === 'unassigned' ? ' — Unassigned' : '') + '</h2>' +
+      '<p>' + esc(activeGroupObj && activeGroupObj.description ? activeGroupObj.description : (guestMode ? 'Browse enrolled identities by group folder or keyword (read-only).' : 'Organize enrolled people into maintainable group folders. Filter by folder or search by keyword.')) + '</p></div>' +
+      (guestMode ? '' : '<div class="rf-head-actions">' +
+      '<button type="button" class="rf-btn" id="rf-add-group-btn">' + RF_ICONS.folderPlus + '<span>New Folder</span></button>' +
+      '<button type="button" class="rf-btn rf-btn-primary" id="rf-add-person-btn">' + RF_ICONS.plus + '<span>Add Person</span></button>' +
       '</div>') + '</div>' +
       '<div class="rf-toolbar rf-toolbar-wrap">' +
       folderDropdownHtml +
-      '<input class="rf-input arkib-input arkib-input--underline" id="rf-ppl-search" style="flex:1;min-width:220px" type="search" placeholder="Search enrolled people in this folder…" value="' + esc(state.search) + '"/>' +
+      '<div class="rf-search-wrap">' +
+      '<span class="rf-search-ico">' + RF_ICONS.search + '</span>' +
+      '<input class="rf-search-input" id="rf-ppl-search" type="search" placeholder="Search enrolled people in this folder…" value="' + esc(state.search) + '"/>' +
+      '</div>' +
       '</div>' +
       '<div class="rf-grid">' +
       (list.length ? list.map(function (p) {
-        var img = p.images && p.images[0] ? '<img class="rf-thumb" data-rf-zoom="' + esc(apiUrl(p.images[0].url)) + '" style="cursor:pointer" src="' + esc(apiUrl(p.images[0].url)) + '" alt="' + esc(p.identity) + '"/>' : '<div class="rf-thumb">👤</div>';
+        var img = p.images && p.images[0]
+          ? '<img class="rf-thumb" data-rf-zoom="' + esc(apiUrl(p.images[0].url)) + '" style="cursor:pointer" src="' + esc(apiUrl(p.images[0].url)) + '" alt="' + esc(p.identity) + '"/>'
+          : '<div class="rf-thumb">' + RF_ICONS.userLg + '</div>';
         var curGs = personGroupSlug(p);
         var revCnt = Number(p.revision_count || 0);
-        var actionsHtml = guestMode
-          ? '<div class="rf-actions">' +
-            '<span class="rf-folder-readonly" title="Group folder (read-only)">' + (p.group ? '📁 ' + esc(p.group) : '📂 Unassigned') + '</span>' +
-            '<button type="button" class="rf-btn rf-btn-sm" data-rf-view-p="' + esc(p.slug) + '">' + EYE_SVG + '<span>View Details</span></button>' +
+        var footerHtml = guestMode
+          ? '<div class="rf-card-footer">' +
+            '<span class="rf-card-folder-pill" title="Group folder">' + esc(p.group || 'Unassigned') + '</span>' +
+            '<div class="rf-card-footer-right"><button type="button" class="rf-view-link" data-rf-view-p="' + esc(p.slug) + '">' + EYE_SVG + '<span>View Details</span></button></div>' +
             '</div>'
-          : '<div class="rf-actions rf-actions-compact">' +
+          : '<div class="rf-card-footer">' +
             '<select class="rf-move-sel" data-rf-move-p="' + esc(p.slug) + '" title="Change group folder">' + groupOpts(curGs) + '</select>' +
-            '<button type="button" class="rf-btn rf-card-menu-btn" data-rf-menu-p="' + esc(p.slug) + '" title="Actions (View, Edit, Delete)" aria-label="Person actions">' + DOTS_SVG + '</button>' +
+            '<div class="rf-card-footer-right"><button type="button" class="rf-btn rf-card-menu-btn" data-rf-menu-p="' + esc(p.slug) + '" title="Actions (View, Edit, Delete)" aria-label="Person actions">' + DOTS_SVG + '</button></div>' +
             '</div>';
         return '<article class="rf-card">' + img + '<div class="rf-card-body">' +
           '<h3 title="' + esc(p.identity) + '">' + esc(p.identity) + '</h3>' +
           '<p class="rf-desc">' + esc(p.notes || p.address || p.description || 'No notes') + '</p>' +
-          '<div class="rf-meta">' + Number(p.vector_count || 0) + ' vector(s) · ' + (p.images ? p.images.length : 0) + ' photo(s)' +
-          (!guestMode && revCnt > 0 ? ' · <span class="rf-badge rf-badge-info">🕒 ' + revCnt + ' change' + (revCnt === 1 ? '' : 's') + '</span>' : '') + '</div>' +
-          actionsHtml + '</div></article>';
-      }).join('') : '<div class="rf-empty">' + (guestMode ? 'No enrolled people match your filter.' : 'No enrolled people in this folder yet. Move someone here using the folder dropdown or click "＋ Add Person".') + '</div>') +
+          '<div class="rf-meta"><span>' + Number(p.vector_count || 0) + ' vector(s) · ' + (p.images ? p.images.length : 0) + ' photo(s)</span>' +
+          (!guestMode && revCnt > 0 ? '<span class="rf-badge">' + revCnt + ' revision' + (revCnt === 1 ? '' : 's') + '</span>' : '') + '</div>' +
+          footerHtml + '</div></article>';
+      }).join('') : '<div class="rf-empty"><strong>No matching people</strong><span>' + (guestMode ? 'No enrolled people match your filter.' : 'Move someone into this folder or click Add Person.') + '</span></div>') +
       '</div>';
 
     var addGrpBtn = document.getElementById('rf-add-group-btn');
@@ -1151,7 +1217,7 @@
           { label: 'Edit Person', icon: EDIT_SVG, onClick: function () { openPersonModal(p); } }
         ];
         if (revCnt > 0) {
-          items.push({ label: 'View Changes (' + revCnt + ')', icon: '<span>🕒</span>', onClick: function () { openRevisionsModal('profile', p.slug, p.identity); } });
+          items.push({ label: 'View Changes (' + revCnt + ')', icon: RF_ICONS.clock, onClick: function () { openRevisionsModal('profile', p.slug, p.identity); } });
         }
         items.push({ divider: true });
         items.push({
@@ -1286,8 +1352,8 @@
       '<div class="rf-field full"><label>Notes</label><textarea class="rf-textarea" id="rf-p-notes">' + esc(profile ? profile.notes || '' : '') + '</textarea></div>' +
       '<div class="rf-field full"><label>Custom Details (Public shown in chat · Private Admin-only)</label>' +
       '<div class="rf-kv-split">' +
-      '<div class="rf-kv-col"><div style="display:flex;justify-content:space-between;align-items:center"><b style="font-size:.78rem">🌐 Public Data</b><button type="button" class="rf-btn rf-btn-ok rf-btn-sm" id="rf-add-pub">＋ Add</button></div><div id="rf-pub-list">' + pubRows.map(function (r) { return rowHtml(r[0], r[1], 'public'); }).join('') + '</div></div>' +
-      '<div class="rf-kv-col"><div style="display:flex;justify-content:space-between;align-items:center"><b style="font-size:.78rem">🔒 Private Data</b><button type="button" class="rf-btn rf-btn-danger rf-btn-sm" id="rf-add-priv">＋ Add</button></div><div id="rf-priv-list">' + privRows.map(function (r) { return rowHtml(r[0], r[1], 'private'); }).join('') + '</div></div>' +
+      '<div class="rf-kv-col"><div style="display:flex;justify-content:space-between;align-items:center"><b style="font-size:.78rem;display:inline-flex;align-items:center;gap:5px">' + RF_ICONS.globe + '<span>Public Data</span></b><button type="button" class="rf-btn rf-btn-ok rf-btn-sm" id="rf-add-pub">' + RF_ICONS.plus + '<span>Add</span></button></div><div id="rf-pub-list">' + pubRows.map(function (r) { return rowHtml(r[0], r[1], 'public'); }).join('') + '</div></div>' +
+      '<div class="rf-kv-col"><div style="display:flex;justify-content:space-between;align-items:center"><b style="font-size:.78rem;display:inline-flex;align-items:center;gap:5px">' + RF_ICONS.lock + '<span>Private Data</span></b><button type="button" class="rf-btn rf-btn-danger rf-btn-sm" id="rf-add-priv">' + RF_ICONS.plus + '<span>Add</span></button></div><div id="rf-priv-list">' + privRows.map(function (r) { return rowHtml(r[0], r[1], 'private'); }).join('') + '</div></div>' +
       '</div></div></div>' +
       '<div class="rf-actions" style="justify-content:flex-end;margin-top:18px">' +
       '<button type="button" class="rf-btn" id="rf-p-cancel">Cancel</button>' +
@@ -1346,8 +1412,8 @@
           box.innerHTML =
             '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px"><b>Photo: ' + esc(fn) + '</b>' +
             '<div style="display:flex;gap:6px;flex-wrap:wrap">' +
-            '<button type="button" class="rf-btn rf-btn-sm" id="rf-pm-ai-btn" title="Generate AI description from image">✨ AI Suggest</button>' +
-            '<button type="button" class="rf-btn rf-btn-sm" id="rf-pm-zoom">🔍 Enlarge</button>' +
+            '<button type="button" class="rf-btn rf-btn-sm" id="rf-pm-ai-btn" title="Generate AI description from image">' + RF_ICONS.sparkles + '<span>AI Suggest</span></button>' +
+            '<button type="button" class="rf-btn rf-btn-sm" id="rf-pm-zoom">' + RF_ICONS.search + '<span>Enlarge</span></button>' +
             '<button type="button" class="rf-btn rf-btn-ok rf-btn-sm" id="rf-pm-save">Save photo details</button></div></div>' +
             '<div class="rf-form-grid">' +
             '<div class="rf-field arkib-field full"><label class="arkib-label" for="rf-pm-desc">Description</label>' +
@@ -1366,8 +1432,8 @@
             if (aiBtn) aiBtn.disabled = true;
             slot.innerHTML =
               '<div class="rf-ai-desc-box">' +
-              '<div class="rf-ai-desc-head"><span>✨ AI Description Suggestion</span><span class="rf-badge rf-badge-info">Analyzing…</span></div>' +
-              '<div class="rf-ai-desc-text" style="opacity:.8">⏳ Inspecting photo with local Vision AI…</div>' +
+              '<div class="rf-ai-desc-head"><span style="display:inline-flex;align-items:center;gap:6px">' + RF_ICONS.sparkles + '<span>AI Description Suggestion</span></span><span class="rf-badge rf-badge-info">Analyzing…</span></div>' +
+              '<div class="rf-ai-desc-text" style="opacity:.8">Inspecting photo with local Vision AI…</div>' +
               '</div>';
             try {
               var res = await api('/admin/api/suggest-image-description', {
@@ -1392,12 +1458,12 @@
               var srcBadge = res.data.source === 'ollama_vision' ? 'Local Vision AI' : 'Metadata Fallback';
               slot.innerHTML =
                 '<div class="rf-ai-desc-box">' +
-                '<div class="rf-ai-desc-head"><span>✨ AI Suggested Description</span><span class="rf-badge rf-badge-ok">' + esc(srcBadge) + '</span></div>' +
+                '<div class="rf-ai-desc-head"><span style="display:inline-flex;align-items:center;gap:6px">' + RF_ICONS.sparkles + '<span>AI Suggested Description</span></span><span class="rf-badge rf-badge-ok">' + esc(srcBadge) + '</span></div>' +
                 '<div class="rf-ai-desc-text">' + esc(sug) + '</div>' +
                 '<div class="rf-ai-desc-actions">' +
-                '<button type="button" class="rf-btn rf-btn-primary rf-btn-sm" id="rf-pm-ai-apply">✓ Apply Description</button>' +
-                '<button type="button" class="rf-btn rf-btn-sm" id="rf-pm-ai-retry">↻ Regenerate</button>' +
-                '<button type="button" class="rf-btn rf-btn-sm" id="rf-pm-ai-dismiss">✕ Dismiss</button>' +
+                '<button type="button" class="rf-btn rf-btn-primary rf-btn-sm" id="rf-pm-ai-apply">' + RF_ICONS.check + '<span>Apply Description</span></button>' +
+                '<button type="button" class="rf-btn rf-btn-sm" id="rf-pm-ai-retry">' + RF_ICONS.refresh + '<span>Regenerate</span></button>' +
+                '<button type="button" class="rf-btn rf-btn-sm" id="rf-pm-ai-dismiss">Dismiss</button>' +
                 '</div></div>';
               document.getElementById('rf-pm-ai-apply').onclick = function () {
                 var descInput = document.getElementById('rf-pm-desc');
@@ -1562,10 +1628,10 @@
     wrap.className = 'rf-modal-backdrop';
     wrap.innerHTML =
       '<div class="rf-modal" style="width:min(700px,100%)">' +
-      '<div class="rf-modal-head"><div><span class="rf-pill ' + (guestMode ? 'rf-pill-guest' : '') + '" style="margin-bottom:6px;display:inline-flex">' + (guestMode ? '👁️ READ-ONLY LOCATION' : '👁️ LOCATION DETAILS') + '</span><h2>📍 ' + esc(l.name) + '</h2></div>' +
+      '<div class="rf-modal-head"><div><span class="rf-pill ' + (guestMode ? 'rf-pill-guest' : '') + '" style="margin-bottom:6px;display:inline-flex">' + RF_ICONS.eye + '<span>' + (guestMode ? 'Read-Only Location' : 'Location Details') + '</span></span><h2>' + esc(l.name) + '</h2></div>' +
       '<div style="display:flex;gap:8px">' +
       (guestMode ? '' : '<button type="button" class="rf-btn rf-btn-primary rf-btn-sm" id="rf-gl-edit">' + EDIT_SVG + '<span>Edit</span></button>') +
-      '<button type="button" class="rf-btn rf-btn-sm" id="rf-gl-close">✕ Close</button></div></div>' +
+      '<button type="button" class="rf-btn rf-btn-sm" id="rf-gl-close">' + RF_ICONS.close + '<span>Close</span></button></div></div>' +
       '<div class="rf-guest-kv-grid">' +
       '<div class="rf-guest-kv"><span>Group Folder</span><strong>' + esc(l.group || 'Unassigned') + '</strong></div>' +
       '<div class="rf-guest-kv"><span>Category</span><strong>' + esc(l.category || 'Archival Location') + '</strong></div>' +
@@ -1619,62 +1685,64 @@
     });
 
     var folderDropdownHtml =
-      '<div class="rf-folder-dd-wrap">' +
-      '<label class="rf-dd-label" for="rf-loc-grp-sel">📁 Group Folder</label>' +
-      '<select class="rf-select rf-folder-select" id="rf-loc-grp-sel">' +
-      '<option value="all"' + (state.selectedLocGroup === 'all' ? ' selected' : '') + '>📂 All Folders (' + state.locations.length + ')</option>' +
+      '<select class="rf-filter-select" id="rf-loc-grp-sel" aria-label="Filter by group folder">' +
+      '<option value="all"' + (state.selectedLocGroup === 'all' ? ' selected' : '') + '>Folder: All (' + state.locations.length + ')</option>' +
       state.locationGroups.map(function (g) {
         var gs = String(g.slug || '').toLowerCase();
         var cnt = state.locations.filter(function (l) { return locGroupSlug(l) === gs; }).length;
-        return '<option value="' + esc(gs) + '"' + (state.selectedLocGroup === gs ? ' selected' : '') + '>📁 ' + esc(g.name) + ' (' + cnt + ')</option>';
+        return '<option value="' + esc(gs) + '"' + (state.selectedLocGroup === gs ? ' selected' : '') + '>Folder: ' + esc(g.name) + ' (' + cnt + ')</option>';
       }).join('') +
-      '<option value="unassigned"' + (state.selectedLocGroup === 'unassigned' ? ' selected' : '') + '>📂 Unassigned (' + unassignedCnt + ')</option>' +
+      '<option value="unassigned"' + (state.selectedLocGroup === 'unassigned' ? ' selected' : '') + '>Folder: Unassigned (' + unassignedCnt + ')</option>' +
       '</select>' +
-      (!guestMode && activeGroupObj ? '<button type="button" class="rf-btn rf-btn-sm" id="rf-loc-grp-manage" title="Rename or delete selected folder">' + DOTS_SVG + '<span>Manage Folder</span></button>' : '') +
-      '</div>';
+      (!guestMode && activeGroupObj ? '<button type="button" class="rf-btn" id="rf-loc-grp-manage" style="height:40px" title="Rename or delete selected folder">' + DOTS_SVG + '<span>Manage Folder</span></button>' : '');
 
     var groupOpts = function (curSlug) {
-      return '<option value=""' + (!curSlug ? ' selected' : '') + '>📂 Unassigned</option>' +
+      return '<option value=""' + (!curSlug ? ' selected' : '') + '>Unassigned</option>' +
         state.locationGroups.map(function (g) {
           var gs = String(g.slug || '').toLowerCase();
-          return '<option value="' + esc(gs) + '"' + (curSlug === gs ? ' selected' : '') + '>📁 ' + esc(g.name) + '</option>';
+          return '<option value="' + esc(gs) + '"' + (curSlug === gs ? ' selected' : '') + '>' + esc(g.name) + '</option>';
         }).join('');
     };
 
     body.innerHTML =
-      '<div class="rf-section-head"><div><h2>📍 Archival Locations &amp; Landmarks' + (activeGroupObj ? ' — 📁 ' + esc(activeGroupObj.name) : state.selectedLocGroup === 'unassigned' ? ' — Unassigned' : '') + '</h2>' +
-      '<p>' + esc(activeGroupObj && activeGroupObj.description ? activeGroupObj.description : (guestMode ? 'Browse archival halls, wings, rooms, and historical landmarks (read-only).' : 'Organize halls, wings, rooms, and buildings into maintainable group folders. Select a folder from the dropdown to filter or manage it.')) + '</p></div>' +
-      (guestMode ? '' : '<div style="display:flex;gap:8px;flex-wrap:wrap">' +
-      '<button type="button" class="rf-btn" id="rf-add-lgrp-btn">📁＋ New Group Folder</button>' +
-      '<button type="button" class="rf-btn rf-btn-primary" id="rf-add-loc-btn">＋ Add Location</button>' +
+      '<div class="rf-section-head"><div><h2>Archival Locations &amp; Landmarks' + (activeGroupObj ? ' — ' + esc(activeGroupObj.name) : state.selectedLocGroup === 'unassigned' ? ' — Unassigned' : '') + '</h2>' +
+      '<p>' + esc(activeGroupObj && activeGroupObj.description ? activeGroupObj.description : (guestMode ? 'Browse archival halls, wings, rooms, and historical landmarks (read-only).' : 'Organize halls, wings, rooms, and buildings into maintainable group folders.')) + '</p></div>' +
+      (guestMode ? '' : '<div class="rf-head-actions">' +
+      '<button type="button" class="rf-btn" id="rf-add-lgrp-btn">' + RF_ICONS.folderPlus + '<span>New Folder</span></button>' +
+      '<button type="button" class="rf-btn rf-btn-primary" id="rf-add-loc-btn">' + RF_ICONS.plus + '<span>Add Location</span></button>' +
       '</div>') + '</div>' +
       '<div class="rf-toolbar rf-toolbar-wrap">' +
       folderDropdownHtml +
-      '<input class="rf-input arkib-input arkib-input--underline" id="rf-loc-search" style="flex:1;min-width:220px" type="search" placeholder="Search locations in this folder by name, wing, hall, or address…" value="' + esc(state.search) + '"/>' +
+      '<div class="rf-search-wrap">' +
+      '<span class="rf-search-ico">' + RF_ICONS.search + '</span>' +
+      '<input class="rf-search-input" id="rf-loc-search" type="search" placeholder="Search locations by name, wing, hall, or address…" value="' + esc(state.search) + '"/>' +
+      '</div>' +
       '</div>' +
       '<div class="rf-grid">' +
       (list.length ? list.map(function (l) {
-        var thumb = l.images && l.images[0] ? '<img class="rf-thumb" data-rf-zoom="' + esc(apiUrl(l.images[0].admin_url)) + '" style="cursor:pointer" src="' + esc(apiUrl(l.images[0].admin_url)) + '" alt="' + esc(l.name) + '"/>' : '<div class="rf-thumb">📍</div>';
+        var thumb = l.images && l.images[0]
+          ? '<img class="rf-thumb" data-rf-zoom="' + esc(apiUrl(l.images[0].admin_url)) + '" style="cursor:pointer" src="' + esc(apiUrl(l.images[0].admin_url)) + '" alt="' + esc(l.name) + '"/>'
+          : '<div class="rf-thumb">' + RF_ICONS.mapPinLg + '</div>';
         var sub = [l.building_or_wing, l.floor_or_room].filter(Boolean).join(' · ') || l.parent_institution || l.category || 'Archival Location';
         var curGs = locGroupSlug(l);
         var revCnt = Number(l.revision_count || 0);
-        var actionsHtml = guestMode
-          ? '<div class="rf-actions">' +
-            '<span class="rf-folder-readonly" title="Group folder (read-only)">' + (l.group ? '📁 ' + esc(l.group) : '📂 Unassigned') + '</span>' +
-            '<button type="button" class="rf-btn rf-btn-sm" data-rf-view-l="' + esc(l.slug) + '">' + EYE_SVG + '<span>View Details</span></button>' +
+        var footerHtml = guestMode
+          ? '<div class="rf-card-footer">' +
+            '<span class="rf-card-folder-pill" title="Group folder">' + esc(l.group || 'Unassigned') + '</span>' +
+            '<div class="rf-card-footer-right"><button type="button" class="rf-view-link" data-rf-view-l="' + esc(l.slug) + '">' + EYE_SVG + '<span>View Details</span></button></div>' +
             '</div>'
-          : '<div class="rf-actions rf-actions-compact">' +
+          : '<div class="rf-card-footer">' +
             '<select class="rf-move-sel" data-rf-move-l="' + esc(l.slug) + '" title="Change group folder">' + groupOpts(curGs) + '</select>' +
-            '<button type="button" class="rf-btn rf-card-menu-btn" data-rf-menu-l="' + esc(l.slug) + '" title="Actions (View, Edit, Delete)" aria-label="Location actions">' + DOTS_SVG + '</button>' +
+            '<div class="rf-card-footer-right"><button type="button" class="rf-btn rf-card-menu-btn" data-rf-menu-l="' + esc(l.slug) + '" title="Actions (View, Edit, Delete)" aria-label="Location actions">' + DOTS_SVG + '</button></div>' +
             '</div>';
         return '<article class="rf-card">' + thumb + '<div class="rf-card-body">' +
           '<h3 title="' + esc(l.name) + '">' + esc(l.name) + '</h3>' +
           '<div class="rf-sub" title="' + esc(sub) + '">' + esc(sub) + '</div>' +
           '<p class="rf-desc">' + esc(l.description || l.historical_significance || 'No description yet.') + '</p>' +
-          '<div class="rf-meta">' + (l.image_count || 0) + ' photo(s)' + (l.coordinates ? ' · ' + esc(l.coordinates) : '') +
-          (!guestMode && revCnt > 0 ? ' · <span class="rf-badge rf-badge-info">🕒 ' + revCnt + ' change' + (revCnt === 1 ? '' : 's') + '</span>' : '') + '</div>' +
-          actionsHtml + '</div></article>';
-      }).join('') : '<div class="rf-empty">' + (guestMode ? 'No archival locations match your filter.' : 'No archival locations in this folder yet. Move one here using the folder dropdown or click "＋ Add Location".') + '</div>') +
+          '<div class="rf-meta"><span>' + (l.image_count || 0) + ' photo(s)' + (l.coordinates ? ' · ' + esc(l.coordinates) : '') + '</span>' +
+          (!guestMode && revCnt > 0 ? '<span class="rf-badge">' + revCnt + ' revision' + (revCnt === 1 ? '' : 's') + '</span>' : '') + '</div>' +
+          footerHtml + '</div></article>';
+      }).join('') : '<div class="rf-empty"><strong>No matching locations</strong><span>' + (guestMode ? 'No archival locations match your filter.' : 'Move a location into this folder or click Add Location.') + '</span></div>') +
       '</div>';
 
     var addLgrpBtn = document.getElementById('rf-add-lgrp-btn');
@@ -1763,7 +1831,7 @@
           { label: 'Edit Location', icon: EDIT_SVG, onClick: function () { openLocationModal(l); } }
         ];
         if (revCnt > 0) {
-          items.push({ label: 'View Changes (' + revCnt + ')', icon: '<span>🕒</span>', onClick: function () { openRevisionsModal('location', l.slug, l.name); } });
+          items.push({ label: 'View Changes (' + revCnt + ')', icon: RF_ICONS.clock, onClick: function () { openRevisionsModal('location', l.slug, l.name); } });
         }
         items.push({ divider: true });
         items.push({
@@ -1835,7 +1903,7 @@
           var slot = document.getElementById('rf-l-desc-ai-slot');
           var fn = img.getAttribute('data-fn');
           if (descTa && slot && fn && isMissingDescription(descTa.value)) {
-            slot.innerHTML = '<div class="rf-ai-desc-box"><div class="rf-ai-desc-head"><span>✨ AI Description Suggestion</span><span class="rf-badge rf-badge-info">Analyzing…</span></div><div class="rf-ai-desc-text" style="opacity:.8">⏳ Generating description from clicked photo…</div></div>';
+            slot.innerHTML = '<div class="rf-ai-desc-box"><div class="rf-ai-desc-head"><span style="display:inline-flex;align-items:center;gap:6px">' + RF_ICONS.sparkles + '<span>AI Description Suggestion</span></span><span class="rf-badge rf-badge-info">Analyzing…</span></div><div class="rf-ai-desc-text" style="opacity:.8">Generating description from clicked photo…</div></div>';
             try {
               var res = await api('/admin/api/suggest-image-description', {
                 method: 'POST',
@@ -1846,11 +1914,11 @@
               if (!sug) { slot.innerHTML = ''; return; }
               slot.innerHTML =
                 '<div class="rf-ai-desc-box">' +
-                '<div class="rf-ai-desc-head"><span>✨ AI Suggested Location Description</span><span class="rf-badge rf-badge-ok">' + esc(res.data.source === 'ollama_vision' ? 'Local Vision AI' : 'Metadata Fallback') + '</span></div>' +
+                '<div class="rf-ai-desc-head"><span style="display:inline-flex;align-items:center;gap:6px">' + RF_ICONS.sparkles + '<span>AI Suggested Location Description</span></span><span class="rf-badge rf-badge-ok">' + esc(res.data.source === 'ollama_vision' ? 'Local Vision AI' : 'Metadata Fallback') + '</span></div>' +
                 '<div class="rf-ai-desc-text">' + esc(sug) + '</div>' +
                 '<div class="rf-ai-desc-actions">' +
-                '<button type="button" class="rf-btn rf-btn-primary rf-btn-sm" id="rf-l-ai-apply">✓ Apply to Description</button>' +
-                '<button type="button" class="rf-btn rf-btn-sm" id="rf-l-ai-dismiss">✕ Dismiss</button>' +
+                '<button type="button" class="rf-btn rf-btn-primary rf-btn-sm" id="rf-l-ai-apply">' + RF_ICONS.check + '<span>Apply to Description</span></button>' +
+                '<button type="button" class="rf-btn rf-btn-sm" id="rf-l-ai-dismiss">Dismiss</button>' +
                 '</div></div>';
               document.getElementById('rf-l-ai-apply').onclick = function () { descTa.value = sug; slot.innerHTML = ''; descTa.focus(); toast('AI description applied'); };
               document.getElementById('rf-l-ai-dismiss').onclick = function () { slot.innerHTML = ''; };
@@ -1965,10 +2033,10 @@
     wrap.className = 'rf-modal-backdrop';
     wrap.innerHTML =
       '<div class="rf-modal" style="width:min(760px,100%)">' +
-      '<div class="rf-modal-head"><div><span class="rf-pill ' + (guestMode ? 'rf-pill-guest' : '') + '" style="margin-bottom:6px;display:inline-flex">' + (guestMode ? '👁️ READ-ONLY DOCUMENT' : '👁️ DOCUMENT DETAILS') + '</span><h2>📁 ' + esc(d.title || d.slug) + '</h2></div>' +
+      '<div class="rf-modal-head"><div><span class="rf-pill ' + (guestMode ? 'rf-pill-guest' : '') + '" style="margin-bottom:6px;display:inline-flex">' + RF_ICONS.eye + '<span>' + (guestMode ? 'Read-Only Document' : 'Document Details') + '</span></span><h2>' + esc(d.title || d.slug) + '</h2></div>' +
       '<div style="display:flex;gap:8px">' +
       (guestMode ? '' : '<button type="button" class="rf-btn rf-btn-primary rf-btn-sm" id="rf-gd-edit">' + EDIT_SVG + '<span>Edit</span></button>') +
-      '<button type="button" class="rf-btn rf-btn-sm" id="rf-gd-close">✕ Close</button></div></div>' +
+      '<button type="button" class="rf-btn rf-btn-sm" id="rf-gd-close">' + RF_ICONS.close + '<span>Close</span></button></div></div>' +
       '<div class="rf-guest-kv-grid">' +
       '<div class="rf-guest-kv"><span>Category</span><strong>' + esc(d.category || 'Uncategorized') + '</strong></div>' +
       '<div class="rf-guest-kv"><span>Group Folder</span><strong>' + esc(d.group || 'Unassigned') + '</strong></div>' +
@@ -1981,8 +2049,8 @@
       (d.extracted_text ? '<div class="rf-guest-kv rf-guest-kv-full"><span>Transcribed / Extracted Text (Rumi)</span><pre class="rf-guest-pre">' + esc(d.extracted_text) + '</pre></div>' : '') +
       '</div>' +
       '<div class="rf-actions" style="margin:14px 0">' +
-      '<a class="rf-btn rf-btn-sm" href="' + esc(apiUrl(expBase + encodeURIComponent(d.slug) + '/export/docx')) + '" download="' + esc(d.slug) + '.docx">📄 Download DOCX</a>' +
-      '<a class="rf-btn rf-btn-sm" href="' + esc(apiUrl(expBase + encodeURIComponent(d.slug) + '/export/pdf')) + '" download="' + esc(d.slug) + '.pdf">📕 Download PDF</a>' +
+      '<a class="rf-btn rf-btn-sm" href="' + esc(apiUrl(expBase + encodeURIComponent(d.slug) + '/export/docx')) + '" download="' + esc(d.slug) + '.docx">' + RF_ICONS.download + '<span>Download DOCX</span></a>' +
+      '<a class="rf-btn rf-btn-sm" href="' + esc(apiUrl(expBase + encodeURIComponent(d.slug) + '/export/pdf')) + '" download="' + esc(d.slug) + '.pdf">' + RF_ICONS.download + '<span>Download PDF</span></a>' +
       '</div>' +
       '<h3 style="margin:14px 0 10px;font-size:.92rem">Attached Files (' + files.length + ')</h3>' +
       (files.length
@@ -1994,9 +2062,9 @@
                 '</figure>';
             }
             return '<div class="rf-guest-file-tile">' +
-              '<div style="font-size:1.5rem;margin-bottom:6px">📄</div>' +
-              '<div style="font-size:.82rem;font-weight:600;word-break:break-word;margin-bottom:8px">' + esc(f.filename) + '</div>' +
-              '<a class="rf-btn rf-btn-sm" href="' + esc(apiUrl(f.admin_url)) + '" target="_blank" rel="noopener">↗ Open File</a>' +
+              '<div style="color:var(--ap-text-muted)">' + RF_ICONS.fileTextLg + '</div>' +
+              '<div style="font-size:.82rem;font-weight:600;word-break:break-word">' + esc(f.filename) + '</div>' +
+              '<a class="rf-btn rf-btn-sm" href="' + esc(apiUrl(f.admin_url)) + '" target="_blank" rel="noopener">' + RF_ICONS.externalLink + '<span>Open File</span></a>' +
               '</div>';
           }).join('') + '</div>'
         : '<div class="rf-empty">No files attached to this document.</div>') +
@@ -2082,59 +2150,50 @@
     });
 
     var folderDropdownHtml =
-      '<div class="rf-folder-dd-wrap">' +
-      '<label class="rf-dd-label" for="rf-doc-grp-sel">📁 Folder</label>' +
-      '<select class="rf-select rf-folder-select" id="rf-doc-grp-sel">' +
-      '<option value="all"' + (state.selectedDocGroup === 'all' ? ' selected' : '') + '>📂 All Folders (' + state.documents.length + ')</option>' +
+      '<select class="rf-filter-select" id="rf-doc-grp-sel" aria-label="Filter by folder">' +
+      '<option value="all"' + (state.selectedDocGroup === 'all' ? ' selected' : '') + '>Folder: All (' + state.documents.length + ')</option>' +
       state.documentGroups.map(function (g) {
         var gs = String(g.slug || '').toLowerCase();
         var cnt = state.documents.filter(function (d) { return docGroupSlug(d) === gs; }).length;
-        return '<option value="' + esc(gs) + '"' + (state.selectedDocGroup === gs ? ' selected' : '') + '>📁 ' + esc(g.name) + ' (' + cnt + ')</option>';
+        return '<option value="' + esc(gs) + '"' + (state.selectedDocGroup === gs ? ' selected' : '') + '>Folder: ' + esc(g.name) + ' (' + cnt + ')</option>';
       }).join('') +
-      '<option value="unassigned"' + (state.selectedDocGroup === 'unassigned' ? ' selected' : '') + '>📂 Unassigned (' + unassignedCnt + ')</option>' +
+      '<option value="unassigned"' + (state.selectedDocGroup === 'unassigned' ? ' selected' : '') + '>Folder: Unassigned (' + unassignedCnt + ')</option>' +
       '</select>' +
-      (!guestMode && activeGroupObj ? '<button type="button" class="rf-btn rf-btn-sm" id="rf-doc-grp-manage" title="Rename or delete selected folder">' + DOTS_SVG + '</button>' : '') +
-      '</div>';
+      (!guestMode && activeGroupObj ? '<button type="button" class="rf-btn" id="rf-doc-grp-manage" style="height:40px" title="Rename or delete selected folder">' + DOTS_SVG + '</button>' : '');
 
     var catFilterHtml =
-      '<div class="rf-folder-dd-wrap">' +
-      '<label class="rf-dd-label" for="rf-doc-cat-filter">🏷️ Category</label>' +
-      '<select class="rf-select rf-compact-select" id="rf-doc-cat-filter">' +
-      '<option value="all"' + (state.docCategoryFilter === 'all' ? ' selected' : '') + '>All Categories</option>' +
+      '<select class="rf-filter-select" id="rf-doc-cat-filter" aria-label="Filter by category">' +
+      '<option value="all"' + (state.docCategoryFilter === 'all' ? ' selected' : '') + '>Category: All</option>' +
       state.categories.map(function (c) {
-        return '<option value="' + esc(c.name) + '"' + (state.docCategoryFilter === c.name ? ' selected' : '') + '>' + esc(c.name) + ' (' + Number(c.document_count || 0) + ')</option>';
+        return '<option value="' + esc(c.name) + '"' + (state.docCategoryFilter === c.name ? ' selected' : '') + '>Category: ' + esc(c.name) + ' (' + Number(c.document_count || 0) + ')</option>';
       }).join('') +
-      '<option value="uncategorized"' + (state.docCategoryFilter === 'uncategorized' ? ' selected' : '') + '>Uncategorized</option>' +
-      '</select></div>';
+      '<option value="uncategorized"' + (state.docCategoryFilter === 'uncategorized' ? ' selected' : '') + '>Category: Uncategorized</option>' +
+      '</select>';
 
     var srcFilterHtml =
-      '<div class="rf-folder-dd-wrap">' +
-      '<label class="rf-dd-label" for="rf-doc-src-filter">🏛️ Source</label>' +
-      '<select class="rf-select rf-compact-select" id="rf-doc-src-filter">' +
-      '<option value="all"' + (state.docSourceFilter === 'all' ? ' selected' : '') + '>All Sources</option>' +
+      '<select class="rf-filter-select" id="rf-doc-src-filter" aria-label="Filter by source">' +
+      '<option value="all"' + (state.docSourceFilter === 'all' ? ' selected' : '') + '>Source: All</option>' +
       allSources.map(function (s) {
-        return '<option value="' + esc(s) + '"' + (state.docSourceFilter === s ? ' selected' : '') + '>' + esc(s) + ' (' + sourceMap[s] + ')</option>';
+        return '<option value="' + esc(s) + '"' + (state.docSourceFilter === s ? ' selected' : '') + '>Source: ' + esc(s) + ' (' + sourceMap[s] + ')</option>';
       }).join('') +
-      '</select></div>';
+      '</select>';
 
     var sortHtml =
-      '<div class="rf-folder-dd-wrap">' +
-      '<label class="rf-dd-label" for="rf-doc-sort-sel">↕️ Sort</label>' +
-      '<select class="rf-select rf-compact-select" id="rf-doc-sort-sel">' +
-      '<option value="newest"' + (state.docSort === 'newest' ? ' selected' : '') + '>Newest Updated</option>' +
-      (guestMode ? '' : '<option value="for_you"' + (state.docSort === 'for_you' ? ' selected' : '') + '>⭐ For You (Preferences)</option>') +
-      '<option value="category"' + (state.docSort === 'category' ? ' selected' : '') + '>Category (A–Z)</option>' +
-      '<option value="year_desc"' + (state.docSort === 'year_desc' ? ' selected' : '') + '>Year (Newest First)</option>' +
-      '<option value="year_asc"' + (state.docSort === 'year_asc' ? ' selected' : '') + '>Year (Oldest First)</option>' +
-      '<option value="source"' + (state.docSort === 'source' ? ' selected' : '') + '>Source (A–Z)</option>' +
-      '<option value="title"' + (state.docSort === 'title' ? ' selected' : '') + '>Title (A–Z)</option>' +
-      '</select></div>';
+      '<select class="rf-filter-select" id="rf-doc-sort-sel" aria-label="Sort documents">' +
+      '<option value="newest"' + (state.docSort === 'newest' ? ' selected' : '') + '>Sort: Newest Updated</option>' +
+      (guestMode ? '' : '<option value="for_you"' + (state.docSort === 'for_you' ? ' selected' : '') + '>Sort: For You (Preferences)</option>') +
+      '<option value="category"' + (state.docSort === 'category' ? ' selected' : '') + '>Sort: Category (A–Z)</option>' +
+      '<option value="year_desc"' + (state.docSort === 'year_desc' ? ' selected' : '') + '>Sort: Year (Newest)</option>' +
+      '<option value="year_asc"' + (state.docSort === 'year_asc' ? ' selected' : '') + '>Sort: Year (Oldest)</option>' +
+      '<option value="source"' + (state.docSort === 'source' ? ' selected' : '') + '>Sort: Source (A–Z)</option>' +
+      '<option value="title"' + (state.docSort === 'title' ? ' selected' : '') + '>Sort: Title (A–Z)</option>' +
+      '</select>';
 
     var groupOpts = function (curSlug) {
-      return '<option value=""' + (!curSlug ? ' selected' : '') + '>📂 Unassigned</option>' +
+      return '<option value=""' + (!curSlug ? ' selected' : '') + '>Unassigned</option>' +
         state.documentGroups.map(function (g) {
           var gs = String(g.slug || '').toLowerCase();
-          return '<option value="' + esc(gs) + '"' + (curSlug === gs ? ' selected' : '') + '>📁 ' + esc(g.name) + '</option>';
+          return '<option value="' + esc(gs) + '"' + (curSlug === gs ? ' selected' : '') + '>' + esc(g.name) + '</option>';
         }).join('');
     };
 
@@ -2142,8 +2201,8 @@
     var recs = (!guestMode && state.preferencesData && state.preferencesData.recommended_documents) || [];
     var prefRecHtml = recs.length ? (
       '<div class="rf-pref-strip">' +
-      '<div class="rf-pref-strip-head"><span>⭐ Recommended Based on Your Activity</span>' +
-      '<button type="button" class="rf-btn rf-btn-sm" id="rf-open-prefs-inline">⚙️ Customize Preferences</button></div>' +
+      '<div class="rf-pref-strip-head"><span>Recommended Based on Your Activity</span>' +
+      '<button type="button" class="rf-btn rf-btn-sm" id="rf-open-prefs-inline">' + RF_ICONS.sliders + '<span>Customize Preferences</span></button></div>' +
       '<div class="rf-pref-cards">' +
       recs.slice(0, 4).map(function (r) {
         return '<button type="button" class="rf-pref-chip" data-rf-pref-open="' + esc(r.slug) + '">' +
@@ -2157,49 +2216,53 @@
     var exportBase = guestMode ? '/guest/api/documents/' : '/admin/api/documents/';
 
     body.innerHTML =
-      '<div class="rf-section-head"><div><h2>📁 Archival Documents &amp; Manuscripts' + (activeGroupObj ? ' — 📁 ' + esc(activeGroupObj.name) : state.selectedDocGroup === 'unassigned' ? ' — Unassigned' : '') + '</h2>' +
+      '<div class="rf-section-head"><div><h2>Archival Documents &amp; Manuscripts' + (activeGroupObj ? ' — ' + esc(activeGroupObj.name) : state.selectedDocGroup === 'unassigned' ? ' — Unassigned' : '') + '</h2>' +
       '<p>' + esc(activeGroupObj && activeGroupObj.description ? activeGroupObj.description : (guestMode ? 'Browse, filter, and download digitized archival records by category, year, or source (read-only).' : 'Organize, filter, and sort digitized records by category, year, source, or your learned preferences.')) + '</p></div>' +
-      (guestMode ? '' : '<div style="display:flex;gap:8px;flex-wrap:wrap">' +
-      '<button type="button" class="rf-btn" id="rf-manage-cats-btn">🏷️ Categories</button>' +
-      '<button type="button" class="rf-btn" id="rf-my-prefs-btn">⭐ My Preferences</button>' +
-      '<button type="button" class="rf-btn" id="rf-add-dgrp-btn">📁＋ New Folder</button>' +
-      '<button type="button" class="rf-btn rf-btn-primary" id="rf-add-doc-btn">＋ Add Document</button>' +
+      (guestMode ? '' : '<div class="rf-head-actions">' +
+      '<button type="button" class="rf-btn" id="rf-manage-cats-btn">' + RF_ICONS.tag + '<span>Categories</span></button>' +
+      '<button type="button" class="rf-btn" id="rf-my-prefs-btn">' + RF_ICONS.sliders + '<span>My Preferences</span></button>' +
+      '<button type="button" class="rf-btn" id="rf-add-dgrp-btn">' + RF_ICONS.folderPlus + '<span>New Folder</span></button>' +
+      '<button type="button" class="rf-btn rf-btn-primary" id="rf-add-doc-btn">' + RF_ICONS.plus + '<span>Add Document</span></button>' +
       '</div>') + '</div>' +
       prefRecHtml +
       '<div class="rf-toolbar rf-toolbar-wrap">' +
       folderDropdownHtml + catFilterHtml + srcFilterHtml + sortHtml +
-      '<input class="rf-input arkib-input arkib-input--underline" id="rf-doc-search" style="flex:1;min-width:200px" type="search" placeholder="Search title, category, year, source, or text…" value="' + esc(state.search) + '"/>' +
+      '<div class="rf-search-wrap">' +
+      '<span class="rf-search-ico">' + RF_ICONS.search + '</span>' +
+      '<input class="rf-search-input" id="rf-doc-search" type="search" placeholder="Search title, category, year, source, or text…" value="' + esc(state.search) + '"/>' +
+      '</div>' +
       '</div>' +
       '<div class="rf-grid">' +
       (list.length ? list.map(function (d) {
         var yr = d.year || (docYearNum(d) ? String(docYearNum(d)) : '');
         var sub = [d.category, yr, d.author_or_source, d.script_type].filter(Boolean).join(' · ') || 'Archival Document';
-        var verdict = d.authenticity_report && d.authenticity_report.verdict ? '<span class="rf-badge rf-badge-warn" style="margin-left:6px">' + esc(d.authenticity_report.verdict) + '</span>' : '';
+        var verdict = d.authenticity_report && d.authenticity_report.verdict ? '<span class="rf-badge rf-badge-warn">' + esc(d.authenticity_report.verdict) + '</span>' : '';
         var revCnt = Number(d.revision_count || 0);
-        var revBadge = (!guestMode && revCnt > 0) ? '<span class="rf-badge rf-badge-info" style="margin-left:6px">🕒 ' + revCnt + ' change' + (revCnt === 1 ? '' : 's') + '</span>' : '';
+        var revBadge = (!guestMode && revCnt > 0) ? '<span class="rf-badge">' + revCnt + ' revision' + (revCnt === 1 ? '' : 's') + '</span>' : '';
         var curGs = docGroupSlug(d);
         var firstImg = (d.files || []).find(function (f) { return f.is_image; });
         var thumbHtml = firstImg
           ? '<img class="rf-thumb" data-rf-zoom="' + esc(apiUrl(firstImg.admin_url)) + '" style="cursor:pointer" src="' + esc(apiUrl(firstImg.admin_url)) + '" alt="' + esc(d.title) + '"/>'
-          : '<div class="rf-thumb">📁</div>';
-        var actionsHtml = guestMode
-          ? '<div class="rf-actions rf-actions-compact">' +
-            '<span class="rf-folder-readonly" title="Group folder (read-only)">' + (d.group ? '📁 ' + esc(d.group) : '📂 Unassigned') + '</span>' +
-            '<button type="button" class="rf-btn rf-btn-sm" data-rf-view-d="' + esc(d.slug) + '">' + EYE_SVG + '<span>View Details</span></button>' +
+          : '<div class="rf-thumb">' + RF_ICONS.fileTextLg + '</div>';
+        var footerHtml = guestMode
+          ? '<div class="rf-card-footer">' +
+            '<span class="rf-card-folder-pill" title="Group folder">' + esc(d.group || 'Unassigned') + '</span>' +
+            '<div class="rf-card-footer-right">' +
+            '<button type="button" class="rf-view-link" data-rf-view-d="' + esc(d.slug) + '">' + EYE_SVG + '<span>View Details</span></button>' +
             '<button type="button" class="rf-btn rf-card-menu-btn" data-rf-menu-dg="' + esc(d.slug) + '" title="Download options (DOCX, PDF)" aria-label="Download options">' + DOTS_SVG + '</button>' +
-            '</div>'
-          : '<div class="rf-actions rf-actions-compact">' +
+            '</div></div>'
+          : '<div class="rf-card-footer">' +
             '<select class="rf-move-sel" data-rf-move-d="' + esc(d.slug) + '" title="Change group folder">' + groupOpts(curGs) + '</select>' +
-            '<button type="button" class="rf-btn rf-card-menu-btn" data-rf-menu-d="' + esc(d.slug) + '" title="Actions (View, Edit, Export, Delete)" aria-label="Document actions">' + DOTS_SVG + '</button>' +
+            '<div class="rf-card-footer-right"><button type="button" class="rf-btn rf-card-menu-btn" data-rf-menu-d="' + esc(d.slug) + '" title="Actions (View, Edit, Export, Delete)" aria-label="Document actions">' + DOTS_SVG + '</button></div>' +
             '</div>';
         return '<article class="rf-card">' + thumbHtml + '<div class="rf-card-body">' +
           '<h3 title="' + esc(d.title) + '">' + esc(d.title) + '</h3>' +
           '<div class="rf-sub" title="' + esc(sub) + '">' + esc(sub) + '</div>' +
           (d.jawi_text ? '<p class="rf-desc rf-jawi-card-snippet" dir="rtl" title="Preserved Original Jawi Text">' + esc(d.jawi_text) + '</p>' : '') +
           '<p class="rf-desc">' + esc(d.summary || d.extracted_text || 'No summary yet.') + '</p>' +
-          '<div class="rf-meta">' + (d.file_count || 0) + ' file(s)' + verdict + revBadge + '</div>' +
-          actionsHtml + '</div></article>';
-      }).join('') : '<div class="rf-empty">' + (guestMode ? 'No archival documents match your filters.' : 'No archival documents match your filters. Click "＋ Add Document" to create one.') + '</div>') +
+          '<div class="rf-meta"><span>' + (d.file_count || 0) + ' file(s)</span>' + verdict + revBadge + '</div>' +
+          footerHtml + '</div></article>';
+      }).join('') : '<div class="rf-empty"><strong>No matching documents</strong><span>' + (guestMode ? 'No archival documents match your filters.' : 'Click Add Document to archive a new record.') + '</span></div>') +
       '</div>';
 
     var manageCatsBtn = document.getElementById('rf-manage-cats-btn');
@@ -2351,8 +2414,8 @@
         if (!d) return;
         openCardActionMenu(btn, [
           { label: 'View Details', icon: EYE_SVG, onClick: function () { openGuestDocumentModal(d); } },
-          { label: 'Download DOCX', icon: '<span>📄</span>', href: apiUrl(exportBase + encodeURIComponent(d.slug) + '/export/docx'), download: d.slug + '.docx' },
-          { label: 'Download PDF', icon: '<span>📕</span>', href: apiUrl(exportBase + encodeURIComponent(d.slug) + '/export/pdf'), download: d.slug + '.pdf' }
+          { label: 'Download DOCX', icon: RF_ICONS.download, href: apiUrl(exportBase + encodeURIComponent(d.slug) + '/export/docx'), download: d.slug + '.docx' },
+          { label: 'Download PDF', icon: RF_ICONS.download, href: apiUrl(exportBase + encodeURIComponent(d.slug) + '/export/pdf'), download: d.slug + '.pdf' }
         ]);
       };
     });
@@ -2392,11 +2455,11 @@
               openDocumentModal(d);
             }
           },
-          { label: 'Download DOCX', icon: '<span>📄</span>', href: apiUrl(exportBase + encodeURIComponent(d.slug) + '/export/docx'), download: d.slug + '.docx', onClick: trackExp },
-          { label: 'Download PDF', icon: '<span>📕</span>', href: apiUrl(exportBase + encodeURIComponent(d.slug) + '/export/pdf'), download: d.slug + '.pdf', onClick: trackExp }
+          { label: 'Download DOCX', icon: RF_ICONS.download, href: apiUrl(exportBase + encodeURIComponent(d.slug) + '/export/docx'), download: d.slug + '.docx', onClick: trackExp },
+          { label: 'Download PDF', icon: RF_ICONS.download, href: apiUrl(exportBase + encodeURIComponent(d.slug) + '/export/pdf'), download: d.slug + '.pdf', onClick: trackExp }
         ];
         if (revCnt > 0) {
-          items.push({ label: 'View Changes (' + revCnt + ')', icon: '<span>🕒</span>', onClick: function () { openRevisionsModal('document', d.slug, d.title || d.slug); } });
+          items.push({ label: 'View Changes (' + revCnt + ')', icon: RF_ICONS.clock, onClick: function () { openRevisionsModal('document', d.slug, d.title || d.slug); } });
         }
         items.push({ divider: true });
         items.push({
@@ -2466,10 +2529,10 @@
     wrap.innerHTML =
       '<div class="rf-modal"><h2>' + (doc ? 'Edit Document' : 'Add Archival Document') + '</h2>' +
       '<div class="rf-ai-suggest-box">' +
-      '<div class="rf-ai-suggest-head"><strong>✨ AI Content Auto-Fill</strong><span>Upload an image, PDF, DOCX, or text file — AI will read it and suggest Category, Subject, Year, and Source.</span></div>' +
+      '<div class="rf-ai-suggest-head"><strong style="display:inline-flex;align-items:center;gap:6px">' + RF_ICONS.sparkles + '<span>AI Content Auto-Fill</span></strong><span>Upload an image, PDF, DOCX, or text file — AI will read it and suggest Category, Subject, Year, and Source.</span></div>' +
       '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">' +
       '<input class="rf-input" id="rf-d-aifile" type="file" style="flex:1;min-width:200px" accept=".txt,.md,.csv,.json,.html,.htm,.xml,.pdf,.docx,.jpg,.jpeg,.png,.webp,.bmp"/>' +
-      '<button type="button" class="rf-btn rf-btn-primary rf-btn-sm" id="rf-d-analyze-btn">✨ Analyze &amp; Suggest Fields</button>' +
+      '<button type="button" class="rf-btn rf-btn-primary rf-btn-sm" id="rf-d-analyze-btn">' + RF_ICONS.sparkles + '<span>Analyze &amp; Suggest Fields</span></button>' +
       '</div>' +
       '<div id="rf-d-ai-results" style="margin-top:8px"></div>' +
       '</div>' +
@@ -2486,15 +2549,15 @@
       '<div class="rf-field"><label>Full Date / Era</label><input class="rf-input" id="rf-d-date" placeholder="e.g. 31 Aug 1957 or 13 Muharam 1324H" value="' + esc(doc ? (doc.date_created || [doc.hijri_date, doc.gregorian_date_masihi].filter(Boolean).join(' · ')) : '') + '"/></div>' +
       '<div class="rf-field full"><label>Origin / Location</label><input class="rf-input" id="rf-d-orig" value="' + esc(doc ? doc.origin_location || '' : '') + '"/></div>' +
       (doc ? '<div class="rf-field full"><label>Uploaded Files (duplicate &amp; change-tracked)</label><div id="rf-d-files" style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:6px"></div><input class="rf-input" id="rf-d-addfile" type="file" accept=".txt,.md,.csv,.json,.html,.htm,.xml,.pdf,.docx,.jpg,.jpeg,.png,.webp,.bmp"/><div id="rf-d-authinfo" style="font-size:.8rem;margin-top:6px"></div></div>' : '') +
-      '<div class="rf-field full"><div style="display:flex;justify-content:space-between;align-items:center"><label>Summary</label>' + (doc ? '<button type="button" class="rf-btn rf-btn-ok rf-btn-sm" id="rf-d-sum-btn">✨ Auto-Summarize</button>' : '') + '</div><textarea class="rf-textarea" id="rf-d-sum">' + esc(doc ? doc.summary || '' : '') + '</textarea></div>' +
-      '<div class="rf-field arkib-field full"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px"><label class="arkib-label" for="rf-d-jawi" style="margin-bottom:0">✍️ Original Jawi / Script Text (Teks Jawi Asal · RTL — Preserved)</label><button type="button" class="rf-btn rf-btn-sm" id="rf-d-decode-jawi-btn" title="Transliterate Jawi into Rumi below">🔄 Decode Jawi → Rumi</button></div><textarea class="rf-textarea arkib-input rf-jawi-doc-ta" id="rf-d-jawi" dir="rtl" placeholder="توليس اتاو سيمڤن تيکس جاوي اصل دسيني...">' + esc(doc ? doc.jawi_text || '' : '') + '</textarea></div>' +
+      '<div class="rf-field full"><div style="display:flex;justify-content:space-between;align-items:center"><label>Summary</label>' + (doc ? '<button type="button" class="rf-btn rf-btn-ok rf-btn-sm" id="rf-d-sum-btn">' + RF_ICONS.sparkles + '<span>Auto-Summarize</span></button>' : '') + '</div><textarea class="rf-textarea" id="rf-d-sum">' + esc(doc ? doc.summary || '' : '') + '</textarea></div>' +
+      '<div class="rf-field arkib-field full"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px"><label class="arkib-label" for="rf-d-jawi" style="margin-bottom:0">Original Jawi / Script Text (Teks Jawi Asal · RTL — Preserved)</label><button type="button" class="rf-btn rf-btn-sm" id="rf-d-decode-jawi-btn" title="Transliterate Jawi into Rumi below">' + RF_ICONS.refresh + '<span>Decode Jawi &rarr; Rumi</span></button></div><textarea class="rf-textarea arkib-input rf-jawi-doc-ta" id="rf-d-jawi" dir="rtl" placeholder="توليس اتاو سيمڤن تيکس جاوي اصل دسيني...">' + esc(doc ? doc.jawi_text || '' : '') + '</textarea></div>' +
       '<div class="rf-field arkib-field full"><label class="arkib-label" for="rf-d-text">Digitized / Transcribed Text (Rumi)</label><textarea class="rf-textarea arkib-input" id="rf-d-text" style="min-height:110px">' + esc(doc ? doc.extracted_text || '' : '') + '</textarea></div>' +
       '<div class="rf-field"><label>Key Topics (comma-separated)</label><input class="rf-input" id="rf-d-topics" value="' + esc(doc && Array.isArray(doc.key_topics) ? doc.key_topics.join(', ') : '') + '"/></div>' +
       '<div class="rf-field"><label>Key Names (comma-separated)</label><input class="rf-input" id="rf-d-names" value="' + esc(doc && Array.isArray(doc.key_names) ? doc.key_names.join(', ') : '') + '"/></div>' +
       '<div class="rf-field full"><label>Key Dates (comma-separated)</label><input class="rf-input" id="rf-d-dates" value="' + esc(doc && Array.isArray(doc.key_dates) ? doc.key_dates.join(', ') : '') + '"/></div>' +
       '<div class="rf-field full"><label>Notes</label><textarea class="rf-textarea" id="rf-d-notes">' + esc(doc ? doc.notes || '' : '') + '</textarea></div>' +
       '</div><div class="rf-actions" style="justify-content:space-between;margin-top:16px">' +
-      (doc && Number(doc.revision_count || 0) > 0 ? '<button type="button" class="rf-btn" id="rf-d-compare-btn">🕒 Compare Changes (' + doc.revision_count + ')</button>' : '<span></span>') +
+      (doc && Number(doc.revision_count || 0) > 0 ? '<button type="button" class="rf-btn" id="rf-d-compare-btn">' + RF_ICONS.clock + '<span>Compare Changes (' + doc.revision_count + ')</span></button>' : '<span></span>') +
       '<div style="display:flex;gap:8px"><button type="button" class="rf-btn" id="rf-d-cancel">Cancel</button>' +
       '<button type="submit" class="rf-btn rf-btn-primary">Save Document</button></div></div></form></div>';
 
@@ -2555,7 +2618,7 @@
       if (!f) { toast('Choose an image or document file first', false); return; }
       pendingInitialFile = f;
       aiBtn.disabled = true;
-      aiBtn.textContent = '⏳ Analyzing…';
+      aiBtn.textContent = 'Analyzing…';
       aiOut.innerHTML = '<div style="font-size:.82rem;color:rgb(var(--text-secondary))">Reading file content and generating field suggestions…</div>';
       try {
         var fd = new FormData();
@@ -2570,7 +2633,7 @@
         aiOut.innerHTML =
           '<div class="rf-ai-chips-head">' +
           '<span>Suggested fields from <b>' + esc(f.name) + '</b> (' + esc(r.data.analysis_mode === 'ai_and_deterministic' ? 'AI + Rules' : 'Fast Rules') + ')</span>' +
-          '<button type="button" class="rf-btn rf-btn-ok rf-btn-sm" id="rf-d-apply-all">✓ Apply All Suggestions</button>' +
+          '<button type="button" class="rf-btn rf-btn-ok rf-btn-sm" id="rf-d-apply-all">' + RF_ICONS.check + '<span>Apply All Suggestions</span></button>' +
           '</div>' +
           '<div class="rf-ai-chips">' +
           fields.map(function (sf, idx) {
@@ -2608,7 +2671,7 @@
         aiOut.innerHTML = '<div class="rf-err-banner">Could not analyze file.</div>';
       } finally {
         aiBtn.disabled = false;
-        aiBtn.textContent = '✨ Analyze & Suggest Fields';
+        aiBtn.innerHTML = RF_ICONS.sparkles + '<span>Analyze &amp; Suggest Fields</span>';
       }
     }
     aiBtn.onclick = runAiUploadAnalysis;
@@ -2618,7 +2681,7 @@
       if (!box) return;
       var files = cur.files || [];
       box.innerHTML = files.length ? files.map(function (f) {
-        return '<div class="rf-btn rf-btn-sm" style="gap:8px"><a href="' + esc(apiUrl(f.admin_url)) + '" target="_blank" style="color:inherit;text-decoration:none">📄 ' + esc(f.filename) + '</a><button type="button" class="rf-icon-del" data-del-f="' + esc(f.filename) + '" title="Delete file" style="width:22px;height:22px">' + TRASH_SVG + '</button></div>';
+        return '<div class="rf-btn rf-btn-sm" style="gap:8px"><a href="' + esc(apiUrl(f.admin_url)) + '" target="_blank" style="color:inherit;text-decoration:none;display:inline-flex;align-items:center;gap:5px">' + RF_ICONS.fileText + '<span>' + esc(f.filename) + '</span></a><button type="button" class="rf-icon-del" data-del-f="' + esc(f.filename) + '" title="Delete file" style="width:22px;height:22px">' + TRASH_SVG + '</button></div>';
       }).join('') : '<span style="font-size:.78rem;color:rgb(var(--text-secondary))">No files uploaded yet.</span>';
       box.querySelectorAll('[data-del-f]').forEach(function (x) {
         x.onclick = function () {
@@ -2637,7 +2700,7 @@
       var ai = document.getElementById('rf-d-authinfo');
       if (ai) {
         ai.innerHTML = cur.authenticity_report && cur.authenticity_report.verdict
-          ? '<b>🛡️ Authenticity:</b> ' + esc(cur.authenticity_report.plain_language_verdict || cur.authenticity_report.verdict)
+          ? '<span style="display:inline-flex;align-items:center;gap:5px;vertical-align:middle">' + RF_ICONS.shieldSm + '<b>Authenticity:</b></span> ' + esc(cur.authenticity_report.plain_language_verdict || cur.authenticity_report.verdict)
           : '';
       }
     }
@@ -2672,10 +2735,10 @@
       fIn.onchange = function () { if (fIn.files[0]) { doDocUpload(fIn.files[0], false); fIn.value = ''; } };
 
       document.getElementById('rf-d-sum-btn').onclick = async function (ev) {
-        var btn = ev.target;
-        btn.disabled = true; btn.textContent = '⏳ Summarizing…';
+        var btn = ev.currentTarget || ev.target;
+        btn.disabled = true; btn.textContent = 'Summarizing…';
         var r = await api('/admin/api/documents/' + encodeURIComponent(doc.slug) + '/summarize', { method: 'POST' });
-        btn.disabled = false; btn.textContent = '✨ Auto-Summarize';
+        btn.disabled = false; btn.innerHTML = RF_ICONS.sparkles + '<span>Auto-Summarize</span>';
         if (r.ok && r.data.document) {
           doc = r.data.document;
           document.getElementById('rf-d-sum').value = doc.summary || '';
@@ -2699,7 +2762,7 @@
           return;
         }
         decodeJawiBtn.disabled = true;
-        decodeJawiBtn.textContent = '⏳ Decoding…';
+        decodeJawiBtn.textContent = 'Decoding…';
         try {
           var res = await api('/canvas/api/jawi-preview', {
             method: 'POST',
@@ -2716,7 +2779,7 @@
           toast('Decode error: ' + e.message, false);
         } finally {
           decodeJawiBtn.disabled = false;
-          decodeJawiBtn.textContent = '🔄 Decode Jawi → Rumi';
+          decodeJawiBtn.innerHTML = RF_ICONS.refresh + '<span>Decode Jawi &rarr; Rumi</span>';
         }
       };
     }
@@ -2796,13 +2859,13 @@
       }).join('');
 
       wrap.innerHTML =
-        '<div class="rf-modal"><h2>🏷️ Manage Categories</h2>' +
+        '<div class="rf-modal"><h2 style="display:flex;align-items:center;gap:8px">' + RF_ICONS.tag + '<span>Manage Categories</span></h2>' +
         '<p style="font-size:.84rem;color:rgb(var(--text-secondary));margin:-6px 0 14px">Add, rename, or remove archival categories. Renaming automatically updates matching documents.</p>' +
         '<form id="rf-cat-add-form" class="rf-cat-add-bar">' +
         '<input class="rf-input" id="rf-cat-name" placeholder="New category name (e.g. Perjanjian)" required style="flex:1;min-width:160px"/>' +
         '<input class="rf-input" id="rf-cat-desc" placeholder="Short description (optional)" style="flex:1;min-width:160px"/>' +
-        '<input type="color" id="rf-cat-color" value="#3b82f6" title="Badge color" style="width:40px;height:36px;border-radius:8px;border:1px solid var(--border-medium);background:transparent;cursor:pointer"/>' +
-        '<button type="submit" class="rf-btn rf-btn-primary rf-btn-sm">＋ Add</button>' +
+        '<input type="color" id="rf-cat-color" value="#2563eb" title="Badge color" style="width:40px;height:36px;border-radius:6px;border:1px solid var(--ap-input-border);background:transparent;cursor:pointer"/>' +
+        '<button type="submit" class="rf-btn rf-btn-primary rf-btn-sm">' + RF_ICONS.plus + '<span>Add</span></button>' +
         '</form>' +
         '<div class="rf-cat-list">' + (rows || '<div class="rf-empty">No categories yet.</div>') + '</div>' +
         '<div class="rf-actions" style="justify-content:flex-end;margin-top:14px"><button type="button" class="rf-btn" id="rf-cat-close">Done</button></div>' +
@@ -2886,7 +2949,7 @@
     var topFlds = (pref.top_folders || []).map(function (x) { return '<span class="rf-badge">' + esc(x.value) + ' (' + x.clicks + ')</span>'; }).join(' ');
 
     wrap.innerHTML =
-      '<div class="rf-modal"><h2>⭐ My Preferences &amp; Learned Interests</h2>' +
+      '<div class="rf-modal"><h2 style="display:flex;align-items:center;gap:8px">' + RF_ICONS.sliders + '<span>My Preferences &amp; Learned Interests</span></h2>' +
       '<p style="font-size:.84rem;color:rgb(var(--text-secondary));margin:-6px 0 14px">ArkibVision learns which categories, sources, and folders you click most often, and lets you pin your own preferred items.</p>' +
       '<div class="rf-pref-learned">' +
       '<div><b>Most Clicked Categories:</b> ' + (topCats || '<span style="opacity:.7">No clicks recorded yet</span>') + '</div>' +
@@ -2934,7 +2997,7 @@
   async function openRevisionsModal(entityType, slug, title) {
     var wrap = document.createElement('div');
     wrap.className = 'rf-modal-backdrop';
-    wrap.innerHTML = '<div class="rf-modal rf-modal-wide"><h2>🕒 Change History — ' + esc(title) + '</h2><div class="rf-empty">Loading revision history…</div></div>';
+    wrap.innerHTML = '<div class="rf-modal rf-modal-wide"><h2 style="display:flex;align-items:center;gap:8px">' + RF_ICONS.clock + '<span>Change History — ' + esc(title) + '</span></h2><div class="rf-empty">Loading revision history…</div></div>';
     document.body.appendChild(wrap);
     wrap.onclick = function (e) { if (e.target === wrap) wrap.remove(); };
 
@@ -2945,7 +3008,7 @@
     function drawRev() {
       if (!revs.length) {
         wrap.innerHTML =
-          '<div class="rf-modal"><h2>🕒 Change History — ' + esc(title) + '</h2>' +
+          '<div class="rf-modal"><h2 style="display:flex;align-items:center;gap:8px">' + RF_ICONS.clock + '<span>Change History — ' + esc(title) + '</span></h2>' +
           '<div class="rf-empty">No edits or file changes recorded for this record yet.</div>' +
           '<div class="rf-actions" style="justify-content:flex-end;margin-top:14px"><button type="button" class="rf-btn" id="rf-rev-close">Close</button></div></div>';
         wrap.querySelector('#rf-rev-close').onclick = function () { wrap.remove(); };
@@ -2976,14 +3039,14 @@
         detailHtml += '<div class="rf-diff-section"><h4>File / Image Change — ' + esc(fd.filename) + ' (' + esc(fd.change_kind) + ')</h4>' +
           '<div class="rf-diff-cols">' +
           '<div class="rf-diff-before"><div class="rf-diff-lbl">Before</div>' +
-          (fd.is_image && fd.before_snapshot_url ? '<img class="rf-diff-img" src="' + esc(apiUrl(fd.before_snapshot_url)) + '" alt="Before"/>' : '<div class="rf-diff-placeholder">' + (fd.before_snapshot_url ? '📄 Previous file snapshot saved' : '(did not exist)') + '</div>') +
+          (fd.is_image && fd.before_snapshot_url ? '<img class="rf-diff-img" src="' + esc(apiUrl(fd.before_snapshot_url)) + '" alt="Before"/>' : '<div class="rf-diff-placeholder">' + (fd.before_snapshot_url ? '<span style="display:inline-flex;align-items:center;gap:6px">' + RF_ICONS.fileText + '<span>Previous file snapshot saved</span></span>' : '(did not exist)') + '</div>') +
           '<div class="rf-diff-meta">' +
           (fd.before_dims ? 'Dimensions: ' + esc(fd.before_dims) + '<br/>' : '') +
           (fd.before_size != null ? 'Size: ' + fd.before_size + ' bytes<br/>' : '') +
           (fd.before_sha256 ? 'SHA-256: <code>' + esc(fd.before_sha256.slice(0, 16)) + '…</code>' : '') +
           '</div></div>' +
           '<div class="rf-diff-after"><div class="rf-diff-lbl">After</div>' +
-          (fd.is_image && fd.after_snapshot_url ? '<img class="rf-diff-img" src="' + esc(apiUrl(fd.after_snapshot_url)) + '" alt="After"/>' : '<div class="rf-diff-placeholder">' + (fd.after_snapshot_url ? '📄 Updated file snapshot saved' : '(removed)') + '</div>') +
+          (fd.is_image && fd.after_snapshot_url ? '<img class="rf-diff-img" src="' + esc(apiUrl(fd.after_snapshot_url)) + '" alt="After"/>' : '<div class="rf-diff-placeholder">' + (fd.after_snapshot_url ? '<span style="display:inline-flex;align-items:center;gap:6px">' + RF_ICONS.fileText + '<span>Updated file snapshot saved</span></span>' : '(removed)') + '</div>') +
           '<div class="rf-diff-meta">' +
           (fd.after_dims ? 'Dimensions: ' + esc(fd.after_dims) + '<br/>' : '') +
           (fd.after_size != null ? 'Size: ' + fd.after_size + ' bytes<br/>' : '') +
@@ -2995,7 +3058,7 @@
 
       wrap.innerHTML =
         '<div class="rf-modal rf-modal-wide">' +
-        '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px"><div><h2 style="margin:0">🕒 Before vs. After Changes — ' + esc(title) + '</h2><div style="font-size:.82rem;color:rgb(var(--text-secondary))">' + revs.length + ' recorded revision(s)</div></div><button type="button" class="rf-btn rf-btn-sm" id="rf-rev-close">✕ Close</button></div>' +
+        '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px"><div><h2 style="margin:0;display:flex;align-items:center;gap:8px">' + RF_ICONS.clock + '<span>Before vs. After Changes — ' + esc(title) + '</span></h2><div style="font-size:.82rem;color:rgb(var(--text-secondary))">' + revs.length + ' recorded revision(s)</div></div><button type="button" class="rf-btn rf-btn-sm" id="rf-rev-close">' + RF_ICONS.close + '<span>Close</span></button></div>' +
         '<div class="rf-rev-layout"><div class="rf-rev-list">' + listHtml + '</div><div class="rf-rev-detail">' + detailHtml + '</div></div>' +
         '</div>';
 
@@ -3012,14 +3075,14 @@
     var wrap = document.createElement('div');
     wrap.className = 'rf-modal-backdrop';
     wrap.innerHTML =
-      '<div class="rf-modal"><h2>🗄️ Inspect External SQL / Database Audit Logs</h2>' +
+      '<div class="rf-modal"><h2 style="display:flex;align-items:center;gap:8px">' + RF_ICONS.database + '<span>Inspect External SQL / Database Audit Logs</span></h2>' +
       '<p style="font-size:.84rem;color:rgb(var(--text-secondary));margin:-6px 0 12px">Paste raw SQL queries or JSONL audit lines to scan for SQL injection, destructive queries missing WHERE, DDL schema changes, or unbounded SELECT * dumps.</p>' +
       '<div class="rf-field"><label>Actor / DB User (optional)</label><input class="rf-input" id="rf-sql-actor" value="external_db_user"/></div>' +
       '<div class="rf-field" style="margin-top:10px"><label>SQL Queries or Audit Log Lines</label><textarea class="rf-textarea" id="rf-sql-input" style="min-height:150px;font-family:monospace" placeholder="SELECT * FROM archival_profiles;\nDELETE FROM documents;\nSELECT * FROM users WHERE name = \'\' OR 1=1 UNION SELECT * FROM secrets--"></textarea></div>' +
       '<div id="rf-sql-out" style="margin-top:10px"></div>' +
       '<div class="rf-actions" style="justify-content:flex-end;margin-top:14px">' +
       '<button type="button" class="rf-btn" id="rf-sql-cancel">Close</button>' +
-      '<button type="button" class="rf-btn rf-btn-primary" id="rf-sql-run">🔍 Run Rules Engine</button>' +
+      '<button type="button" class="rf-btn rf-btn-primary" id="rf-sql-run">' + RF_ICONS.search + '<span>Run Rules Engine</span></button>' +
       '</div></div>';
 
     document.body.appendChild(wrap);
@@ -3043,7 +3106,7 @@
         '<div class="rf-audit-summary-box"><b>Scanned ' + Number(r.data.lines_analyzed || 0) + ' line(s) · Found ' + alerts.length + ' anomaly(ies) · Risk: ' + esc(r.data.risk_level) + '</b>' +
         (alerts.length ? '<ul style="margin:8px 0 0;padding-left:18px">' + alerts.map(function (a) {
           return '<li><span class="rf-badge ' + (a.severity === 'CRITICAL' || a.severity === 'HIGH' ? 'rf-badge-crit' : 'rf-badge-warn') + '">' + esc(a.severity) + '</span> <b>' + esc(a.title) + '</b> — ' + esc(a.recommended_action) + '</li>';
-        }).join('') + '</ul>' : '<div style="margin-top:6px;color:#10b981">✓ No abnormal SQL patterns found.</div>') +
+        }).join('') + '</ul>' : '<div style="margin-top:6px;color:#34d399;display:inline-flex;align-items:center;gap:6px">' + RF_ICONS.check + '<span>No abnormal SQL patterns found.</span></div>') +
         '</div>';
       if (onDone) onDone();
     };
@@ -3079,12 +3142,12 @@
 
   function changeActionBadge(action) {
     var a = String(action || '').toLowerCase();
-    if (a === 'created') return '<span class="rf-badge rf-badge-ok">＋ CREATED</span>';
-    if (a === 'file_added') return '<span class="rf-badge rf-badge-ok">＋ FILE ADDED</span>';
-    if (a === 'deleted' || a === 'file_deleted') return '<span class="rf-badge rf-badge-crit">✕ DELETED</span>';
-    if (a === 'external_modified') return '<span class="rf-badge rf-badge-crit">⚠ DISK CHANGED</span>';
-    if (a === 'image_edited' || a === 'file_replaced') return '<span class="rf-badge rf-badge-warn">✎ FILE REPLACED</span>';
-    return '<span class="rf-badge rf-badge-warn">✎ UPDATED</span>';
+    if (a === 'created') return '<span class="rf-badge rf-badge-ok">Created</span>';
+    if (a === 'file_added') return '<span class="rf-badge rf-badge-ok">File Added</span>';
+    if (a === 'deleted' || a === 'file_deleted') return '<span class="rf-badge rf-badge-crit">Deleted</span>';
+    if (a === 'external_modified') return '<span class="rf-badge rf-badge-crit">Disk Changed</span>';
+    if (a === 'image_edited' || a === 'file_replaced') return '<span class="rf-badge rf-badge-warn">File Replaced</span>';
+    return '<span class="rf-badge rf-badge-warn">Updated</span>';
   }
 
   // ─── Tab 5: User Behavior Insights, Search History & Hot-Topics Graphs ────
@@ -3179,7 +3242,7 @@
       var barColor = palette[idx % palette.length];
       return '<div class="rf-bar-row">' +
         '<div class="rf-bar-lbl"><strong>' + esc(t.topic) + '</strong>' +
-        (Number(t.recent_24h || 0) > 0 ? ' <span class="rf-badge rf-badge-warn">🔥 ' + t.recent_24h + ' today</span>' : '') + '</div>' +
+        (Number(t.recent_24h || 0) > 0 ? ' <span class="rf-badge rf-badge-warn">' + t.recent_24h + ' today</span>' : '') + '</div>' +
         '<div class="rf-bar-track"><div class="rf-bar-fill" style="width:' + pct + '%;background:' + barColor + '"></div></div>' +
         '<div class="rf-bar-val">' + Number(t.count || 0) + '×</div>' +
         '</div>';
@@ -3188,7 +3251,7 @@
     var insightCards = Array.isArray(bd.admin_insight_cards) && bd.admin_insight_cards.length
       ? bd.admin_insight_cards
       : insights.map(function (ins) {
-        return { icon: '💡', tag: 'INSIGHT', tone: 'info', headline: 'User Activity Insight', metric: '', detail: ins };
+        return { tag: 'INSIGHT', tone: 'info', headline: 'User Activity Insight', metric: '', detail: ins };
       });
 
     var insightCardsHtml =
@@ -3197,7 +3260,7 @@
         var bCls = c.tone === 'warn' ? 'rf-badge-warn' : c.tone === 'ok' ? 'rf-badge-ok' : 'rf-badge-info';
         return '<div class="rf-insight-card rf-insight-' + esc(c.tone || 'info') + '">' +
           '<div class="rf-insight-top">' +
-          '<span class="rf-badge ' + bCls + '">' + esc(c.icon || '💡') + ' ' + esc(c.tag || 'INSIGHT') + '</span>' +
+          '<span class="rf-badge ' + bCls + '">' + esc(c.tag || 'INSIGHT') + '</span>' +
           (c.metric ? '<span class="rf-insight-metric">' + esc(c.metric) + '</span>' : '') +
           '</div>' +
           '<div class="rf-insight-head">' + esc(c.headline || '') + '</div>' +
@@ -3207,52 +3270,52 @@
       '</div>';
 
     body.innerHTML =
-      '<div class="rf-section-head"><div><h2>📈 User Behavior, Search History &amp; Hot Topics</h2>' +
-      '<p>Automatically analyzes what users ask in the chatbot, what they search, and which records they check most frequently — ranked with recency-weighted scoring.</p></div>' +
-      '<div style="display:flex;gap:8px;flex-wrap:wrap">' +
-      '<button type="button" class="rf-btn rf-btn-primary" id="rf-ins-refresh">↻ Refresh Analytics</button>' +
+      '<div class="rf-section-head"><div><h2>User Behavior, Search History &amp; Hot Topics</h2>' +
+      '<p>Analyzes what users ask in the chatbot, what they search, and which records they check most frequently — ranked with recency-weighted scoring.</p></div>' +
+      '<div class="rf-head-actions">' +
+      '<button type="button" class="rf-btn rf-btn-primary" id="rf-ins-refresh">' + RF_ICONS.refresh + '<span>Refresh Analytics</span></button>' +
       '</div></div>' +
       '<div class="rf-kpi-grid">' +
       '<div class="rf-kpi-card"><div class="rf-kpi-lbl">Total User Signals</div><div class="rf-kpi-val">' + Number(sum.total_events || 0) + '</div></div>' +
-      '<div class="rf-kpi-card"><div class="rf-kpi-lbl">Chatbot Questions</div><div class="rf-kpi-val" style="color:#60a5fa">' + Number(sum.chatbot_questions || 0) + '</div></div>' +
-      '<div class="rf-kpi-card"><div class="rf-kpi-lbl">Admin Searches</div><div class="rf-kpi-val" style="color:#fbbf24">' + Number(sum.search_queries || 0) + '</div></div>' +
-      '<div class="rf-kpi-card"><div class="rf-kpi-lbl">Records Checked</div><div class="rf-kpi-val" style="color:#34d399">' + Number(sum.item_checks || 0) + '</div></div>' +
+      '<div class="rf-kpi-card"><div class="rf-kpi-lbl">Chatbot Questions</div><div class="rf-kpi-val">' + Number(sum.chatbot_questions || 0) + '</div></div>' +
+      '<div class="rf-kpi-card"><div class="rf-kpi-lbl">Admin Searches</div><div class="rf-kpi-val">' + Number(sum.search_queries || 0) + '</div></div>' +
+      '<div class="rf-kpi-card"><div class="rf-kpi-lbl">Records Checked</div><div class="rf-kpi-val">' + Number(sum.item_checks || 0) + '</div></div>' +
       '<div class="rf-kpi-card"><div class="rf-kpi-lbl">Hot Topics Detected</div><div class="rf-kpi-val">' + Number(sum.hot_topic_count || 0) + '</div></div>' +
       '</div>' +
-      '<div class="rf-audit-panel"><h3>💡 Actionable Admin Insights</h3>' + insightCardsHtml + '</div>' +
+      '<div class="rf-audit-panel"><h3>' + RF_ICONS.sparkles + '<span>Actionable Admin Insights</span></h3>' + insightCardsHtml + '</div>' +
       '<div class="rf-chart-grid">' +
-      '<div class="rf-audit-panel"><h3>🔥 Hot Topics &amp; Trending Keywords</h3><div class="rf-bar-chart">' + hotTopicsHtml + '</div></div>' +
-      '<div class="rf-audit-panel"><h3>📈 7-Day User Activity Trend</h3>' +
+      '<div class="rf-audit-panel"><h3>' + RF_ICONS.trendingUp + '<span>Hot Topics &amp; Trending Keywords</span></h3><div class="rf-bar-chart">' + hotTopicsHtml + '</div></div>' +
+      '<div class="rf-audit-panel"><h3>' + RF_ICONS.activity + '<span>7-Day User Activity Trend</span></h3>' +
       '<div class="rf-chart-legend"><span><i style="background:#3b82f6"></i> Chatbot Questions</span><span><i style="background:#f59e0b"></i> Searches</span><span><i style="background:#10b981"></i> Records Checked</span></div>' +
       trendSvg + '</div>' +
-      '<div class="rf-audit-panel"><h3>🍩 Most Used AI Features &amp; Interests</h3>' + donutHtml + '</div>' +
-      '<div class="rf-audit-panel"><h3>💬 Frequently Asked in Chatbot</h3>' +
+      '<div class="rf-audit-panel"><h3>' + RF_ICONS.sliders + '<span>Most Used AI Features &amp; Interests</span></h3>' + donutHtml + '</div>' +
+      '<div class="rf-audit-panel"><h3>' + RF_ICONS.fileText + '<span>Frequently Asked in Chatbot</span></h3>' +
       (questions.length ? questions.slice(0, 8).map(function (q) {
         return '<div class="rf-alert-row"><div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start"><strong>“' + esc(q.question) + '”</strong><span class="rf-badge rf-badge-info">' + Number(q.count || 1) + '×</span></div>' +
-          '<div style="font-size:.75rem;color:rgb(var(--text-secondary));margin-top:4px">' + esc(q.feature || 'Chatbot') + ' · ' + esc(fmtTime(q.last_seen)) + '</div></div>';
-      }).join('') : '<div style="font-size:.84rem;color:rgb(var(--text-secondary))">No chatbot questions logged yet. Send any question in the LibreChat chatbox to track it here.</div>') +
+          '<div style="font-size:.75rem;color:var(--ap-text-secondary);margin-top:4px">' + esc(q.feature || 'Chatbot') + ' · ' + esc(fmtTime(q.last_seen)) + '</div></div>';
+      }).join('') : '<div style="font-size:.84rem;color:var(--ap-text-secondary)">No chatbot questions logged yet. Send any question in the LibreChat chatbox to track it here.</div>') +
       '</div></div>' +
       '<div class="rf-chart-grid">' +
-      '<div class="rf-audit-panel"><h3>🔍 Top &amp; Recent Search Queries</h3>' +
+      '<div class="rf-audit-panel"><h3>' + RF_ICONS.search + '<span>Top &amp; Recent Search Queries</span></h3>' +
       (searches.length ? searches.slice(0, 10).map(function (s) {
-        return '<div class="rf-alert-row" style="display:flex;justify-content:space-between;align-items:center;gap:8px"><div><strong>' + esc(s.query) + '</strong> <span class="rf-badge">' + esc(s.channel) + '</span><div style="font-size:.74rem;color:rgb(var(--text-secondary))">' + esc(fmtTime(s.last_seen)) + '</div></div><span class="rf-badge rf-badge-warn">' + Number(s.count || 1) + '×</span></div>';
-      }).join('') : '<div style="font-size:.84rem;color:rgb(var(--text-secondary))">No search history recorded yet.</div>') +
+        return '<div class="rf-alert-row" style="display:flex;justify-content:space-between;align-items:center;gap:8px"><div><strong>' + esc(s.query) + '</strong> <span class="rf-badge">' + esc(s.channel) + '</span><div style="font-size:.74rem;color:var(--ap-text-secondary)">' + esc(fmtTime(s.last_seen)) + '</div></div><span class="rf-badge rf-badge-warn">' + Number(s.count || 1) + '×</span></div>';
+      }).join('') : '<div style="font-size:.84rem;color:var(--ap-text-secondary)">No search history recorded yet.</div>') +
       '</div>' +
-      '<div class="rf-audit-panel"><h3>⭐ Most Frequently Checked Records</h3>' +
+      '<div class="rf-audit-panel"><h3>' + RF_ICONS.eye + '<span>Most Frequently Checked Records</span></h3>' +
       (checked.length ? checked.slice(0, 10).map(function (it) {
-        return '<div class="rf-alert-row" style="display:flex;justify-content:space-between;align-items:center;gap:8px"><div><span class="rf-badge rf-badge-info">' + esc(it.entity_type) + '</span> <strong>' + esc(it.title) + '</strong>' + (it.category ? ' <span class="rf-badge">' + esc(it.category) + '</span>' : '') + '<div style="font-size:.74rem;color:rgb(var(--text-secondary))">Last checked ' + esc(fmtTime(it.last_seen)) + '</div></div><span class="rf-badge rf-badge-ok">' + Number(it.count || 1) + ' views</span></div>';
-      }).join('') : '<div style="font-size:.84rem;color:rgb(var(--text-secondary))">No frequently checked records yet.</div>') +
+        return '<div class="rf-alert-row" style="display:flex;justify-content:space-between;align-items:center;gap:8px"><div><span class="rf-badge rf-badge-info">' + esc(it.entity_type) + '</span> <strong>' + esc(it.title) + '</strong>' + (it.category ? ' <span class="rf-badge">' + esc(it.category) + '</span>' : '') + '<div style="font-size:.74rem;color:var(--ap-text-secondary)">Last checked ' + esc(fmtTime(it.last_seen)) + '</div></div><span class="rf-badge rf-badge-ok">' + Number(it.count || 1) + ' views</span></div>';
+      }).join('') : '<div style="font-size:.84rem;color:var(--ap-text-secondary)">No frequently checked records yet.</div>') +
       '</div></div>' +
-      '<div class="rf-audit-panel"><h3>🕒 Recent User Search &amp; Chatbot History (' + history.length + ')</h3>' +
+      '<div class="rf-audit-panel"><h3>' + RF_ICONS.clock + '<span>Recent User Search &amp; Chatbot History (' + history.length + ')</span></h3>' +
       '<div style="overflow-x:auto"><table class="rf-audit-table"><thead><tr><th>When</th><th>Channel</th><th>Topic / Query / Item</th><th>Feature</th></tr></thead><tbody>' +
       (history.length ? history.slice(0, 20).map(function (h) {
-        var chLbl = h.source === 'chatbot_prompt' ? '💬 Chatbot Question'
-          : h.source === 'chatbot_tool' ? '🤖 Chatbot Tool (' + (h.tool_name || 'AI') + ')'
-          : h.source === 'admin_search' ? '🔍 Admin Search'
-          : '👁️ Record Check';
+        var chLbl = h.source === 'chatbot_prompt' ? 'Chatbot Question'
+          : h.source === 'chatbot_tool' ? 'Chatbot Tool (' + (h.tool_name || 'AI') + ')'
+          : h.source === 'admin_search' ? 'Admin Search'
+          : 'Record Check';
         var text = h.query_text || h.item_title || h.item_slug || '—';
         return '<tr><td style="white-space:nowrap">' + esc(fmtTime(h.timestamp)) + '</td><td><span class="rf-badge">' + esc(chLbl) + '</span></td><td>' + esc(text) + '</td><td>' + esc(h.feature_group || '—') + '</td></tr>';
-      }).join('') : '<tr><td colspan="4" style="text-align:center;color:rgb(var(--text-secondary))">No user search or chatbot history recorded yet.</td></tr>') +
+      }).join('') : '<tr><td colspan="4" style="text-align:center;color:var(--ap-text-secondary)">No user search or chatbot history recorded yet.</td></tr>') +
       '</tbody></table></div></div>';
 
     document.getElementById('rf-ins-refresh').onclick = function () { refreshAll(true); };
@@ -3290,13 +3353,13 @@
         ? 'rf-callout-warn'
         : 'rf-callout-ok';
     var statusHeadline = (alertCount === 0 && outlierCount === 0)
-      ? '✅ All Clear — No Security or Access Anomalies Detected'
-      : '⚠️ ' + (alertCount + outlierCount) + ' Anomaly Finding(s) Require Admin Review';
+      ? (RF_ICONS.check + '<span>All Clear — No Security or Access Anomalies Detected</span>')
+      : (RF_ICONS.alertTriangle + '<span>' + (alertCount + outlierCount) + ' Anomaly Finding(s) Require Admin Review</span>');
 
     var sourceLabel = state.auditAiSource
       ? (String(state.auditAiSource).toLowerCase().indexOf('fallback') !== -1
-        ? '🛡️ Rules & Statistical Engine'
-        : '✨ Local AI Analysis')
+        ? 'Rules & Statistical Engine'
+        : 'Local AI Analysis')
       : '';
 
     function fmtDurHuman(msVal) {
@@ -3318,16 +3381,16 @@
 
       parts.push(
         '<div class="rf-aud-meta-strip">' +
-        '<span><b>Risk Level:</b> <span class="rf-badge ' + sevCls(snap.risk_level) + '">' + esc(snap.risk_level) + ' · ' + Number(snap.risk_score || 0) + '/100</span></span>' +
-        '<span><b>Scope:</b> ' + Number(snap.total_events_analyzed || 0) + ' analyzed events</span>' +
-        '<span><b>Last Checked:</b> ' + esc(fmtTime(snap.generated_at)) + '</span>' +
+        '<span><strong>Risk Level:</strong> <span class="rf-badge ' + sevCls(snap.risk_level) + '">' + esc(snap.risk_level) + ' · ' + Number(snap.risk_score || 0) + '/100</span></span>' +
+        '<span><strong>Scope:</strong> ' + Number(snap.total_events_analyzed || 0) + ' analyzed events</span>' +
+        '<span><strong>Last Checked:</strong> ' + esc(fmtTime(snap.generated_at)) + '</span>' +
         '</div>'
       );
 
       if (rules.length) {
         parts.push(
           '<div class="rf-aud-sec">' +
-          '<div class="rf-aud-sec-head">🚨 Security &amp; Access Rules Flagged (' + rules.length + ')</div>' +
+          '<div class="rf-aud-sec-head">Security &amp; Access Rules Flagged (' + rules.length + ')</div>' +
           '<div class="rf-aud-card-list">' +
           rules.map(function (a) {
             return '<div class="rf-aud-finding-card rf-aud-sev-' + esc(String(a.severity || 'MEDIUM').toLowerCase()) + '">' +
@@ -3339,7 +3402,7 @@
               '</div>' +
               '<p class="rf-aud-finding-desc">' + esc(a.description || '') + '</p>' +
               (a.recommended_action
-                ? '<div class="rf-aud-rec"><span>💡 <b>Recommended Action:</b> ' + esc(a.recommended_action) + '</span></div>'
+                ? '<div class="rf-aud-rec"><strong>Recommended Action:</strong> ' + esc(a.recommended_action) + '</div>'
                 : '') +
               '</div>';
           }).join('') +
@@ -3348,7 +3411,6 @@
       }
 
       if (outliers.length) {
-        // Group identical outlier explanations/endpoints so repeated spikes read cleanly with a count badge
         var grouped = [];
         var gMap = {};
         outliers.forEach(function (o) {
@@ -3365,7 +3427,7 @@
 
         parts.push(
           '<div class="rf-aud-sec">' +
-          '<div class="rf-aud-sec-head">📈 Behavioral &amp; Latency Outliers (' + outliers.length + ')</div>' +
+          '<div class="rf-aud-sec-head">Behavioral &amp; Latency Outliers (' + outliers.length + ')</div>' +
           '<div class="rf-aud-card-list">' +
           grouped.map(function (g) {
             var o = g.item;
@@ -3388,12 +3450,11 @@
         );
       }
 
-      // If real Ollama LLM prose was generated (not deterministic_fallback), show formatted AI summary too
       if (state.auditAiExplanation && String(state.auditAiSource || '').toLowerCase().indexOf('fallback') === -1) {
         var lines = String(state.auditAiExplanation).split(/\r?\n/).map(function (ln) { return ln.trim(); }).filter(Boolean);
         parts.push(
           '<div class="rf-aud-sec">' +
-          '<div class="rf-aud-sec-head">✨ AI Executive Assessment</div>' +
+          '<div class="rf-aud-sec-head">AI Executive Assessment</div>' +
           '<div class="rf-aud-ai-prose">' +
           lines.map(function (ln) {
             if (ln.indexOf('- ') === 0 || ln.indexOf('* ') === 0) {
@@ -3424,30 +3485,30 @@
         var d = state.documents.find(function (x) { return x.slug === sl; });
         if (d) {
           var folder = d.group || 'Unassigned';
-          return { exists: true, label: '📍 Documents › ' + folder + (d.category ? ' · ' + d.category : ''), tab: 'documents', item: d };
+          return { exists: true, label: 'Documents › ' + folder + (d.category ? ' · ' + d.category : ''), tab: 'documents', item: d };
         }
-        return { exists: false, label: '🗑️ Removed — no longer in Documents' };
+        return { exists: false, label: 'Removed — no longer in Documents' };
       }
       if (et === 'profile') {
         var p = state.profiles.find(function (x) { return x.slug === sl; });
         if (p) {
           var pf = p.group || 'Unassigned';
-          return { exists: true, label: '📍 People › ' + pf, tab: 'people', item: p };
+          return { exists: true, label: 'People › ' + pf, tab: 'people', item: p };
         }
-        return { exists: false, label: '🗑️ Removed — no longer in People' };
+        return { exists: false, label: 'Removed — no longer in People' };
       }
       if (et === 'location') {
         var l = state.locations.find(function (x) { return x.slug === sl; });
         if (l) {
           var lf = l.group || 'Unassigned';
-          return { exists: true, label: '📍 Locations › ' + lf, tab: 'locations', item: l };
+          return { exists: true, label: 'Locations › ' + lf, tab: 'locations', item: l };
         }
-        return { exists: false, label: '🗑️ Removed — no longer in Locations' };
+        return { exists: false, label: 'Removed — no longer in Locations' };
       }
       if (et === 'category') {
         var c = state.categories.find(function (x) { return x.slug === sl; });
-        if (c) return { exists: true, label: '🏷️ Documents › Manage Categories', tab: 'categories', item: c };
-        return { exists: false, label: '🗑️ Removed from Categories' };
+        if (c) return { exists: true, label: 'Documents › Manage Categories', tab: 'categories', item: c };
+        return { exists: false, label: 'Removed from Categories' };
       }
       return { exists: false, label: 'Archive log' };
     }
@@ -3455,13 +3516,13 @@
     var diskHtml = '';
     if (state.diskScanResult) {
       var ds = state.diskScanResult;
-      diskHtml = '<div class="rf-audit-panel"><h3>💾 External On-Disk File Change Scan</h3>' +
-        '<div style="font-size:.84rem;margin-bottom:8px">Checked <b>' + Number(ds.checked_files || 0) + '</b> registered files · Modified externally: <b>' + Number(ds.modified_count || 0) + '</b> · Missing: <b>' + Number(ds.missing_count || 0) + '</b></div>' +
+      diskHtml = '<div class="rf-audit-panel"><h3>' + RF_ICONS.hardDrive + '<span>External On-Disk File Change Scan</span></h3>' +
+        '<div style="font-size:.84rem;margin-bottom:8px">Checked <strong>' + Number(ds.checked_files || 0) + '</strong> registered files · Modified externally: <strong>' + Number(ds.modified_count || 0) + '</strong> · Missing: <strong>' + Number(ds.missing_count || 0) + '</strong></div>' +
         ((ds.findings && ds.findings.length)
           ? ds.findings.map(function (f) {
-            return '<div class="rf-alert-row"><span class="rf-badge rf-badge-crit">' + esc(f.kind) + '</span> <b>' + esc(f.label || f.path) + '</b> <code>' + esc(f.path) + '</code></div>';
+            return '<div class="rf-alert-row"><span class="rf-badge rf-badge-crit">' + esc(f.kind) + '</span> <strong>' + esc(f.label || f.path) + '</strong> <code class="rf-inline-code">' + esc(f.path) + '</code></div>';
           }).join('')
-          : '<div style="font-size:.84rem;color:#10b981">✓ All registered archival files match their verified SHA-256 checksums on disk.</div>') +
+          : '<div style="font-size:.84rem;color:var(--ap-ok-fg);display:inline-flex;align-items:center;gap:6px">' + RF_ICONS.check + '<span>All registered archival files match their verified SHA-256 checksums on disk.</span></div>') +
         '</div>';
     }
 
@@ -3470,17 +3531,17 @@
     var cntDeleted = allRevs.filter(function (rv) { return rv.action === 'deleted' || rv.action === 'file_deleted'; }).length;
 
     body.innerHTML =
-      '<div class="rf-section-head"><div><h2>🛡️ Audit Management, Anomaly Inspection &amp; Change Log</h2>' +
-      '<p>Tracks created, added, updated, and deleted items with Before/After diffs, plus Rules Engine anomaly detection, statistical outliers, and formal DOCX/PDF audit reports.</p></div>' +
-      '<div style="display:flex;gap:8px;flex-wrap:wrap">' +
-      '<button type="button" class="rf-btn rf-btn-primary" id="rf-aud-explain-btn">✨ AI Explain Anomalies</button>' +
-      '<button type="button" class="rf-btn" id="rf-aud-sql-btn">🗄️ Inspect SQL Logs</button>' +
-      '<button type="button" class="rf-btn" id="rf-aud-disk-btn">🔍 Scan Disk Changes</button>' +
-      '<a class="rf-btn" href="' + esc(apiUrl('/admin/api/audit/report/docx')) + '" download="arkib_audit_report.docx">📄 DOCX Report</a>' +
-      '<a class="rf-btn" href="' + esc(apiUrl('/admin/api/audit/report/pdf')) + '" download="arkib_audit_report.pdf">📕 PDF Report</a>' +
+      '<div class="rf-section-head"><div><h2>Audit Management, Anomaly Inspection &amp; Change Log</h2>' +
+      '<p>Tracks created, updated, and deleted items with Before/After diffs, Rules Engine anomaly detection, statistical outliers, and DOCX/PDF audit reports.</p></div>' +
+      '<div class="rf-head-actions">' +
+      '<button type="button" class="rf-btn" id="rf-aud-sql-btn">' + RF_ICONS.database + '<span>Inspect SQL Logs</span></button>' +
+      '<button type="button" class="rf-btn" id="rf-aud-disk-btn">' + RF_ICONS.hardDrive + '<span>Scan Disk</span></button>' +
+      '<a class="rf-btn" href="' + esc(apiUrl('/admin/api/audit/report/docx')) + '" download="arkib_audit_report.docx">' + RF_ICONS.download + '<span>DOCX</span></a>' +
+      '<a class="rf-btn" href="' + esc(apiUrl('/admin/api/audit/report/pdf')) + '" download="arkib_audit_report.pdf">' + RF_ICONS.download + '<span>PDF</span></a>' +
+      '<button type="button" class="rf-btn rf-btn-primary" id="rf-aud-explain-btn">' + RF_ICONS.sparkles + '<span>AI Explain Anomalies</span></button>' +
       '</div></div>' +
       '<div class="rf-kpi-grid">' +
-      '<div class="rf-kpi-card"><div class="rf-kpi-lbl">Overall Risk</div><div class="rf-kpi-val"><span class="rf-badge ' + sevCls(snap.risk_level) + '" style="font-size:.95rem;padding:4px 10px">' + esc(snap.risk_level) + '</span> <span style="font-size:.9rem">' + Number(snap.risk_score || 0) + '/100</span></div></div>' +
+      '<div class="rf-kpi-card"><div class="rf-kpi-lbl">Overall Risk</div><div class="rf-kpi-val"><span class="rf-badge ' + sevCls(snap.risk_level) + '" style="font-size:.86rem;padding:3px 10px">' + esc(snap.risk_level) + '</span> <span style="font-size:.88rem;color:var(--ap-text-secondary)">' + Number(snap.risk_score || 0) + '/100</span></div></div>' +
       '<div class="rf-kpi-card"><div class="rf-kpi-lbl">Events Analyzed</div><div class="rf-kpi-val">' + Number(snap.total_events_analyzed || 0) + '</div></div>' +
       '<div class="rf-kpi-card"><div class="rf-kpi-lbl">Rules Engine Alerts</div><div class="rf-kpi-val">' + alertCount + '</div></div>' +
       '<div class="rf-kpi-card"><div class="rf-kpi-lbl">Statistical Outliers</div><div class="rf-kpi-val">' + outlierCount + '</div></div>' +
@@ -3488,21 +3549,21 @@
       '</div>' +
       '<div class="rf-callout ' + calloutTone + '">' +
       '<div class="rf-callout-title" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">' +
-      '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><span>' + statusHeadline + '</span>' +
+      '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">' + statusHeadline +
       (sourceLabel ? '<span class="rf-badge rf-badge-info">' + esc(sourceLabel) + '</span>' : '') + '</div>' +
-      (state.auditAiExplanation ? '<button type="button" class="rf-btn rf-btn-sm" id="rf-aud-clear-exp">✕ Dismiss</button>' : '') +
+      (state.auditAiExplanation ? '<button type="button" class="rf-btn rf-btn-sm" id="rf-aud-clear-exp">' + RF_ICONS.close + '<span>Dismiss</span></button>' : '') +
       '</div>' +
       summaryBodyHtml +
       '</div>' +
       diskHtml +
       '<div class="rf-audit-panel">' +
-      '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px">' +
-      '<h3 style="margin:0">🕒 Data &amp; File Changes (Created · Added · Updated · Deleted)</h3>' +
-      '<div style="display:flex;gap:6px;flex-wrap:wrap">' +
-      '<button type="button" class="rf-btn rf-btn-sm' + (state.auditChangeFilter === 'all' ? ' rf-btn-primary' : '') + '" data-rf-ch-flt="all">All (' + allRevs.length + ')</button>' +
-      '<button type="button" class="rf-btn rf-btn-sm' + (state.auditChangeFilter === 'created' ? ' rf-btn-primary' : '') + '" data-rf-ch-flt="created">＋ Created / Added (' + cntCreated + ')</button>' +
-      '<button type="button" class="rf-btn rf-btn-sm' + (state.auditChangeFilter === 'updated' ? ' rf-btn-primary' : '') + '" data-rf-ch-flt="updated">✎ Updated (' + cntUpdated + ')</button>' +
-      '<button type="button" class="rf-btn rf-btn-sm' + (state.auditChangeFilter === 'deleted' ? ' rf-btn-primary' : '') + '" data-rf-ch-flt="deleted">✕ Deleted (' + cntDeleted + ')</button>' +
+      '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px">' +
+      '<h3 style="margin:0">' + RF_ICONS.clock + '<span>Data &amp; File Changes</span></h3>' +
+      '<div class="rf-seg-group">' +
+      '<button type="button" class="rf-seg-btn' + (state.auditChangeFilter === 'all' ? ' active' : '') + '" data-rf-ch-flt="all">All (' + allRevs.length + ')</button>' +
+      '<button type="button" class="rf-seg-btn' + (state.auditChangeFilter === 'created' ? ' active' : '') + '" data-rf-ch-flt="created">Created (' + cntCreated + ')</button>' +
+      '<button type="button" class="rf-seg-btn' + (state.auditChangeFilter === 'updated' ? ' active' : '') + '" data-rf-ch-flt="updated">Updated (' + cntUpdated + ')</button>' +
+      '<button type="button" class="rf-seg-btn' + (state.auditChangeFilter === 'deleted' ? ' active' : '') + '" data-rf-ch-flt="deleted">Deleted (' + cntDeleted + ')</button>' +
       '</div></div>' +
       (filteredRevs.length ? filteredRevs.map(function (rv) {
         var loc = resolveRevLocation(rv);
@@ -3511,35 +3572,35 @@
           '<div style="flex:1;min-width:240px">' +
           '<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">' + changeActionBadge(rv.action) + '<span class="rf-badge rf-badge-info">' + esc(rv.entity_type) + '</span><strong>' + esc(rv.title || rv.slug) + '</strong>' + locBadge + '</div>' +
           '<div style="font-size:.83rem;margin-top:5px">' + esc(rv.summary) + '</div>' +
-          '<div style="font-size:.75rem;color:rgb(var(--text-secondary));margin-top:3px">By <b>' + esc(rv.actor) + '</b> · ' + esc(fmtTime(rv.timestamp)) + '</div></div>' +
+          '<div style="font-size:.75rem;color:var(--ap-text-secondary);margin-top:3px">By <strong>' + esc(rv.actor) + '</strong> · ' + esc(fmtTime(rv.timestamp)) + '</div></div>' +
           '<div style="display:flex;gap:6px;flex-wrap:wrap">' +
-          (loc.exists ? '<button type="button" class="rf-btn rf-btn-primary rf-btn-sm" data-rf-aud-goto="' + esc(rv.entity_type + '::' + rv.slug) + '">↗ Open Item</button>' : '') +
-          '<button type="button" class="rf-btn rf-btn-sm" data-rf-aud-cmp="' + esc(rv.entity_type + '::' + rv.slug + '::' + (rv.title || rv.slug)) + '">🔍 Inspect / Compare</button>' +
+          (loc.exists ? '<button type="button" class="rf-btn rf-btn-sm" data-rf-aud-goto="' + esc(rv.entity_type + '::' + rv.slug) + '">' + RF_ICONS.externalLink + '<span>Open Item</span></button>' : '') +
+          '<button type="button" class="rf-btn rf-btn-sm" data-rf-aud-cmp="' + esc(rv.entity_type + '::' + rv.slug + '::' + (rv.title || rv.slug)) + '">' + RF_ICONS.search + '<span>Inspect / Compare</span></button>' +
           '</div></div>';
-      }).join('') : '<div style="font-size:.84rem;color:rgb(var(--text-secondary))">No changes in this filter yet. Creating, adding, editing, or deleting any document, person, location, or category will appear here immediately.</div>') +
+      }).join('') : '<div style="font-size:.84rem;color:var(--ap-text-secondary)">No changes in this filter yet. Creating, editing, or deleting any document, person, location, or category will appear here immediately.</div>') +
       '</div>' +
-      '<div class="rf-audit-panel"><h3>🚨 Rules Engine Alerts (' + alertCount + ')</h3>' +
+      '<div class="rf-audit-panel"><h3>' + RF_ICONS.alertTriangle + '<span>Rules Engine Alerts (' + alertCount + ')</span></h3>' +
       (alertCount ? snap.rule_alerts.map(function (a) {
         return '<div class="rf-alert-row">' +
-          '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span class="rf-badge ' + sevCls(a.severity) + '">' + esc(a.severity) + '</span><span class="rf-badge">' + esc(a.rule_id) + '</span><strong>' + esc(a.title) + '</strong><span style="margin-left:auto;font-size:.76rem;color:rgb(var(--text-secondary))">' + esc(a.actor) + ' · ' + esc(fmtTime(a.timestamp)) + '</span></div>' +
+          '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span class="rf-badge ' + sevCls(a.severity) + '">' + esc(a.severity) + '</span><span class="rf-badge">' + esc(a.rule_id) + '</span><strong>' + esc(a.title) + '</strong><span style="margin-left:auto;font-size:.76rem;color:var(--ap-text-secondary)">' + esc(a.actor) + ' · ' + esc(fmtTime(a.timestamp)) + '</span></div>' +
           '<div style="font-size:.83rem;margin-top:4px">' + esc(a.description) + '</div>' +
-          '<div style="font-size:.78rem;margin-top:4px;color:rgb(var(--text-secondary))"><b>Recommended Action:</b> ' + esc(a.recommended_action) + '</div>' +
+          '<div style="font-size:.78rem;margin-top:4px;color:var(--ap-text-secondary)"><strong>Recommended Action:</strong> ' + esc(a.recommended_action) + '</div>' +
           '</div>';
-      }).join('') : '<div style="font-size:.84rem;color:#10b981">✓ No suspicious CRUD bursts, login brute-force attempts, or SQL/NoSQL injection probes detected.</div>') +
+      }).join('') : '<div style="font-size:.84rem;color:var(--ap-ok-fg);display:inline-flex;align-items:center;gap:6px">' + RF_ICONS.check + '<span>No suspicious CRUD bursts, login brute-force attempts, or SQL/NoSQL injection probes detected.</span></div>') +
       '</div>' +
-      '<div class="rf-audit-panel"><h3>📈 Statistical Outlier Findings (' + outlierCount + ')</h3>' +
+      '<div class="rf-audit-panel"><h3>' + RF_ICONS.trendingUp + '<span>Statistical Outlier Findings (' + outlierCount + ')</span></h3>' +
       (outlierCount ? snap.statistical_outliers.map(function (o) {
-        return '<div class="rf-alert-row"><span class="rf-badge ' + sevCls(o.severity) + '">' + esc(o.severity) + '</span> <b>' + esc(o.metric) + '</b> (Z=' + o.z_score + ') — ' + esc(o.explanation) + '</div>';
-      }).join('') : '<div style="font-size:.84rem;color:rgb(var(--text-secondary))">No behavioral outliers detected against current rolling baselines.</div>') +
+        return '<div class="rf-alert-row"><span class="rf-badge ' + sevCls(o.severity) + '">' + esc(o.severity) + '</span> <strong>' + esc(o.metric) + '</strong> (Z=' + o.z_score + ') — ' + esc(o.explanation) + '</div>';
+      }).join('') : '<div style="font-size:.84rem;color:var(--ap-text-secondary)">No behavioral outliers detected against current rolling baselines.</div>') +
       '</div>' +
-      '<div class="rf-audit-panel"><h3>📜 Recent Access &amp; CRUD Activity (' + (snap.recent_events ? snap.recent_events.length : 0) + ')</h3>' +
+      '<div class="rf-audit-panel"><h3>' + RF_ICONS.fileText + '<span>Recent Access &amp; CRUD Activity (' + (snap.recent_events ? snap.recent_events.length : 0) + ')</span></h3>' +
       '<div style="overflow-x:auto"><table class="rf-audit-table"><thead><tr><th>When</th><th>Actor</th><th>Action</th><th>Activity Summary</th><th>Status</th><th>Speed</th></tr></thead><tbody>' +
       (snap.recent_events && snap.recent_events.length ? snap.recent_events.slice(0, 25).map(function (ev) {
         var actCls = ev.action === 'DELETE' || ev.action === 'LOGIN_FAIL' ? 'rf-badge-crit'
           : ev.action === 'CREATE' || ev.action === 'LOGIN_OK' ? 'rf-badge-ok'
           : ev.action === 'UPDATE' ? 'rf-badge-warn' : '';
-        return '<tr><td style="white-space:nowrap">' + esc(fmtTime(ev.timestamp)) + '</td><td><b>' + esc(ev.actor) + '</b></td><td><span class="rf-badge ' + actCls + '">' + esc(ev.action) + '</span></td><td>' + esc(humanAuditDescription(ev)) + '</td><td>' + Number(ev.status_code || 0) + '</td><td>' + Number(ev.duration_ms || 0) + ' ms</td></tr>';
-      }).join('') : '<tr><td colspan="6" style="text-align:center;color:rgb(var(--text-secondary))">No audit events recorded yet.</td></tr>') +
+        return '<tr><td style="white-space:nowrap">' + esc(fmtTime(ev.timestamp)) + '</td><td><strong>' + esc(ev.actor) + '</strong></td><td><span class="rf-badge ' + actCls + '">' + esc(ev.action) + '</span></td><td>' + esc(humanAuditDescription(ev)) + '</td><td>' + Number(ev.status_code || 0) + '</td><td>' + Number(ev.duration_ms || 0) + ' ms</td></tr>';
+      }).join('') : '<tr><td colspan="6" style="text-align:center;color:var(--ap-text-secondary)">No audit events recorded yet.</td></tr>') +
       '</tbody></table></div></div>';
 
     var clrExpBtn = document.getElementById('rf-aud-clear-exp');
@@ -3557,12 +3618,12 @@
       };
     });
     document.getElementById('rf-aud-explain-btn').onclick = async function (ev) {
-      var btn = ev.target;
+      var btn = ev.currentTarget;
       btn.disabled = true;
-      btn.textContent = '⏳ Analyzing with AI…';
+      btn.textContent = 'Analyzing with AI…';
       var r = await api('/admin/api/audit/explain', { method: 'POST' });
       btn.disabled = false;
-      btn.textContent = '✨ AI Explain Anomalies';
+      btn.innerHTML = RF_ICONS.sparkles + '<span>AI Explain Anomalies</span>';
       if (r.ok && r.data) {
         state.auditAiExplanation = r.data.explanation || '';
         state.auditAiSource = r.data.source || 'ai';
@@ -3574,12 +3635,12 @@
       openSqlInspectModal(function () { refreshAll(false); });
     };
     document.getElementById('rf-aud-disk-btn').onclick = async function (ev) {
-      var btn = ev.target;
+      var btn = ev.currentTarget;
       btn.disabled = true;
-      btn.textContent = '⏳ Scanning…';
+      btn.textContent = 'Scanning…';
       var r = await api('/admin/api/revisions/scan-disk', { method: 'POST' });
       btn.disabled = false;
-      btn.textContent = '🔍 Scan Disk Changes';
+      btn.innerHTML = RF_ICONS.hardDrive + '<span>Scan Disk</span>';
       if (r.ok && r.data) {
         state.diskScanResult = r.data;
         toast('Disk scan complete (' + Number(r.data.modified_count || 0) + ' modified)');
@@ -3650,47 +3711,67 @@
     if (state.integrity) {
       var j = state.integrity;
       var ok = j.integrity_status === 'VERIFIED_INTACT';
-      intgHtml = '<div class="rf-box"><h3>🛡️ File Integrity Check — <span class="rf-badge ' + (ok ? 'rf-badge-ok' : 'rf-badge-crit') + '">' + esc(j.integrity_status) + '</span></h3>' +
-        '<p>Scanned: <b>' + (j.total_files_scanned || 0) + '</b> · Verified intact: <b>' + (j.verified_intact_count || 0) + '</b> · Newly indexed: <b>' + (j.newly_indexed_count || 0) + '</b> · Corrupted: <b>' + (j.corrupted_count || 0) + '</b> · Missing: <b>' + (j.missing_count || 0) + '</b> · Duplicate groups: <b>' + (j.duplicate_groups_count || 0) + '</b></p></div>';
+      intgHtml = '<div class="rf-box"><h3>' + RF_ICONS.shieldSm + '<span>File Integrity Check</span><span class="rf-badge ' + (ok ? 'rf-badge-ok' : 'rf-badge-crit') + '">' + esc(fmtHealthStatus(j.integrity_status)) + '</span></h3>' +
+        '<p style="margin:0;color:var(--ap-text-secondary)">Scanned: <strong>' + (j.total_files_scanned || 0) + '</strong> · Verified intact: <strong>' + (j.verified_intact_count || 0) + '</strong> · Newly indexed: <strong>' + (j.newly_indexed_count || 0) + '</strong> · Corrupted: <strong>' + (j.corrupted_count || 0) + '</strong> · Missing: <strong>' + (j.missing_count || 0) + '</strong> · Duplicate groups: <strong>' + (j.duplicate_groups_count || 0) + '</strong></p></div>';
     }
 
+    var cpuPrimary = res.cpu_usage_pct != null ? res.cpu_usage_pct + '%' : '—';
+    var ramPrimary = res.ram_usage_pct != null ? res.ram_usage_pct + '%' : '—';
+    var ramSub = res.ram_usage_pct != null ? (res.ram_used_gb + ' / ' + res.ram_total_gb + ' GB used') : 'Waiting for telemetry';
+    var diskPrimary = res.disk_used_pct != null ? res.disk_used_pct + '%' : '—';
+    var diskSub = res.disk_used_pct != null ? (res.disk_available_gb + ' GB free') : 'Waiting for telemetry';
+    var srvPrimary = res.server_process_ram_mb != null ? (res.server_process_ram_mb + ' MB') : '—';
+    var srvSub = res.server_process_ram_mb != null ? ('Uptime ' + fmtUp(d.uptime_seconds || 0)) : 'Process memory';
+    var aiPrimary = svc.ollama_reachable ? 'Online' : 'Offline';
+    var aiSub = svc.ollama_reachable ? (svc.ollama_ping_ms + ' ms ping') : 'Local Ollama unreachable';
+    var wlPrimary = (wl.total_requests || 0) + ' req';
+    var wlSub = 'Avg ' + (wl.avg_latency_ms || 0) + ' ms · ' + (wl.in_flight_requests || 0) + ' active';
+
     body.innerHTML =
-      '<div class="rf-section-head"><div><h2>📊 System Health, File Integrity &amp; Conservation Lab</h2><p>Monitor live server performance, detect overload/abnormalities, verify archive checksums, and analyze or restore archival scans.</p></div>' +
-      '<span class="rf-badge ' + badgeCls + '" style="font-size:.78rem;padding:5px 12px">' + esc(st) + '</span></div>' +
-      '<div class="rf-stats">' +
-      '<div class="rf-stat"><strong>' + (res.cpu_usage_pct != null ? res.cpu_usage_pct + '%' : '—') + '</strong><span>CPU Usage</span></div>' +
-      '<div class="rf-stat"><strong>' + (res.ram_usage_pct != null ? res.ram_used_gb + ' / ' + res.ram_total_gb + ' GB (' + res.ram_usage_pct + '%)' : '—') + '</strong><span>System Memory</span></div>' +
-      '<div class="rf-stat"><strong>' + (res.disk_used_pct != null ? res.disk_used_pct + '% (' + res.disk_available_gb + ' GB free)' : '—') + '</strong><span>Storage Disk</span></div>' +
-      '<div class="rf-stat"><strong>' + (res.server_process_ram_mb != null ? res.server_process_ram_mb + ' MB · ' + fmtUp(d.uptime_seconds || 0) : '—') + '</strong><span>Server RAM · Uptime</span></div>' +
-      '<div class="rf-stat"><strong>' + (svc.ollama_reachable ? 'Online (' + svc.ollama_ping_ms + ' ms)' : 'Offline') + '</strong><span>Local Vision AI</span></div>' +
-      '<div class="rf-stat"><strong>' + (wl.total_requests || 0) + ' req · ' + (wl.avg_latency_ms || 0) + ' ms</strong><span>Workload (' + (wl.in_flight_requests || 0) + ' active)</span></div>' +
+      '<div class="rf-section-head"><div><h2>System Health, File Integrity &amp; Conservation Lab</h2><p>Monitor live server performance, detect overload abnormalities, verify archive checksums, and enhance archival scans.</p></div>' +
+      '<div class="rf-head-actions"><span class="rf-badge ' + badgeCls + '" style="font-size:.78rem;padding:5px 12px">' + esc(fmtHealthStatus(st)) + '</span></div></div>' +
+      '<div class="rf-tel-grid">' +
+      '<div class="rf-tel-card"><span class="rf-tel-lbl">CPU Usage</span><strong class="rf-tel-val">' + esc(cpuPrimary) + '</strong><span class="rf-tel-sub">Host processor load</span></div>' +
+      '<div class="rf-tel-card"><span class="rf-tel-lbl">System Memory</span><strong class="rf-tel-val">' + esc(ramPrimary) + '</strong><span class="rf-tel-sub">' + esc(ramSub) + '</span></div>' +
+      '<div class="rf-tel-card"><span class="rf-tel-lbl">Storage Disk</span><strong class="rf-tel-val">' + esc(diskPrimary) + '</strong><span class="rf-tel-sub">' + esc(diskSub) + '</span></div>' +
+      '<div class="rf-tel-card"><span class="rf-tel-lbl">Server Process</span><strong class="rf-tel-val">' + esc(srvPrimary) + '</strong><span class="rf-tel-sub">' + esc(srvSub) + '</span></div>' +
+      '<div class="rf-tel-card"><span class="rf-tel-lbl">Local Vision AI</span><strong class="rf-tel-val">' + esc(aiPrimary) + '</strong><span class="rf-tel-sub">' + esc(aiSub) + '</span></div>' +
+      '<div class="rf-tel-card"><span class="rf-tel-lbl">Workload</span><strong class="rf-tel-val">' + esc(wlPrimary) + '</strong><span class="rf-tel-sub">' + esc(wlSub) + '</span></div>' +
       '</div>' +
-      '<div class="rf-box"><h3>🧭 Abnormalities &amp; Recommended Actions</h3>' +
-      (abn.length ? '<ul>' + abn.map(function (a) { return '<li><b>[' + esc(a.severity) + '] ' + esc(a.component) + ':</b> ' + esc(a.detail) + '</li>'; }).join('') + '</ul>' : '<div style="color:#059669;font-weight:600">✅ No abnormalities or overload detected.</div>') +
-      '<ul style="margin-top:8px">' + acts.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul></div>' +
+      '<div class="rf-box"><h3>' + RF_ICONS.alertTriangle + '<span>Abnormalities &amp; Recommended Actions</span></h3>' +
+      (abn.length ? '<ul>' + abn.map(function (a) { return '<li><strong>[' + esc(a.severity) + '] ' + esc(a.component) + ':</strong> ' + fmtInlineCode(a.detail) + '</li>'; }).join('') + '</ul>' : '<div style="color:var(--ap-ok-fg);font-weight:500;display:inline-flex;align-items:center;gap:6px">' + RF_ICONS.check + '<span>No abnormalities or overload detected.</span></div>') +
+      (acts.length ? '<ul style="margin-top:8px">' + acts.map(function (x) { return '<li>' + fmtInlineCode(x) + '</li>'; }).join('') + '</ul>' : '') + '</div>' +
       '<div class="rf-actions" style="margin-top:14px">' +
-      '<button type="button" class="rf-btn" id="rf-sys-ref">↻ Refresh Telemetry</button>' +
-      '<button type="button" class="rf-btn rf-btn-primary" id="rf-sys-intg">🛡️ Verify Archive Integrity</button>' +
-      '<button type="button" class="rf-btn rf-btn-ok" id="rf-sys-clr">🧹 Clear Temp Image Cache</button>' +
+      '<button type="button" class="rf-btn" id="rf-sys-ref">' + RF_ICONS.refresh + '<span>Refresh Telemetry</span></button>' +
+      '<button type="button" class="rf-btn" id="rf-sys-clr">' + TRASH_SVG + '<span>Clear Temp Image Cache</span></button>' +
+      '<button type="button" class="rf-btn rf-btn-primary" id="rf-sys-intg">' + RF_ICONS.shieldSm + '<span>Verify Archive Integrity</span></button>' +
       '</div>' + intgHtml +
-      '<div class="rf-box" style="margin-top:18px"><h3>🧪 Archival Image Quality, Damage &amp; Enhancement Lab</h3>' +
-      '<p style="color:rgb(var(--text-secondary));margin-bottom:10px">Upload a photo or manuscript scan to preview it immediately, inspect quality/damage/authenticity, or enhance clarity with side-by-side Before vs. After comparison.</p>' +
-      '<div class="rf-toolbar" style="margin-bottom:10px">' +
-      '<input class="rf-input" id="rf-lab-file" type="file" accept=".jpg,.jpeg,.png,.webp,.bmp"/>' +
-      '<select class="rf-select" id="rf-lab-mode">' +
-      '<option value="ai_upscale_4x"' + (state.labMode === 'ai_upscale_4x' ? ' selected' : '') + '>🚀 AI Upscale 4× (Real-ESRGAN Neural SR)</option>' +
-      '<option value="ai_upscale_2x"' + (state.labMode === 'ai_upscale_2x' ? ' selected' : '') + '>🚀 AI Upscale 2× (Real-ESRGAN Fast SR)</option>' +
-      '<option value="ai_upscale_anime"' + (state.labMode === 'ai_upscale_anime' ? ' selected' : '') + '>🎨 AI Upscale 4× (Illustrations / Logos / Graphics)</option>' +
-      '<option value="auto"' + (state.labMode === 'auto' ? ' selected' : '') + '>Mode: Auto Archival Restore</option>' +
-      '<option value="manuscript_ocr"' + (state.labMode === 'manuscript_ocr' ? ' selected' : '') + '>Mode: Manuscript OCR Boost</option>' +
-      '<option value="deyellow_restore"' + (state.labMode === 'deyellow_restore' ? ' selected' : '') + '>Mode: De-Yellow &amp; Paper Restore</option>' +
-      '<option value="contrast_lighting"' + (state.labMode === 'contrast_lighting' ? ' selected' : '') + '>Mode: Lighting &amp; Contrast Fix</option>' +
-      '<option value="denoise_sharpen"' + (state.labMode === 'denoise_sharpen' ? ' selected' : '') + '>Mode: Crisp Sharpen</option>' +
+      '<div class="rf-box" style="margin-top:18px"><h3>' + RF_ICONS.image + '<span>Archival Image Quality, Damage &amp; Enhancement Lab</span></h3>' +
+      '<p style="color:var(--ap-text-secondary);margin:0 0 12px">Upload a photo or manuscript scan to inspect quality, damage, and authenticity, or upscale and restore clarity with side-by-side Before vs. After comparison.</p>' +
+      '<label class="rf-upload-dropzone" id="rf-lab-drop" for="rf-lab-file">' +
+      RF_ICONS.uploadLg +
+      '<strong>' + (state.labFileName ? esc(state.labFileName) : 'Drop a photo or manuscript scan here, or click to browse') + '</strong>' +
+      '<span>' + (state.labFile && state.labFile.size ? (Math.max(1, Math.round(state.labFile.size / 1024)) + ' KB · Click or drop another image to replace') : 'Supports JPG, PNG, WEBP, BMP · 100% local processing') + '</span>' +
+      '<input id="rf-lab-file" type="file" accept=".jpg,.jpeg,.png,.webp,.bmp" style="display:none"/>' +
+      '</label>' +
+      '<div class="rf-action-bar">' +
+      '<div class="rf-action-bar-group">' +
+      '<select class="rf-filter-select" id="rf-lab-mode" style="max-width:320px" aria-label="Enhancement mode">' +
+      '<option value="ai_upscale_4x"' + (state.labMode === 'ai_upscale_4x' ? ' selected' : '') + '>AI Upscale 4× (Real-ESRGAN Neural SR)</option>' +
+      '<option value="ai_upscale_2x"' + (state.labMode === 'ai_upscale_2x' ? ' selected' : '') + '>AI Upscale 2× (Real-ESRGAN Fast SR)</option>' +
+      '<option value="ai_upscale_anime"' + (state.labMode === 'ai_upscale_anime' ? ' selected' : '') + '>AI Upscale 4× (Illustrations / Logos / Graphics)</option>' +
+      '<option value="auto"' + (state.labMode === 'auto' ? ' selected' : '') + '>Auto Archival Restore</option>' +
+      '<option value="manuscript_ocr"' + (state.labMode === 'manuscript_ocr' ? ' selected' : '') + '>Manuscript OCR Boost</option>' +
+      '<option value="deyellow_restore"' + (state.labMode === 'deyellow_restore' ? ' selected' : '') + '>De-Yellow &amp; Paper Restore</option>' +
+      '<option value="contrast_lighting"' + (state.labMode === 'contrast_lighting' ? ' selected' : '') + '>Lighting &amp; Contrast Fix</option>' +
+      '<option value="denoise_sharpen"' + (state.labMode === 'denoise_sharpen' ? ' selected' : '') + '>Crisp Sharpen</option>' +
       '</select>' +
-      '<button type="button" class="rf-btn rf-btn-primary" id="rf-lab-ana">🔬 Analyze Quality &amp; Damage</button>' +
-      '<button type="button" class="rf-btn rf-btn-ok" id="rf-lab-enh">✨ Enhance Image</button>' +
-      (state.labFile ? '<button type="button" class="rf-btn rf-btn-danger rf-btn-sm" id="rf-lab-clr">' + TRASH_SVG + '<span>Clear</span></button>' : '') +
       '</div>' +
+      '<div class="rf-action-bar-group">' +
+      (state.labFile ? '<button type="button" class="rf-btn rf-btn-danger" id="rf-lab-clr">' + TRASH_SVG + '<span>Clear</span></button>' : '') +
+      '<button type="button" class="rf-btn" id="rf-lab-ana">' + RF_ICONS.search + '<span>Analyze Quality &amp; Damage</span></button>' +
+      '<button type="button" class="rf-btn" id="rf-lab-enh">' + RF_ICONS.sparkles + '<span>Enhance Image</span></button>' +
+      '</div></div>' +
       '<div id="rf-lab-stage"></div>' +
       '<div id="rf-lab-out">' + state.labHtml + '</div></div>';
 
@@ -3710,10 +3791,10 @@
           '<div class="rf-lab-compare-wrap">' +
           '<div class="rf-lab-compare-head">' +
           '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">' +
-          '<span class="rf-badge rf-badge-ok">✨ Enhanced (' + esc(meta.mode || state.labMode || 'auto') + ')</span>' +
-          (meta.upscale_engine ? '<span class="rf-badge rf-badge-info">⚡ ' + esc(meta.upscale_engine) + '</span>' : '') +
+          '<span class="rf-badge rf-badge-ok">Enhanced (' + esc(meta.mode || state.labMode || 'auto') + ')</span>' +
+          (meta.upscale_engine ? '<span class="rf-badge rf-badge-info">' + esc(meta.upscale_engine) + '</span>' : '') +
           (meta.before_dimensions && meta.after_dimensions
-            ? '<span class="rf-badge rf-badge-ok">📐 ' + esc(meta.before_dimensions) + ' → ' + esc(meta.after_dimensions) + '</span>'
+            ? '<span class="rf-badge rf-badge-ok">' + esc(meta.before_dimensions) + ' → ' + esc(meta.after_dimensions) + '</span>'
             : '') +
           (bq.overall_score != null && aq.overall_score != null
             ? '<span class="rf-badge rf-badge-info">Quality: ' + esc(bq.overall_score) + ' → ' + esc(aq.overall_score) + '/100</span>'
@@ -3722,15 +3803,15 @@
             ? '<span class="rf-badge rf-badge-info">Readability: ' + esc(bq.readability.score) + ' → ' + esc(aq.readability.score) + '</span>'
             : '') +
           '</div>' +
-          '<a class="rf-btn rf-btn-sm" href="' + esc(state.labEnhancedUrl) + '" download="enhanced_' + esc(state.labFileName || 'image.png') + '">⬇️ Download Enhanced</a>' +
+          '<a class="rf-btn rf-btn-sm" href="' + esc(state.labEnhancedUrl) + '" download="enhanced_' + esc(state.labFileName || 'image.png') + '">' + RF_ICONS.download + '<span>Download Enhanced</span></a>' +
           '</div>' +
           '<div class="rf-lab-compare-grid">' +
           '<div class="rf-lab-img-card">' +
-          '<div class="rf-lab-img-head"><span class="rf-badge rf-badge-warn">BEFORE · ORIGINAL</span><span class="rf-lab-img-name">' + esc(state.labFileName) + (meta.before_dimensions ? ' · ' + esc(meta.before_dimensions) : '') + esc(sizeKb) + '</span></div>' +
+          '<div class="rf-lab-img-head"><span class="rf-badge rf-badge-warn">Before · Original</span><span class="rf-lab-img-name">' + esc(state.labFileName) + (meta.before_dimensions ? ' · ' + esc(meta.before_dimensions) : '') + esc(sizeKb) + '</span></div>' +
           '<div class="rf-lab-img-frame"><img src="' + esc(state.labPreviewUrl) + '" id="rf-lab-before-img" alt="Original uploaded image"/></div>' +
           '</div>' +
           '<div class="rf-lab-img-card rf-lab-img-card-after">' +
-          '<div class="rf-lab-img-head"><span class="rf-badge rf-badge-ok">AFTER · ENHANCED</span><span class="rf-lab-img-name">' + esc(meta.mode || state.labMode || 'auto') + (meta.after_dimensions ? ' · ' + esc(meta.after_dimensions) : '') + '</span></div>' +
+          '<div class="rf-lab-img-head"><span class="rf-badge rf-badge-ok">After · Enhanced</span><span class="rf-lab-img-name">' + esc(meta.mode || state.labMode || 'auto') + (meta.after_dimensions ? ' · ' + esc(meta.after_dimensions) : '') + '</span></div>' +
           '<div class="rf-lab-img-frame"><img src="' + esc(state.labEnhancedUrl) + '" id="rf-lab-after-img" alt="Enhanced image"/></div>' +
           '</div>' +
           '</div></div>';
@@ -3742,7 +3823,7 @@
         stageEl.innerHTML =
           '<div class="rf-lab-single-wrap">' +
           '<div class="rf-lab-img-card">' +
-          '<div class="rf-lab-img-head"><span class="rf-badge rf-badge-info">🖼️ UPLOADED ORIGINAL</span><span class="rf-lab-img-name">' + esc(state.labFileName) + esc(sizeKb) + '</span></div>' +
+          '<div class="rf-lab-img-head"><span class="rf-badge rf-badge-info">Uploaded Original</span><span class="rf-lab-img-name">' + esc(state.labFileName) + esc(sizeKb) + '</span></div>' +
           '<div class="rf-lab-img-frame"><img src="' + esc(state.labPreviewUrl) + '" id="rf-lab-orig-img" alt="Uploaded image preview"/></div>' +
           '</div></div>';
         var oImg = document.getElementById('rf-lab-orig-img');
@@ -3751,8 +3832,7 @@
     }
     renderLabStage();
 
-    document.getElementById('rf-lab-file').onchange = function (e) {
-      var f = e.target.files && e.target.files[0];
+    function applyLabFile(f) {
       if (!f) return;
       if (state.labPreviewUrl) {
         try { URL.revokeObjectURL(state.labPreviewUrl); } catch (_) {}
@@ -3764,7 +3844,24 @@
       state.labEnhancedMeta = null;
       state.labHtml = '';
       renderSystem(body);
+    }
+
+    document.getElementById('rf-lab-file').onchange = function (e) {
+      var f = e.target.files && e.target.files[0];
+      if (f) applyLabFile(f);
     };
+    var labDrop = document.getElementById('rf-lab-drop');
+    if (labDrop) {
+      labDrop.ondragover = function (e) { e.preventDefault(); labDrop.classList.add('dragover'); };
+      labDrop.ondragleave = function () { labDrop.classList.remove('dragover'); };
+      labDrop.ondrop = function (e) {
+        e.preventDefault();
+        labDrop.classList.remove('dragover');
+        var f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+        if (f && (!f.type || f.type.indexOf('image/') === 0)) applyLabFile(f);
+        else toast('Drop a valid JPG, PNG, WEBP, or BMP image', false);
+      };
+    }
     document.getElementById('rf-lab-mode').onchange = function (e) {
       state.labMode = e.target.value;
     };
@@ -3800,12 +3897,12 @@
       var f = state.labFile || (document.getElementById('rf-lab-file').files && document.getElementById('rf-lab-file').files[0]);
       if (!f) { toast('Choose an image first', false); return; }
       var fd = new FormData(); fd.append('image', f);
-      document.getElementById('rf-lab-out').innerHTML = '⏳ Analyzing quality, damage &amp; authenticity…';
+      document.getElementById('rf-lab-out').innerHTML = '<div style="margin-top:10px;color:var(--ap-text-secondary)">Analyzing quality, damage &amp; authenticity…</div>';
       var r = await api('/admin/api/conservation/analyze', { method: 'POST', body: fd });
       if (!r.ok) { toast(r.data.reason || 'Analysis failed', false); return; }
       var j = r.data, q = j.image_quality || {}, dm = j.damage_assessment || {}, au = j.authenticity_summary || {};
       var sugg = (j.conservation_healing_suggestions || []).map(function (s) {
-        return '<li><b>' + esc(s.treatment) + '</b> (' + dmgBadge(s.severity) + '): ' + (s.actions || []).map(esc).join(' ') + '</li>';
+        return '<li><strong>' + esc(s.treatment) + '</strong> (' + dmgBadge(s.severity) + '): ' + (s.actions || []).map(esc).join(' ') + '</li>';
       }).join('');
       var riskCls = au.fraud_risk === 'HIGH' ? 'rf-badge-crit' : au.fraud_risk === 'MEDIUM' ? 'rf-badge-warn' : 'rf-badge-ok';
       var wp = au.watermark_and_provenance || {}, js = au.jpeg_structure || {}, px = au.pixel_forensics || {}, va = au.visual_forensic_audit || {};
@@ -3814,22 +3911,22 @@
         : '';
       var authHtml = au.verdict
         ? '<div class="rf-box" style="margin-top:4px;padding:12px">' +
-          '<div><b>🛡️ Deep Authenticity &amp; Watermark Check:</b> <span class="rf-badge ' + riskCls + '">' + esc(au.fraud_risk) + ' RISK</span> <b>' + esc(au.verdict) + '</b></div>' +
+          '<div><strong>Deep Authenticity &amp; Watermark Check:</strong> <span class="rf-badge ' + riskCls + '">' + esc(au.fraud_risk) + ' Risk</span> <strong>' + esc(au.verdict) + '</strong></div>' +
           (au.plain_language_verdict ? '<div style="margin-top:4px">' + esc(au.plain_language_verdict) + '</div>' : '') +
-          '<div style="font-size:.76rem;color:rgb(var(--text-secondary));margin-top:6px">' +
-          'Camera EXIF: <b>' + (au.camera_exif_present ? 'Present' : 'Missing') + '</b> · ' +
-          'C2PA: <b>' + (au.c2pa_present ? 'Present' : 'None') + '</b> · ' +
-          'Visible Watermark: <b>' + esc(wp.visible_watermark_detected || (va.visible_watermark || 'none')) + '</b>' +
-          (js.is_bare_stripped_jpeg ? ' · <b style="color:#f59e0b">Bare Stripped JPEG (0 APP/EXIF headers)</b>' : '') +
-          (px.ela_p95_to_median_ratio != null ? ' · ELA ratio: <b>' + px.ela_p95_to_median_ratio + '</b> · Noise CV: <b>' + px.noise_variation_cv + '</b> · 8×8 Blockiness: <b>' + px.jpeg_blockiness_ratio + '</b>' : '') +
+          '<div style="font-size:.76rem;color:var(--ap-text-secondary);margin-top:6px">' +
+          'Camera EXIF: <strong>' + (au.camera_exif_present ? 'Present' : 'Missing') + '</strong> · ' +
+          'C2PA: <strong>' + (au.c2pa_present ? 'Present' : 'None') + '</strong> · ' +
+          'Visible Watermark: <strong>' + esc(wp.visible_watermark_detected || (va.visible_watermark || 'none')) + '</strong>' +
+          (js.is_bare_stripped_jpeg ? ' · <strong style="color:var(--ap-warn-fg)">Bare Stripped JPEG (0 APP/EXIF headers)</strong>' : '') +
+          (px.ela_p95_to_median_ratio != null ? ' · ELA ratio: <strong>' + px.ela_p95_to_median_ratio + '</strong> · Noise CV: <strong>' + px.noise_variation_cv + '</strong> · 8×8 Blockiness: <strong>' + px.jpeg_blockiness_ratio + '</strong>' : '') +
           '</div>' + sigHtml + '</div>'
         : '';
       state.labHtml =
         '<div style="display:grid;gap:8px;margin-top:12px">' +
-        '<div><b>📐 Image Quality:</b> <b>' + (q.overall_score || 0) + '/100 (' + esc(q.overall_grade) + ')</b> · Resolution: ' + (q.resolution ? q.resolution.width + '×' + q.resolution.height : '') + ' · Lighting: ' + (q.lighting ? q.lighting.score + '/100 (' + esc(q.lighting.condition) + ')' : '') + ' · Readability: ' + (q.readability ? q.readability.score + '/100' : '') + '</div>' +
-        '<div><b>🩹 Damage (Overall ' + dmgBadge(dm.overall_severity) + '):</b> Tear ' + dmgBadge(dm.tear && dm.tear.level) + ' · Faded ' + dmgBadge(dm.faded && dm.faded.level) + ' · Mold ' + dmgBadge(dm.mold && dm.mold.level) + ' · Aging ' + dmgBadge(dm.aging && dm.aging.level) + '</div>' +
+        '<div><strong>Image Quality:</strong> <strong>' + (q.overall_score || 0) + '/100 (' + esc(q.overall_grade) + ')</strong> · Resolution: ' + (q.resolution ? q.resolution.width + '×' + q.resolution.height : '') + ' · Lighting: ' + (q.lighting ? q.lighting.score + '/100 (' + esc(q.lighting.condition) + ')' : '') + ' · Readability: ' + (q.readability ? q.readability.score + '/100' : '') + '</div>' +
+        '<div><strong>Damage (Overall ' + dmgBadge(dm.overall_severity) + '):</strong> Tear ' + dmgBadge(dm.tear && dm.tear.level) + ' · Faded ' + dmgBadge(dm.faded && dm.faded.level) + ' · Mold ' + dmgBadge(dm.mold && dm.mold.level) + ' · Aging ' + dmgBadge(dm.aging && dm.aging.level) + '</div>' +
         authHtml +
-        '<div><b>💊 Conservation &amp; Healing Recommendations:</b><ul>' + sugg + '</ul></div></div>';
+        '<div><strong>Conservation &amp; Healing Recommendations:</strong><ul>' + sugg + '</ul></div></div>';
       document.getElementById('rf-lab-out').innerHTML = state.labHtml;
     };
     document.getElementById('rf-lab-enh').onclick = async function () {
@@ -3841,7 +3938,7 @@
       fd.append('mode', state.labMode);
       var enhBtn = document.getElementById('rf-lab-enh');
       enhBtn.disabled = true;
-      document.getElementById('rf-lab-out').innerHTML = '<div style="margin-top:10px">⏳ Enhancing image clarity…</div>';
+      document.getElementById('rf-lab-out').innerHTML = '<div style="margin-top:10px;color:var(--ap-text-secondary)">Enhancing image clarity…</div>';
       try {
         var r = await api('/admin/api/conservation/enhance', { method: 'POST', body: fd });
         if (!r.ok) {
@@ -3919,28 +4016,29 @@
       return !fq || (String(p.identity || '') + ' ' + String(p.group || '')).toLowerCase().indexOf(fq) !== -1;
     });
     var selectedProfile = state.profiles.find(function (p) { return p.slug === state.testEnrollSlug; });
-    var grpOpts = '<option value=""' + (!state.testEnrollNewGroup ? ' selected' : '') + '>📂 Unassigned</option>' +
+    var grpOpts = '<option value=""' + (!state.testEnrollNewGroup ? ' selected' : '') + '>Unassigned</option>' +
       state.peopleGroups.map(function (g) {
         var gs = String(g.slug || '').toLowerCase();
-        return '<option value="' + esc(gs) + '"' + (state.testEnrollNewGroup === gs ? ' selected' : '') + '>📁 ' + esc(g.name) + '</option>';
+        return '<option value="' + esc(gs) + '"' + (state.testEnrollNewGroup === gs ? ' selected' : '') + '>' + esc(g.name) + '</option>';
       }).join('');
 
     var existingHtml =
-      '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">' +
-      '<input class="rf-input" id="rf-te-filter" type="search" style="flex:1;min-width:200px" placeholder="🔍 Quick filter existing people (or just click a name below)…" value="' + esc(state.testEnrollFilter) + '"/>' +
+      '<div class="rf-search-wrap" style="max-width:100%">' +
+      '<span class="rf-search-ico">' + RF_ICONS.search + '</span>' +
+      '<input class="rf-search-input" id="rf-te-filter" type="search" placeholder="Filter existing people (or click a name below)…" value="' + esc(state.testEnrollFilter) + '"/>' +
       '</div>' +
       '<div class="rf-pick-list">' +
       (filteredProfiles.length ? filteredProfiles.map(function (p) {
         var av = p.images && p.images[0]
           ? '<img class="rf-pick-av" src="' + esc(apiUrl(p.images[0].url)) + '" alt="' + esc(p.identity) + '"/>'
-          : '<div class="rf-pick-av">👤</div>';
+          : '<div class="rf-pick-av">' + RF_ICONS.userSm + '</div>';
         var sub = (p.group ? p.group + ' · ' : '') + Number(p.vector_count || 0) + ' vector(s)';
         return '<button type="button" class="rf-pick-item' + (state.testEnrollSlug === p.slug ? ' selected' : '') + '" data-rf-pick="' + esc(p.slug) + '">' +
           av + '<div class="rf-pick-info"><div class="rf-pick-name" title="' + esc(p.identity) + '">' + esc(p.identity) + '</div><div class="rf-pick-meta">' + esc(sub) + '</div></div></button>';
-      }).join('') : '<div style="font-size:.8rem;color:rgb(var(--text-secondary));padding:8px">No enrolled people match "' + esc(state.testEnrollFilter) + '". Switch to "＋ New Person" to enroll them.</div>') +
+      }).join('') : '<div style="font-size:.8rem;color:var(--ap-text-secondary);padding:8px">No enrolled people match "' + esc(state.testEnrollFilter) + '". Switch to "New Person" to enroll them.</div>') +
       '</div>' +
       '<div class="rf-actions" style="margin-top:12px">' +
-      '<button type="button" class="rf-btn rf-btn-ok" id="rf-te-save-existing"' + (!selectedProfile ? ' disabled' : '') + '>💾 ' + (selectedProfile ? 'Save Image &amp; Vector to "' + esc(selectedProfile.identity) + '"' : 'Select a Person Above to Enroll') + '</button>' +
+      '<button type="button" class="rf-btn rf-btn-ok" id="rf-te-save-existing"' + (!selectedProfile ? ' disabled' : '') + '>' + RF_ICONS.check + '<span>' + (selectedProfile ? 'Save Image &amp; Vector to "' + esc(selectedProfile.identity) + '"' : 'Select a Person Above to Enroll') + '</span></button>' +
       '</div>';
 
     var newHtml =
@@ -3949,16 +4047,16 @@
       '<div class="rf-field"><label>Group Folder</label><select class="rf-select" id="rf-te-new-grp">' + grpOpts + '</select></div>' +
       '</div>' +
       '<div class="rf-actions" style="margin-top:12px">' +
-      '<button type="button" class="rf-btn rf-btn-ok" id="rf-te-save-new">＋ Enroll New Person &amp; Save Vector</button>' +
+      '<button type="button" class="rf-btn rf-btn-ok" id="rf-te-save-new">' + RF_ICONS.plus + '<span>Enroll New Person &amp; Save Vector</span></button>' +
       '</div>';
 
     container.innerHTML =
       '<div class="rf-enroll-box">' +
-      '<h3 style="margin:0 0 4px;font-size:.96rem">👤 Face Not Recognized — Declare Who Is In This Image?</h3>' +
-      '<p style="margin:0 0 12px;font-size:.82rem;color:rgb(var(--text-secondary))">Pick an existing enrolled person below (no need to type letter by letter) or create a new person. Proceeding saves both the photo and its 768-D face vector into the vector database.</p>' +
+      '<h3 style="margin:0 0 4px;font-size:.94rem">Face Not Recognized — Assign Identity</h3>' +
+      '<p style="margin:0 0 12px;font-size:.82rem;color:var(--ap-text-secondary)">Pick an existing enrolled person below or create a new person. Proceeding saves both the photo and its 512-D face vector into the vector database.</p>' +
       '<div class="rf-mode-tabs">' +
-      '<button type="button" class="rf-mode-tab' + (state.testEnrollMode === 'existing' ? ' active' : '') + '" data-rf-te-mode="existing">👥 Existing Person (' + state.profiles.length + ')</button>' +
-      '<button type="button" class="rf-mode-tab' + (state.testEnrollMode === 'new' ? ' active' : '') + '" data-rf-te-mode="new">＋ New Person</button>' +
+      '<button type="button" class="rf-mode-tab' + (state.testEnrollMode === 'existing' ? ' active' : '') + '" data-rf-te-mode="existing">Existing Person (' + state.profiles.length + ')</button>' +
+      '<button type="button" class="rf-mode-tab' + (state.testEnrollMode === 'new' ? ' active' : '') + '" data-rf-te-mode="new">New Person</button>' +
       '</div>' +
       (state.testEnrollMode === 'existing' ? existingHtml : newHtml) +
       '</div>';
@@ -3992,7 +4090,7 @@
           var target = state.profiles.find(function (p) { return p.slug === state.testEnrollSlug; });
           if (!target || !state.testFile) return;
           saveEx.disabled = true;
-          saveEx.textContent = '⏳ Saving photo & vector…';
+          saveEx.textContent = 'Saving photo & vector…';
           try {
             var fd = new FormData();
             fd.append('image', state.testFile, state.testFileName || ('enrolled.' + guessExtFromMime(state.testFile.type)));
@@ -4008,10 +4106,10 @@
             var pc = prof && prof.images ? prof.images.length : 0;
             state.testUnrecognized = false;
             state.testResultHtml =
-              '<div class="rf-box" style="margin-top:0;border-color:#059669">' +
-              '<div style="color:#059669;font-weight:600;margin-bottom:6px">✅ Enrolled into Vector Database!</div>' +
-              '<div>Saved image &amp; 768-D face vector for <b>' + esc(target.identity) + '</b> (' + vc + ' vector(s) · ' + pc + ' photo(s) now stored).</div>' +
-              '<div class="rf-actions" style="margin-top:10px"><button type="button" class="rf-btn rf-btn-primary rf-btn-sm" id="rf-te-retest">🔄 Re-Test Recognition Now</button></div>' +
+              '<div class="rf-box" style="margin-top:0;border-color:rgba(16,185,129,0.4)">' +
+              '<div style="color:var(--ap-ok-fg);font-weight:600;margin-bottom:6px;display:inline-flex;align-items:center;gap:6px">' + RF_ICONS.check + '<span>Enrolled into Vector Database</span></div>' +
+              '<div>Saved image &amp; face vector for <strong>' + esc(target.identity) + '</strong> (' + vc + ' vector(s) · ' + pc + ' photo(s) now stored).</div>' +
+              '<div class="rf-actions" style="margin-top:10px"><button type="button" class="rf-btn rf-btn-primary rf-btn-sm" id="rf-te-retest">' + RF_ICONS.refresh + '<span>Re-Test Recognition</span></button></div>' +
               '</div>';
             toast('Saved image & vector for ' + target.identity);
             await refreshAll(false);
@@ -4035,7 +4133,7 @@
           if (!newName) { toast('Enter a name for the new person', false); return; }
           if (!state.testFile) return;
           saveNew.disabled = true;
-          saveNew.textContent = '⏳ Enrolling person & vector…';
+          saveNew.textContent = 'Enrolling person & vector…';
           try {
             var fd = new FormData();
             fd.append('identity', newName);
@@ -4051,10 +4149,10 @@
             state.testUnrecognized = false;
             state.testEnrollNewName = '';
             state.testResultHtml =
-              '<div class="rf-box" style="margin-top:0;border-color:#059669">' +
-              '<div style="color:#059669;font-weight:600;margin-bottom:6px">✅ New Person Enrolled into Vector Database!</div>' +
-              '<div>Saved image &amp; 768-D face vector for <b>' + esc(newName) + '</b>.</div>' +
-              '<div class="rf-actions" style="margin-top:10px"><button type="button" class="rf-btn rf-btn-primary rf-btn-sm" id="rf-te-retest">🔄 Re-Test Recognition Now</button></div>' +
+              '<div class="rf-box" style="margin-top:0;border-color:rgba(16,185,129,0.4)">' +
+              '<div style="color:var(--ap-ok-fg);font-weight:600;margin-bottom:6px;display:inline-flex;align-items:center;gap:6px">' + RF_ICONS.check + '<span>New Person Enrolled into Vector Database</span></div>' +
+              '<div>Saved image &amp; face vector for <strong>' + esc(newName) + '</strong>.</div>' +
+              '<div class="rf-actions" style="margin-top:10px"><button type="button" class="rf-btn rf-btn-primary rf-btn-sm" id="rf-te-retest">' + RF_ICONS.refresh + '<span>Re-Test Recognition</span></button></div>' +
               '</div>';
             toast('Enrolled ' + newName);
             await refreshAll(false);
@@ -4073,34 +4171,39 @@
     var guestMode = isGuest();
     var sizeKb = state.testFile && state.testFile.size ? ' (' + Math.max(1, Math.round(state.testFile.size / 1024)) + ' KB)' : '';
     body.innerHTML =
-      '<div class="rf-section-head"><div><h2>🔍 Test Face Recognition</h2><p>' +
+      '<div class="rf-section-head"><div><h2>Test Face Recognition</h2><p>' +
       (guestMode
-        ? 'Upload, drag &amp; drop, or paste a copied image (Ctrl+V) to test face matching and confidence scores against enrolled identities (read-only).'
-        : 'Upload, drag &amp; drop, or paste a copied image (Ctrl+V) to test face matching and confidence scores. Unrecognized faces can be enrolled directly into the vector database.') +
+        ? 'Upload, drag &amp; drop, or paste an image (Ctrl+V) to test face matching and confidence scores against enrolled identities (read-only).'
+        : 'Upload, drag &amp; drop, or paste an image (Ctrl+V) to test face matching and confidence scores. Unrecognized faces can be enrolled directly.') +
       '</p></div></div>' +
-      '<div class="rf-box" style="margin-top:0">' +
-      '<div class="rf-dropzone" id="rf-tf-drop">' +
-      '<div class="rf-toolbar" style="margin-bottom:0">' +
-      '<label class="rf-btn" style="cursor:pointer" for="rf-tf-file">📂 Choose Photo</label>' +
+      '<div class="rf-upload-dropzone" id="rf-tf-drop">' +
       '<input id="rf-tf-file" type="file" accept=".jpg,.jpeg,.png,.webp,.bmp" style="display:none"/>' +
-      '<button type="button" class="rf-btn" id="rf-tf-paste">📋 Paste from Clipboard</button>' +
-      '<label style="display:inline-flex;align-items:center;gap:6px;font-size:.82rem;color:rgb(var(--text-secondary))">Min confidence:<input class="rf-input" id="rf-tf-thr" type="number" min="50" max="99" step="1" value="' + esc(state.testThresholdPct || '88') + '" style="width:74px;padding:7px 9px" title="Minimum confidence (%)"/>%</label>' +
-      '<button type="button" class="rf-btn rf-btn-primary" id="rf-tf-run">🔍 Test Recognition</button>' +
-      (state.testFile ? '<button type="button" class="rf-btn rf-btn-danger rf-btn-sm" id="rf-tf-clear">' + TRASH_SVG + '<span>Clear</span></button>' : '') +
+      (state.testPreview
+        ? '<img src="' + esc(state.testPreview) + '" id="rf-tf-img" style="max-height:300px;max-width:100%;border-radius:8px;border:1px solid var(--ap-border);display:block;cursor:pointer" alt="Test photo preview"/>' +
+          '<span style="margin-top:6px">' + esc(state.testFileName) + esc(sizeKb) + ' · Click preview to enlarge or drop a new image</span>'
+        : RF_ICONS.uploadLg +
+          '<strong>Drop an image here, paste with Ctrl+V, or browse</strong>' +
+          '<span>Supports JPG, PNG, WEBP, BMP · YuNet detection + MobileFaceNet 512-D cosine match</span>') +
       '</div>' +
-      (state.testFile
-        ? '<div style="margin-top:10px"><span class="rf-file-pill">🖼️ ' + esc(state.testFileName) + esc(sizeKb) + '</span></div>'
-        : '<div style="margin-top:10px;font-size:.8rem;color:rgb(var(--text-secondary))">Tip: Copy any image (screenshot or web photo) and press <b>Ctrl+V</b> anywhere here, click <b>Paste from Clipboard</b>, or drop an image file into this box.</div>') +
-      (state.testPreview ? '<img src="' + esc(state.testPreview) + '" id="rf-tf-img" style="margin-top:12px;max-height:320px;border-radius:10px;border:1px solid rgb(var(--border-medium));display:block;cursor:pointer"/>' : '') +
+      '<div class="rf-action-bar">' +
+      '<div class="rf-action-bar-group">' +
+      '<label class="rf-btn" style="cursor:pointer" for="rf-tf-file">' + RF_ICONS.upload + '<span>Browse File</span></label>' +
+      '<button type="button" class="rf-btn" id="rf-tf-paste">' + RF_ICONS.clipboard + '<span>Paste Clipboard</span></button>' +
+      '<label class="rf-conf-control"><span>Min Confidence</span><input class="rf-input rf-conf-input" id="rf-tf-thr" type="number" min="50" max="99" step="1" value="' + esc(state.testThresholdPct || '88') + '" title="Minimum confidence (%)"/><span>%</span></label>' +
       '</div>' +
-      '<div id="rf-tf-out" style="margin-top:14px">' + state.testResultHtml + '</div>' +
-      '<div id="rf-tf-enroll"></div></div>';
+      '<div class="rf-action-bar-group">' +
+      (state.testFile ? '<button type="button" class="rf-btn rf-btn-danger" id="rf-tf-clear">' + TRASH_SVG + '<span>Clear</span></button>' : '') +
+      '<button type="button" class="rf-btn rf-btn-primary" id="rf-tf-run">' + RF_ICONS.scan + '<span>Test Recognition</span></button>' +
+      '</div>' +
+      '</div>' +
+      '<div id="rf-tf-out" style="margin-top:16px">' + state.testResultHtml + '</div>' +
+      '<div id="rf-tf-enroll"></div>';
 
     var enrollContainer = document.getElementById('rf-tf-enroll');
     function updateEnrollHint() {
       if (guestMode) {
         enrollContainer.innerHTML = state.testUnrecognized
-          ? '<div class="rf-guest-readonly-note">ℹ️ Unrecognized face detected. Enrolling new identities into the biometric database requires Administrator access.</div>'
+          ? '<div class="rf-guest-readonly-note">' + RF_ICONS.lock + '<span>Unrecognized face detected. Enrolling new identities into the biometric database requires Administrator access.</span></div>'
           : '';
       } else {
         renderTestEnrollPrompt(enrollContainer, body);
@@ -4121,9 +4224,10 @@
     if (clrBtn) clrBtn.onclick = clearTestFaceFile;
 
     var prevImg = document.getElementById('rf-tf-img');
-    if (prevImg) prevImg.onclick = function () { openViewer(state.testPreview); };
+    if (prevImg) prevImg.onclick = function (e) { e.stopPropagation(); openViewer(state.testPreview); };
 
     var drop = document.getElementById('rf-tf-drop');
+    drop.onclick = function () { if (!state.testPreview) fileInput.click(); };
     drop.ondragover = function (e) { e.preventDefault(); drop.classList.add('dragover'); };
     drop.ondragleave = function () { drop.classList.remove('dragover'); };
     drop.ondrop = function (e) {
@@ -4172,7 +4276,7 @@
       runBtn.disabled = true;
       state.testUnrecognized = false;
       updateEnrollHint();
-      document.getElementById('rf-tf-out').innerHTML = '⏳ Running face detection and vector matching…';
+      document.getElementById('rf-tf-out').innerHTML = '<div style="color:var(--ap-text-secondary);font-size:.84rem">Running face detection and vector matching…</div>';
       try {
         var endpoint = guestMode ? '/guest/api/test-recognition' : '/admin/api/test-recognition';
         var r = await api(endpoint, { method: 'POST', body: fd });

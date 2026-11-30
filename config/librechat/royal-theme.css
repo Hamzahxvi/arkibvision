@@ -253,6 +253,95 @@ html.dark .rf-rail-tooltip::before {
 .rf-admin-rail-btn:hover .rf-rail-tooltip {
   opacity: 1;
 }
+/* ═════════════════════════════════════════════════════════════════════════════
+   ArkibVision Royal Navy & Slate Hairline Admin Portal & Guest Portal System
+   Strictly scoped to #rf-admin-stage / #arkib-admin / .arkib-portal / modals
+   ═════════════════════════════════════════════════════════════════════════════ */
+#rf-admin-stage,
+#arkib-admin,
+.arkib-portal,
+.rf-modal-backdrop,
+.rf-menu-pop {
+  --ap-page: #0b1120;
+  --ap-card: #0f172a;
+  --ap-surface: #131c31;
+  --ap-hover: #19243d;
+  --ap-well: #090e1a;
+  --ap-border: rgba(148, 163, 184, 0.14);
+  --ap-input-border: rgba(148, 163, 184, 0.22);
+  --ap-border-hover: rgba(148, 163, 184, 0.36);
+  --ap-dashed: rgba(148, 163, 184, 0.28);
+  --ap-text: #f1f5f9;
+  --ap-text-secondary: #94a3b8;
+  --ap-text-muted: #64748b;
+  --ap-accent: #2563eb;
+  --ap-accent-hover: #1d4ed8;
+  --ap-danger: #ef4444;
+  --ap-danger-solid: #c81010;
+  --ap-pill-bg: rgba(148, 163, 184, 0.12);
+  --ap-pill-fg: #cbd5e1;
+  --ap-subtle-bg: rgba(148, 163, 184, 0.06);
+  --ap-ok-bg: rgba(16, 185, 129, 0.14);
+  --ap-ok-fg: #34d399;
+  --ap-warn-bg: rgba(245, 158, 11, 0.14);
+  --ap-warn-fg: #fbbf24;
+  --ap-crit-bg: rgba(239, 68, 68, 0.14);
+  --ap-crit-fg: #f87171;
+  --ap-ease: 150ms cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  --arkib-surface: var(--ap-surface);
+  --arkib-surface-alt: var(--ap-card);
+  --arkib-surface-focus: var(--ap-hover);
+  --arkib-text: var(--ap-text);
+  --arkib-text-muted: var(--ap-text-secondary);
+  --arkib-border: var(--ap-input-border);
+  --arkib-accent: var(--ap-accent);
+  --arkib-danger: #c81010;
+  --arkib-danger-text: #ffffff;
+}
+
+html:not(.dark) #rf-admin-stage,
+html:not(.dark) #arkib-admin,
+html:not(.dark) .arkib-portal,
+html:not(.dark) .rf-modal-backdrop,
+html:not(.dark) .rf-menu-pop {
+  --ap-page: #f8fafc;
+  --ap-card: #ffffff;
+  --ap-surface: #f1f5f9;
+  --ap-hover: #e2e8f0;
+  --ap-well: #f1f5f9;
+  --ap-border: rgba(15, 23, 42, 0.12);
+  --ap-input-border: rgba(15, 23, 42, 0.20);
+  --ap-border-hover: rgba(15, 23, 42, 0.34);
+  --ap-dashed: rgba(15, 23, 42, 0.24);
+  --ap-text: #0f172a;
+  --ap-text-secondary: #475569;
+  --ap-text-muted: #64748b;
+  --ap-accent: #2563eb;
+  --ap-accent-hover: #1d4ed8;
+  --ap-danger: #dc2626;
+  --ap-danger-solid: #c81010;
+  --ap-pill-bg: rgba(15, 23, 42, 0.06);
+  --ap-pill-fg: #334155;
+  --ap-subtle-bg: rgba(15, 23, 42, 0.03);
+  --ap-ok-bg: rgba(16, 185, 129, 0.12);
+  --ap-ok-fg: #047857;
+  --ap-warn-bg: rgba(217, 119, 6, 0.12);
+  --ap-warn-fg: #b45309;
+  --ap-crit-bg: rgba(220, 38, 38, 0.10);
+  --ap-crit-fg: #b91c1c;
+
+  --arkib-surface: #ffffff;
+  --arkib-surface-alt: #f8fafc;
+  --arkib-surface-focus: #ffffff;
+  --arkib-text: #0f172a;
+  --arkib-text-muted: #475569;
+  --arkib-border: rgba(15, 23, 42, 0.20);
+  --arkib-accent: #2563eb;
+  --arkib-danger: #c81010;
+  --arkib-danger-text: #ffffff;
+}
+
 #rf-admin-stage {
   position: fixed;
   top: 0;
@@ -261,9 +350,14 @@ html.dark .rf-rail-tooltip::before {
   left: 52px;
   z-index: 45;
   overflow-y: auto;
-  background: rgb(var(--surface-primary));
-  color: rgb(var(--text-primary));
-  border-left: 1px solid rgb(var(--border-light));
+  background: var(--ap-page);
+  color: var(--ap-text);
+  border-left: 1px solid var(--ap-border);
+}
+#rf-admin-stage *,
+.arkib-portal *,
+.rf-modal-backdrop * {
+  box-sizing: border-box;
 }
 #rf-admin-stage,
 #rf-admin-stage button,
@@ -289,387 +383,946 @@ html.dark .rf-rail-tooltip::before {
 .rf-modal h2 {
   font-family: var(--theme-display-font-family, var(--theme-font-family, var(--default-font-family, Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif))) !important;
   font-weight: 600;
-  letter-spacing: -0.012em;
+  letter-spacing: -0.015em;
 }
 
-/* Native LibreChat-Themed Admin Portal UI */
-.rf-shell {
+/* Native Royal Navy Portal Shell & Single-Row Non-Wrapping Top Bar */
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-shell {
   display: flex;
   flex-direction: column;
   min-height: 100%;
+  background: var(--ap-page);
 }
-.rf-header {
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-header {
   position: sticky;
   top: 0;
   z-index: 20;
+  height: 56px;
+  padding: 0 20px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-  padding: 12px 24px;
-  background: rgb(var(--header-primary));
-  border-bottom: 1px solid rgb(var(--border-light));
+  gap: 16px;
+  flex-wrap: nowrap;
+  background: var(--ap-card);
+  border-bottom: 1px solid var(--ap-border);
 }
-.rf-brand {
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-brand {
   display: flex;
   align-items: center;
   gap: 9px;
+  flex-shrink: 0;
   font-weight: 600;
-  font-size: 0.94rem;
-  color: rgb(var(--text-primary));
+  font-size: 0.9rem;
+  color: var(--ap-text);
+  white-space: nowrap;
 }
-.rf-pill {
-  font-size: 0.68rem;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: rgb(var(--surface-active));
-  color: rgb(var(--badge-label));
-  border: 1px solid rgb(var(--border-light));
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-brand svg {
+  color: var(--ap-text-secondary);
+  flex-shrink: 0;
 }
-.rf-tabs {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  flex-wrap: wrap;
-}
-.rf-tab {
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal, .rf-modal-backdrop) .rf-pill {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 7px 12px;
-  border-radius: 8px;
-  font-size: 0.82rem;
-  font-weight: 500;
-  color: rgb(var(--text-secondary));
-  background: transparent;
-  border: 1px solid transparent;
-  cursor: pointer;
-  transition: background 0.14s, color 0.14s;
-}
-.rf-tab:hover {
-  background: rgb(var(--surface-hover));
-  color: rgb(var(--text-primary));
-}
-.rf-tab.active {
-  background: rgb(var(--accent-primary));
-  color: #ffffff;
-}
-.rf-tab-count {
-  font-size: 0.7rem;
-  font-weight: 700;
-  padding: 1px 6px;
+  height: 22px;
+  padding: 0 9px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.2);
+  border: none;
+  background: var(--ap-pill-bg);
+  color: var(--ap-pill-fg);
+  font-size: 0.69rem;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
 }
-.rf-tab:not(.active) .rf-tab-count {
-  background: rgb(var(--surface-active));
-  color: rgb(var(--badge-label));
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal, .rf-modal-backdrop) .rf-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ap-ok-fg);
+  flex-shrink: 0;
 }
-.rf-header-actions {
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal, .rf-modal-backdrop) .rf-pill-guest {
+  background: var(--ap-pill-bg) !important;
+  color: var(--ap-pill-fg) !important;
+  border: none !important;
+}
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal, .rf-modal-backdrop) .rf-pill-guest .rf-status-dot {
+  background: var(--ap-text-secondary);
+}
+
+/* Flat Underline Center Navigation Tabs (Zero Wrapping) */
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-tabs {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 2px;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
 }
-.rf-main {
-  max-width: 1320px;
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-tabs::-webkit-scrollbar {
+  display: none;
+}
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-tab {
+  position: relative;
+  height: 56px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  color: var(--ap-text-secondary);
+  font-size: 0.8rem;
+  font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: color var(--ap-ease);
+}
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-tab svg {
+  opacity: 0.78;
+  flex-shrink: 0;
+}
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-tab:hover {
+  background: transparent;
+  color: var(--ap-text);
+}
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-tab.active {
+  background: transparent;
+  color: var(--ap-text);
+  font-weight: 600;
+}
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-tab.active svg {
+  opacity: 1;
+}
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-tab.active::after {
+  content: "";
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  bottom: 0;
+  height: 2px;
+  background: var(--ap-accent);
+  border-radius: 2px 2px 0 0;
+}
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-tab-count {
+  font-size: 0.7rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--ap-pill-bg);
+  color: var(--ap-text-secondary);
+  line-height: 1.4;
+}
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-tab.active .rf-tab-count {
+  background: var(--ap-pill-bg);
+  color: var(--ap-text);
+}
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-ghost-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ap-text-secondary);
+  font-size: 0.78rem;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--ap-ease), color var(--ap-ease);
+}
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-ghost-btn:hover {
+  background: var(--ap-hover);
+  color: var(--ap-text);
+}
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-main {
+  max-width: 1360px;
   width: 100%;
   margin: 0 auto;
-  padding: 24px;
+  padding: 24px 28px 36px;
   flex: 1;
 }
-.rf-login-wrap {
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-login-wrap {
   min-height: 100%;
   display: grid;
   place-items: center;
   padding: 24px;
 }
-.rf-login-card {
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-login-card {
   width: min(420px, 100%);
-  background: rgb(var(--surface-card));
-  border: 1px solid rgb(var(--border-light));
-  border-radius: 16px;
+  background: var(--ap-card);
+  border: 1px solid var(--ap-border);
+  border-radius: 12px;
   padding: 28px;
-  box-shadow: 0 16px 40px rgba(15, 23, 42, 0.12);
+  box-shadow: 0 16px 40px rgba(2, 6, 23, 0.24);
 }
-.rf-login-card h2 {
-  font-size: 1.3rem;
-  font-weight: 700;
+html:not(.dark) :is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-login-card {
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.08);
+}
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-login-card h2 {
+  font-size: 1.25rem;
+  font-weight: 600;
   margin: 12px 0 6px;
-  color: rgb(var(--text-primary));
+  color: var(--ap-text);
 }
-.rf-login-card p {
-  font-size: 0.86rem;
-  color: rgb(var(--text-secondary));
-  margin-bottom: 18px;
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-login-card p {
+  font-size: 0.85rem;
+  color: var(--ap-text-secondary);
+  margin: 0 0 18px;
+  line-height: 1.5;
 }
-.rf-err-banner {
-  background: rgba(220, 38, 38, 0.12);
-  color: #dc2626;
-  border: 1px solid rgba(220, 38, 38, 0.35);
-  border-radius: 9px;
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal, .rf-modal-backdrop) .rf-err-banner {
+  background: var(--ap-crit-bg);
+  color: var(--ap-crit-fg);
+  border: 1px solid rgba(239, 68, 68, 0.25);
+  border-radius: 8px;
   padding: 10px 12px;
   font-size: 0.82rem;
   margin-bottom: 14px;
 }
-html.dark .rf-err-banner {
-  color: #fca5a5;
-}
-.rf-section-head {
+
+/* Split Page Header Row (Title + Subtitle left, Actions right on same row) */
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-section-head {
   display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  justify-content: flex-start;
-  gap: 10px;
-  margin-bottom: 14px;
-}
-.rf-section-head h2 {
-  font-size: 1.2rem;
-  font-weight: 600;
-  color: rgb(var(--text-primary));
-  margin: 0 0 4px;
-}
-.rf-section-head p {
-  font-size: 0.84rem;
-  color: rgb(var(--text-secondary));
-  margin: 0;
-}
-.rf-toolbar {
-  display: flex;
-  align-items: center;
-  gap: 10px;
+  flex-direction: row;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
   flex-wrap: wrap;
   margin-bottom: 18px;
 }
-.rf-input,
-.rf-select,
-.rf-textarea {
-  background: rgb(var(--field-fill));
-  color: rgb(var(--field-text));
-  border: 1px solid rgb(var(--border-medium));
-  border-radius: 9px;
-  padding: 9px 12px;
-  font-size: 0.86rem;
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-section-head > div:first-child {
+  min-width: 240px;
+  flex: 1 1 320px;
+}
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-section-head h2 {
+  font-size: 1.22rem;
+  font-weight: 600;
+  color: var(--ap-text);
+  margin: 0 0 4px;
+  line-height: 1.3;
+}
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-section-head p {
+  font-size: 0.83rem;
+  color: var(--ap-text-secondary);
+  margin: 0;
+  line-height: 1.45;
+}
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+
+/* Unified Flat Toolbar, 40px Filter Dropdowns & 40px Search Input */
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 18px;
+}
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-filter-select {
+  appearance: none;
+  -webkit-appearance: none;
+  height: 40px;
+  min-height: 40px;
+  padding: 0 32px 0 12px;
+  border-radius: 6px;
+  border: 1px solid var(--ap-input-border);
+  background-color: var(--ap-surface);
+  color: var(--ap-text);
+  font-size: 0.82rem;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
   outline: none;
-  font-family: inherit;
+  max-width: 240px;
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  background-size: 13px 13px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='13' height='13' viewBox='0 0 24 24' fill='none' stroke='%2394a3b8' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
+  transition: border-color var(--ap-ease), background-color var(--ap-ease), box-shadow var(--ap-ease);
 }
-.rf-input:focus,
-.rf-select:focus,
-.rf-textarea:focus {
-  border-color: rgb(var(--border-field-focus));
-  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.16);
+html:not(.dark) :is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-filter-select {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='13' height='13' viewBox='0 0 24 24' fill='none' stroke='%23475569' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
 }
-.rf-textarea {
-  min-height: 78px;
-  resize: vertical;
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-filter-select:hover {
+  border-color: var(--ap-border-hover);
+  background-color: var(--ap-hover);
+}
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-filter-select:focus,
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-filter-select:focus-visible {
+  border-color: var(--ap-accent);
+  box-shadow: inset 0 0 0 1px var(--ap-accent);
+}
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-search-wrap {
+  position: relative;
+  flex: 1 1 220px;
+  min-width: 200px;
+  display: flex;
+  align-items: center;
+}
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-search-ico {
+  position: absolute;
+  left: 12px;
+  color: var(--ap-text-muted);
+  pointer-events: none;
+  display: inline-flex;
+  align-items: center;
+}
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-search-input {
   width: 100%;
+  height: 40px;
+  min-height: 40px;
+  padding: 0 12px 0 36px;
+  border-radius: 6px;
+  border: 1px solid var(--ap-input-border);
+  background: var(--ap-surface);
+  color: var(--ap-text);
+  font-size: 0.83rem;
+  outline: none;
+  box-shadow: none;
+  transition: border-color var(--ap-ease), background-color var(--ap-ease), box-shadow var(--ap-ease);
 }
-.rf-btn {
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-search-input::placeholder {
+  color: var(--ap-text-muted);
+}
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-search-input:hover {
+  border-color: var(--ap-border-hover);
+}
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-search-input:focus,
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-search-input:focus-visible {
+  border-color: var(--ap-accent);
+  background: var(--ap-hover);
+  box-shadow: inset 0 0 0 1px var(--ap-accent);
+}
+
+/* Segmented Control (Approvals & Audit Change Filters) */
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-seg-group {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px;
+  gap: 2px;
+  border-radius: 7px;
+  background: var(--ap-card);
+  border: 1px solid var(--ap-border);
+}
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-seg-btn {
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 5px;
+  border: none;
+  background: transparent;
+  color: var(--ap-text-secondary);
+  font-size: 0.78rem;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background var(--ap-ease), color var(--ap-ease);
+}
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-seg-btn:hover {
+  color: var(--ap-text);
+}
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-seg-btn.active {
+  background: var(--ap-hover);
+  color: var(--ap-text);
+  font-weight: 600;
+}
+
+/* Portal Buttons (Neutral Ghost/Hairline Secondary; Single Royal Blue Primary CTA) */
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal, .rf-modal-backdrop) .rf-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
-  padding: 8px 13px;
-  border-radius: 8px;
-  font-size: 0.82rem;
+  height: 36px;
+  padding: 0 13px;
+  border-radius: 6px;
+  font-size: 0.81rem;
   font-weight: 500;
   cursor: pointer;
-  border: 1px solid rgb(var(--border-medium));
-  background: rgb(var(--surface-card));
-  color: rgb(var(--text-primary));
-  transition: background 0.14s, border-color 0.14s, opacity 0.14s;
+  border: 1px solid var(--ap-input-border);
+  background: transparent;
+  color: var(--ap-text);
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background var(--ap-ease), border-color var(--ap-ease), color var(--ap-ease), opacity var(--ap-ease);
 }
-.rf-btn:hover {
-  background: rgb(var(--surface-hover));
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal, .rf-modal-backdrop) .rf-btn:hover:not(:disabled) {
+  background: var(--ap-hover);
+  border-color: var(--ap-border-hover);
 }
-.rf-btn:disabled {
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal, .rf-modal-backdrop) .rf-btn:focus-visible {
+  outline: 2px solid var(--ap-accent);
+  outline-offset: 1px;
+}
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal, .rf-modal-backdrop) .rf-btn:disabled {
   opacity: 0.5;
   cursor: not-allowed;
 }
-.rf-btn-primary {
-  background: rgb(var(--button-primary));
-  border-color: rgb(var(--button-primary));
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal, .rf-modal-backdrop) .rf-btn-primary {
+  background: var(--ap-accent);
+  border-color: var(--ap-accent);
   color: #ffffff;
+  font-weight: 600;
 }
-.rf-btn-primary:hover {
-  background: rgb(var(--button-primary-hover));
-  border-color: rgb(var(--button-primary-hover));
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal, .rf-modal-backdrop) .rf-btn-primary:hover:not(:disabled) {
+  background: var(--ap-accent-hover);
+  border-color: var(--ap-accent-hover);
 }
-.rf-btn-ok {
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal, .rf-modal-backdrop) .rf-btn-ok {
+  background: var(--ap-ok-bg);
+  border-color: rgba(16, 185, 129, 0.32);
+  color: var(--ap-ok-fg);
+  font-weight: 600;
+}
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal, .rf-modal-backdrop) .rf-btn-ok:hover:not(:disabled) {
   background: #059669;
   border-color: #059669;
   color: #ffffff;
 }
-.rf-btn-ok:hover {
-  background: #047857;
-}
-.rf-btn-danger {
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal, .rf-modal-backdrop) .rf-btn-danger {
   background: transparent;
-  border: 1px solid #ef4444;
-  color: #ef4444;
+  border: 1px solid rgba(239, 68, 68, 0.45);
+  color: var(--ap-danger);
 }
-.rf-btn-danger:hover {
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal, .rf-modal-backdrop) .rf-btn-danger:hover:not(:disabled) {
   background: #ef4444;
   border-color: #ef4444;
   color: #ffffff;
 }
-.rf-btn-danger-solid {
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal, .rf-modal-backdrop) .rf-btn-danger-solid {
   background: #dc2626;
   border: 1px solid #dc2626;
   color: #ffffff;
 }
-.rf-btn-danger-solid:hover {
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal, .rf-modal-backdrop) .rf-btn-danger-solid:hover:not(:disabled) {
   background: #b91c1c;
   border-color: #b91c1c;
 }
-.rf-btn-sm {
-  padding: 6px 10px;
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal, .rf-modal-backdrop) .rf-btn-sm {
+  height: 30px;
+  padding: 0 10px;
   font-size: 0.76rem;
 }
-.rf-stats {
+
+/* Single Horizontal Stat Strip (Approvals) */
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-stat-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  background: var(--ap-card);
+  border: 1px solid var(--ap-border);
+  border-radius: 10px;
+  margin-bottom: 18px;
+  overflow: hidden;
+}
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-stat-cell {
+  padding: 14px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-stat-cell + .rf-stat-cell {
+  border-left: 1px solid var(--ap-border);
+}
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-stat-cell span {
+  font-size: 0.72rem;
+  font-weight: 500;
+  color: var(--ap-text-secondary);
+}
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-stat-cell strong {
+  font-size: 1.32rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--ap-text);
+  line-height: 1.15;
+}
+@media (max-width: 780px) {
+  :is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-stat-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  :is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-stat-cell:nth-child(3) {
+    border-left: none;
+    border-top: 1px solid var(--ap-border);
+  }
+  :is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-stat-cell:nth-child(4) {
+    border-top: 1px solid var(--ap-border);
+  }
+}
+
+/* System Telemetry 3x2 Structured Grid */
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-tel-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 18px;
+}
+@media (max-width: 900px) {
+  :is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-tel-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 560px) {
+  :is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-tel-grid {
+    grid-template-columns: 1fr;
+  }
+}
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-tel-card {
+  background: var(--ap-card);
+  border: 1px solid var(--ap-border);
+  border-radius: 10px;
+  padding: 15px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-tel-lbl {
+  font-size: 0.72rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ap-text-muted);
+}
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-tel-val {
+  font-size: 1.25rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--ap-text);
+  line-height: 1.2;
+  white-space: nowrap;
+}
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-tel-sub {
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--ap-text-secondary);
+  line-height: 1.35;
+}
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-inline-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.78rem;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--ap-surface);
+  border: 1px solid var(--ap-border);
+  color: var(--ap-text);
+}
+
+/* Custom Dashed Hairline Drag-and-Drop Zone (Enhancement Lab & Test Face) */
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-upload-dropzone {
+  width: 100%;
+  border: 1px dashed var(--ap-dashed);
+  border-radius: 10px;
+  background: var(--ap-card);
+  padding: 26px 20px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 8px;
+  cursor: pointer;
+  transition: border-color var(--ap-ease), background-color var(--ap-ease);
+}
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-upload-dropzone:hover,
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-upload-dropzone.dragover {
+  border-color: var(--ap-border-hover);
+  background: var(--ap-surface);
+}
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-upload-dropzone svg {
+  color: var(--ap-text-muted);
+}
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-upload-dropzone strong {
+  font-size: 0.86rem;
+  font-weight: 500;
+  color: var(--ap-text);
+}
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-upload-dropzone span {
+  font-size: 0.76rem;
+  color: var(--ap-text-muted);
+}
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-action-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+}
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-action-bar-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-conf-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.8rem;
+  color: var(--ap-text-secondary);
+}
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-conf-input {
+  width: 68px !important;
+  height: 36px !important;
+  min-height: 36px !important;
+  padding: 0 8px !important;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Cards, 64x64 Thumbnails & Quiet Inline Card Footer */
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-stats {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
   gap: 12px;
   margin-bottom: 20px;
 }
-.rf-stat {
-  background: rgb(var(--surface-card));
-  border: 1px solid rgb(var(--border-light));
-  border-radius: 12px;
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-stat {
+  background: var(--ap-card);
+  border: 1px solid var(--ap-border);
+  border-radius: 10px;
   padding: 15px 16px;
 }
-.rf-stat strong {
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-stat strong {
   display: block;
-  font-size: 1.4rem;
+  font-size: 1.35rem;
   font-weight: 700;
-  color: rgb(var(--text-primary));
+  font-variant-numeric: tabular-nums;
+  color: var(--ap-text);
   margin-bottom: 2px;
 }
-.rf-stat span {
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-stat span {
   font-size: 0.76rem;
-  color: rgb(var(--text-secondary));
+  color: var(--ap-text-secondary);
 }
-.rf-grid {
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
-  gap: 16px;
+  grid-template-columns: repeat(auto-fill, minmax(330px, 1fr));
+  gap: 14px;
 }
-.rf-card {
-  background: rgb(var(--surface-card));
-  border: 1px solid rgb(var(--border-light));
-  border-radius: 13px;
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-card {
+  background: var(--ap-card);
+  border: 1px solid var(--ap-border);
+  border-radius: 10px;
   padding: 16px;
   display: flex;
   gap: 14px;
-  min-height: 138px;
+  min-height: 132px;
+  transition: border-color var(--ap-ease);
 }
-.rf-card-col {
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-card:hover {
+  border-color: var(--ap-input-border);
+}
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-card-col {
   flex-direction: column;
   gap: 12px;
 }
-.rf-thumb {
-  width: 82px;
-  height: 82px;
-  border-radius: 10px;
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-thumb {
+  width: 64px;
+  height: 64px;
+  border-radius: 8px;
   object-fit: cover;
   flex: none;
-  background: rgb(var(--surface-secondary));
-  border: 1px solid rgb(var(--border-light));
-  display: grid;
-  place-items: center;
-  font-size: 1.7rem;
+  background: var(--ap-surface);
+  border: 1px solid var(--ap-border);
+  color: var(--ap-text-muted);
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
-.rf-card-body {
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-card-body {
   min-width: 0;
   flex: 1;
+  display: flex;
+  flex-direction: column;
 }
-.rf-card-body h3 {
-  font-size: 0.96rem;
-  font-weight: 700;
-  color: rgb(var(--text-primary));
-  margin: 0 0 4px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.rf-sub {
-  font-size: 0.76rem;
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-card-body h3 {
+  font-size: 0.94rem;
   font-weight: 600;
-  color: rgb(var(--link));
-  margin-bottom: 4px;
+  color: var(--ap-text);
+  margin: 0 0 3px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.rf-desc {
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-sub {
+  font-size: 0.76rem;
+  font-weight: 500;
+  color: var(--ap-text-secondary);
+  margin-bottom: 5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-desc {
   font-size: 0.8rem;
-  color: rgb(var(--text-secondary));
-  line-height: 1.45;
+  color: var(--ap-text-secondary);
+  line-height: 1.48;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
   margin: 0;
 }
-.rf-meta {
-  font-size: 0.75rem;
-  color: rgb(var(--text-muted));
-  margin-top: 6px;
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-meta {
+  font-size: 0.74rem;
+  color: var(--ap-text-muted);
+  margin-top: 7px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
 }
-.rf-actions {
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-actions {
   display: flex;
   gap: 8px;
   flex-wrap: wrap;
   margin-top: 10px;
 }
-.rf-box {
-  background: rgb(var(--surface-card));
-  border: 1px solid rgb(var(--border-light));
-  border-radius: 13px;
-  padding: 18px;
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-card-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: auto;
+  padding-top: 11px;
+}
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-card-footer-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-card-folder-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 999px;
+  background: var(--ap-pill-bg);
+  color: var(--ap-text-secondary);
+  font-size: 0.75rem;
+  font-weight: 500;
+  max-width: 170px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-move-sel {
+  appearance: none;
+  -webkit-appearance: none;
+  -moz-appearance: none;
+  height: 28px !important;
+  min-height: 28px !important;
+  padding: 0 24px 0 10px !important;
+  border-radius: 999px !important;
+  border: 1px solid transparent !important;
+  background-color: var(--ap-pill-bg) !important;
+  color: var(--ap-text-secondary) !important;
+  font-size: 0.76rem !important;
+  font-weight: 500 !important;
+  cursor: pointer;
+  max-width: 168px;
+  background-repeat: no-repeat;
+  background-position: right 8px center;
+  background-size: 11px 11px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='11' height='11' viewBox='0 0 24 24' fill='none' stroke='%2394a3b8' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  transition: background-color var(--ap-ease), color var(--ap-ease), border-color var(--ap-ease);
+}
+html:not(.dark) :is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-move-sel {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='11' height='11' viewBox='0 0 24 24' fill='none' stroke='%23475569' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+}
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-move-sel:hover {
+  background-color: var(--ap-hover) !important;
+  color: var(--ap-text) !important;
+  border-color: var(--ap-input-border) !important;
+}
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-move-sel:focus {
+  outline: none;
+  border-color: var(--ap-accent) !important;
+  box-shadow: inset 0 0 0 1px var(--ap-accent);
+}
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-card-menu-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  min-width: 30px;
+  height: 30px;
+  min-height: 30px;
+  padding: 0 !important;
+  border-radius: 6px !important;
+  border: 1px solid transparent !important;
+  background: transparent !important;
+  color: var(--ap-text-secondary) !important;
+  flex-shrink: 0;
+}
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-card-menu-btn:hover {
+  border-color: var(--ap-border) !important;
+  background: var(--ap-hover) !important;
+  color: var(--ap-text) !important;
+}
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-view-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ap-text-secondary);
+  font-size: 0.76rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background var(--ap-ease), color var(--ap-ease);
+}
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-view-link:hover {
+  background: var(--ap-hover);
+  color: var(--ap-text);
+}
+
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-box {
+  background: var(--ap-card);
+  border: 1px solid var(--ap-border);
+  border-radius: 10px;
+  padding: 18px 20px;
   margin-top: 14px;
   font-size: 0.84rem;
   line-height: 1.55;
 }
-.rf-box h3 {
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-box h3 {
   font-size: 0.92rem;
-  font-weight: 700;
+  font-weight: 600;
   margin: 0 0 8px;
-  color: rgb(var(--text-primary));
+  color: var(--ap-text);
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
-.rf-box ul {
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-box h3 svg {
+  color: var(--ap-text-secondary);
+  flex-shrink: 0;
+}
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-box ul {
   margin: 6px 0 0 18px;
-  color: rgb(var(--text-secondary));
+  color: var(--ap-text-secondary);
 }
-.rf-badge {
-  display: inline-block;
+
+/* Badges (Soft Semantic Tints, Zero Neon Borders) */
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal, .rf-modal-backdrop) .rf-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   padding: 2px 8px;
   border-radius: 999px;
+  border: none;
+  background: var(--ap-pill-bg);
+  color: var(--ap-pill-fg);
   font-size: 0.7rem;
-  font-weight: 700;
-  text-transform: uppercase;
+  font-weight: 600;
+  letter-spacing: 0.01em;
 }
-.rf-badge-ok { background: rgba(5, 150, 105, 0.16); color: #059669; }
-.rf-badge-warn { background: rgba(217, 119, 6, 0.16); color: #d97706; }
-.rf-badge-crit { background: rgba(220, 38, 38, 0.16); color: #dc2626; }
-html.dark .rf-badge-ok { color: #6ee7b7; }
-html.dark .rf-badge-warn { color: #fde68a; }
-html.dark .rf-badge-crit { color: #fca5a5; }
-.rf-empty {
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal, .rf-modal-backdrop) .rf-badge-ok {
+  background: var(--ap-ok-bg);
+  color: var(--ap-ok-fg);
+}
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal, .rf-modal-backdrop) .rf-badge-warn {
+  background: var(--ap-warn-bg);
+  color: var(--ap-warn-fg);
+}
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal, .rf-modal-backdrop) .rf-badge-crit {
+  background: var(--ap-crit-bg);
+  color: var(--ap-crit-fg);
+}
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal, .rf-modal-backdrop) .rf-badge-info {
+  background: var(--ap-pill-bg);
+  color: var(--ap-text-secondary);
+  border: none;
+}
+
+/* Minimal Clean Empty States */
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal, .rf-modal-backdrop) .rf-empty {
   grid-column: 1 / -1;
   text-align: center;
-  padding: 48px 16px;
-  color: rgb(var(--text-secondary));
-  background: rgb(var(--surface-card));
-  border: 1px dashed rgb(var(--border-medium));
-  border-radius: 13px;
+  padding: 44px 20px;
+  color: var(--ap-text-secondary);
+  background: transparent;
+  border: 1px solid var(--ap-border);
+  border-radius: 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
 }
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-empty-clean {
+  border: none;
+  padding: 56px 20px;
+}
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-empty-icon {
+  color: var(--ap-text-muted);
+  margin-bottom: 4px;
+}
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-empty strong {
+  color: var(--ap-text);
+  font-size: 0.92rem;
+  font-weight: 600;
+}
+
+/* Quiet Slim Guest Banner */
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-guest-banner {
+  min-height: 34px;
+  padding: 6px 24px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.77rem;
+  line-height: 1.4;
+  color: var(--ap-text-secondary);
+  background: var(--ap-subtle-bg);
+  border-bottom: 1px solid var(--ap-border);
+  flex-shrink: 0;
+}
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-guest-banner svg {
+  color: var(--ap-text-muted);
+  flex-shrink: 0;
+}
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal) .rf-guest-banner strong {
+  color: var(--ap-text);
+  font-weight: 600;
+}
+
+/* Modals & Popovers */
 .rf-modal-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(15, 23, 42, 0.62);
+  background: rgba(2, 6, 23, 0.68);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -680,18 +1333,72 @@ html.dark .rf-badge-crit { color: #fca5a5; }
   width: min(860px, 100%);
   max-height: 90vh;
   overflow-y: auto;
-  background: rgb(var(--surface-dialog));
-  color: rgb(var(--text-primary));
-  border: 1px solid rgb(var(--border-medium));
-  border-radius: 14px;
+  background: var(--ap-card);
+  color: var(--ap-text);
+  border: 1px solid var(--ap-input-border);
+  border-radius: 12px;
   padding: 22px;
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.42);
+}
+.rf-modal-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
 }
 .rf-modal h2 {
-  font-size: 1.1rem;
-  font-weight: 700;
-  margin: 0 0 16px;
-  color: rgb(var(--dialog-title));
+  font-size: 1.08rem;
+  font-weight: 600;
+  margin: 0 0 14px;
+  color: var(--ap-text);
+}
+.rf-modal-head h2 {
+  margin: 0;
+}
+.rf-menu-pop {
+  position: fixed;
+  min-width: 178px;
+  padding: 5px;
+  border-radius: 8px;
+  background: var(--ap-card);
+  border: 1px solid var(--ap-input-border);
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.36);
+  z-index: 95;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.rf-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ap-text);
+  font-size: 0.81rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background var(--ap-ease), color var(--ap-ease);
+}
+.rf-menu-item:hover {
+  background: var(--ap-hover);
+}
+.rf-menu-item.danger {
+  color: var(--ap-danger);
+}
+.rf-menu-item.danger:hover {
+  background: var(--ap-crit-bg);
+  color: var(--ap-danger);
+}
+.rf-menu-sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--ap-border);
 }
 .rf-form-grid {
   display: grid;
@@ -851,33 +1558,37 @@ html.dark .rf-badge-crit { color: #fca5a5; }
 .rf-enroll-box {
   margin-top: 14px;
   padding: 16px;
-  border-radius: 12px;
-  background: rgb(var(--surface-primary));
-  border: 1px solid rgb(var(--accent-primary));
+  border-radius: 10px;
+  background: var(--ap-card);
+  border: 1px solid var(--ap-border);
 }
 .rf-mode-tabs {
   display: inline-flex;
-  gap: 4px;
+  gap: 2px;
   padding: 3px;
-  border-radius: 9px;
-  background: rgb(var(--surface-card));
-  border: 1px solid rgb(var(--border-light));
+  border-radius: 7px;
+  background: var(--ap-surface);
+  border: 1px solid var(--ap-border);
   margin-bottom: 12px;
 }
 .rf-mode-tab {
   border: 0;
   background: transparent;
-  color: rgb(var(--text-secondary));
+  color: var(--ap-text-secondary);
   padding: 6px 12px;
-  border-radius: 7px;
-  font-size: 0.8rem;
+  border-radius: 5px;
+  font-size: 0.79rem;
   font-weight: 500;
   cursor: pointer;
-  transition: background 0.14s, color 0.14s;
+  transition: background var(--ap-ease), color var(--ap-ease);
+}
+.rf-mode-tab:hover {
+  color: var(--ap-text);
 }
 .rf-mode-tab.active {
-  background: rgb(var(--accent-primary));
-  color: #ffffff;
+  background: var(--ap-hover);
+  color: var(--ap-text);
+  font-weight: 600;
 }
 .rf-pick-list {
   display: grid;
@@ -893,33 +1604,34 @@ html.dark .rf-badge-crit { color: #fca5a5; }
   align-items: center;
   gap: 10px;
   padding: 8px 10px;
-  border-radius: 10px;
-  border: 1px solid rgb(var(--border-medium));
-  background: rgb(var(--surface-card));
-  color: rgb(var(--text-primary));
+  border-radius: 8px;
+  border: 1px solid var(--ap-border);
+  background: var(--ap-surface);
+  color: var(--ap-text);
   cursor: pointer;
   text-align: left;
-  transition: border-color 0.14s, background 0.14s;
+  transition: border-color var(--ap-ease), background var(--ap-ease);
 }
 .rf-pick-item:hover {
-  border-color: rgb(var(--accent-primary));
-  background: rgb(var(--surface-hover));
+  border-color: var(--ap-border-hover);
+  background: var(--ap-hover);
 }
 .rf-pick-item.selected {
-  border-color: rgb(var(--accent-primary));
-  background: rgba(37, 99, 235, 0.14);
-  box-shadow: 0 0 0 1px rgb(var(--accent-primary));
+  border-color: var(--ap-accent);
+  background: var(--ap-hover);
+  box-shadow: inset 0 0 0 1px var(--ap-accent);
 }
 .rf-pick-av {
   width: 36px;
   height: 36px;
-  border-radius: 8px;
+  border-radius: 6px;
   object-fit: cover;
   flex-shrink: 0;
-  background: rgb(var(--surface-primary));
-  display: grid;
-  place-items: center;
-  font-size: 0.95rem;
+  background: var(--ap-card);
+  color: var(--ap-text-muted);
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 .rf-pick-info {
   min-width: 0;
@@ -934,131 +1646,15 @@ html.dark .rf-badge-crit { color: #fca5a5; }
 }
 .rf-pick-meta {
   font-size: 0.72rem;
-  color: rgb(var(--text-secondary));
+  color: var(--ap-text-secondary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-.rf-folder-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  padding: 7px 11px;
-  border-radius: 10px;
-  border: 1px solid rgb(var(--border-medium));
-  background: rgb(var(--surface-card));
-  color: rgb(var(--text-primary));
-  font-size: 0.82rem;
-  font-weight: 500;
-  cursor: pointer;
-  transition: background 0.14s, border-color 0.14s;
-}
-.rf-folder-chip:hover {
-  background: rgb(var(--surface-hover));
-  border-color: rgb(var(--accent-primary));
-}
-.rf-folder-chip.active {
-  background: rgb(var(--accent-primary));
-  border-color: rgb(var(--accent-primary));
-  color: #ffffff;
-}
-.rf-folder-chip .rf-fcnt {
-  font-size: 0.72rem;
-  padding: 1px 6px;
-  border-radius: 999px;
-  background: rgba(148, 163, 184, 0.22);
-}
-.rf-folder-chip.active .rf-fcnt {
-  background: rgba(255, 255, 255, 0.22);
-}
-.rf-folder-act {
-  border: 0;
-  background: transparent;
-  color: inherit;
-  opacity: 0.78;
-  cursor: pointer;
-  padding: 2px 5px;
-  border-radius: 6px;
-  font-size: 0.9rem;
-  line-height: 1;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-.rf-folder-act:hover {
-  opacity: 1;
-  background: rgba(148, 163, 184, 0.22);
-}
-.rf-folder-chip.active .rf-folder-act:hover {
-  background: rgba(255, 255, 255, 0.22);
 }
 .rf-menu-wrap {
   position: relative;
   display: inline-flex;
   align-items: center;
-}
-.rf-menu-pop {
-  position: fixed;
-  min-width: 170px;
-  padding: 5px;
-  border-radius: 10px;
-  background: rgb(var(--surface-menu));
-  border: 1px solid rgb(var(--border-medium));
-  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.28);
-  z-index: 95;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.rf-menu-item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  text-align: left;
-  padding: 8px 10px;
-  border: 0;
-  border-radius: 7px;
-  background: transparent;
-  color: rgb(var(--text-primary));
-  font-size: 0.82rem;
-  font-weight: 600;
-  cursor: pointer;
-  transition: background 0.12s, color 0.12s;
-}
-.rf-menu-item:hover {
-  background: rgb(var(--surface-hover));
-}
-.rf-menu-item.danger {
-  color: #ef4444;
-}
-.rf-menu-item.danger:hover {
-  background: rgba(239, 68, 68, 0.14);
-  color: #ef4444;
-}
-.rf-move-sel {
-  appearance: none;
-  -webkit-appearance: none;
-  -moz-appearance: none;
-  background-color: rgb(var(--field-fill));
-  color: rgb(var(--field-text));
-  border: 1px solid rgb(var(--border-medium));
-  border-radius: 8px;
-  padding: 5px 28px 5px 9px;
-  font-size: 0.76rem;
-  font-weight: 600;
-  cursor: pointer;
-  max-width: 175px;
-  background-repeat: no-repeat;
-  background-position: right 8px center;
-  background-size: 12px 12px;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23475569' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
-}
-html.dark .rf-move-sel {
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2394a3b8' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
-}
-.rf-move-sel:hover {
-  border-color: rgb(var(--accent-primary));
 }
 .rf-confirm-icon {
   width: 40px;
@@ -2150,46 +2746,18 @@ a[href*="#arkib-canvas:"]:hover .ac-cc-open {
 }
 
 
-/* ─── Group Folder Dropdown, Sort/Filter Bar, AI Auto-Fill, Diff Viewer & Audit ─── */
+/* ─── Preferences Strip, AI Auto-Fill, Diff Viewer & Audit ─── */
 .rf-toolbar-wrap {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
-  margin-bottom: 16px;
-}
-.rf-folder-dd-wrap {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  background: rgb(var(--surface-secondary, 23 32 51));
-  border: 1px solid rgb(var(--border-light, 51 65 85));
-  border-radius: 10px;
-  padding: 4px 8px;
-}
-.rf-dd-label {
-  font-size: 0.76rem;
-  font-weight: 600;
-  color: rgb(var(--text-secondary, 148 163 184));
-  white-space: nowrap;
-}
-.rf-folder-select,
-.rf-compact-select {
-  min-width: 155px;
-  max-width: 240px;
-  padding: 5px 8px !important;
-  font-size: 0.82rem !important;
-  border-radius: 7px !important;
-}
-.rf-badge-info {
-  background: rgba(59, 130, 246, 0.16);
-  color: #60a5fa;
-  border: 1px solid rgba(59, 130, 246, 0.35);
+  gap: 8px;
+  margin-bottom: 18px;
 }
 .rf-pref-strip {
-  background: rgba(37, 99, 235, 0.08);
-  border: 1px solid rgba(59, 130, 246, 0.28);
-  border-radius: 12px;
+  background: var(--ap-card);
+  border: 1px solid var(--ap-border);
+  border-radius: 10px;
   padding: 12px 14px;
   margin-bottom: 14px;
 }
@@ -2199,8 +2767,9 @@ a[href*="#arkib-canvas:"]:hover .ac-cc-open {
   align-items: center;
   gap: 8px;
   margin-bottom: 10px;
-  font-size: 0.85rem;
+  font-size: 0.83rem;
   font-weight: 600;
+  color: var(--ap-text);
 }
 .rf-pref-cards {
   display: grid;
@@ -2210,36 +2779,36 @@ a[href*="#arkib-canvas:"]:hover .ac-cc-open {
 .rf-pref-chip {
   text-align: left;
   padding: 9px 11px;
-  border-radius: 9px;
-  border: 1px solid rgb(var(--border-light, 51 65 85));
-  background: rgb(var(--surface-primary, 15 23 42));
-  color: inherit;
+  border-radius: 8px;
+  border: 1px solid var(--ap-border);
+  background: var(--ap-surface);
+  color: var(--ap-text);
   cursor: pointer;
-  transition: border-color 0.15s, transform 0.12s;
+  transition: border-color var(--ap-ease), background var(--ap-ease);
 }
 .rf-pref-chip:hover {
-  border-color: #3b82f6;
-  transform: translateY(-1px);
+  border-color: var(--ap-border-hover);
+  background: var(--ap-hover);
 }
 .rf-pref-chip-title {
-  font-size: 0.83rem;
+  font-size: 0.82rem;
   font-weight: 600;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .rf-pref-chip-meta {
-  font-size: 0.74rem;
-  color: rgb(var(--text-secondary, 148 163 184));
+  font-size: 0.73rem;
+  color: var(--ap-text-secondary);
   margin-top: 3px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .rf-ai-suggest-box {
-  background: rgba(37, 99, 235, 0.09);
-  border: 1px solid rgba(59, 130, 246, 0.32);
-  border-radius: 10px;
+  background: var(--ap-surface);
+  border: 1px solid var(--ap-border);
+  border-radius: 8px;
   padding: 12px;
   margin-bottom: 14px;
 }
@@ -2356,15 +2925,20 @@ a[href*="#arkib-canvas:"]:hover .ac-cc-open {
 .rf-rev-item {
   text-align: left;
   padding: 9px 10px;
-  border-radius: 8px;
-  border: 1px solid rgb(var(--border-light, 51 65 85));
-  background: rgb(var(--surface-secondary, 23 32 51));
+  border-radius: 6px;
+  border: 1px solid var(--ap-border, rgba(148, 163, 184, 0.14));
+  border-left: 2px solid transparent;
+  background: var(--ap-surface, #0f172a);
   color: inherit;
   cursor: pointer;
 }
+.rf-rev-item:hover {
+  background: var(--ap-hover, #19243d);
+}
 .rf-rev-item.active {
-  border-color: #3b82f6;
-  background: rgba(37, 99, 235, 0.16);
+  border-color: var(--ap-input-border, rgba(148, 163, 184, 0.22));
+  border-left-color: var(--ap-accent, #2563eb);
+  background: var(--ap-hover, #19243d);
 }
 .rf-rev-item-title {
   font-size: 0.82rem;
@@ -2456,38 +3030,51 @@ a[href*="#arkib-canvas:"]:hover .ac-cc-open {
 .rf-kpi-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
-  gap: 10px;
-  margin-bottom: 14px;
+  gap: 12px;
+  margin-bottom: 16px;
 }
 .rf-kpi-card {
-  border: 1px solid rgb(var(--border-light, 51 65 85));
-  background: rgb(var(--surface-secondary, 23 32 51));
+  border: 1px solid var(--ap-border);
+  background: var(--ap-card);
   border-radius: 10px;
-  padding: 12px 14px;
+  padding: 14px 16px;
 }
 .rf-kpi-lbl {
-  font-size: 0.75rem;
-  color: rgb(var(--text-secondary, 148 163 184));
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ap-text-muted);
   font-weight: 600;
 }
 .rf-kpi-val {
-  font-size: 1.35rem;
+  font-size: 1.32rem;
   font-weight: 700;
+  font-variant-numeric: tabular-nums;
   margin-top: 4px;
+  color: var(--ap-text);
 }
 .rf-audit-panel {
   box-sizing: border-box;
   min-width: 0;
   max-width: 100%;
-  border: 1px solid rgb(var(--border-light, 51 65 85));
-  background: rgb(var(--surface-secondary, 23 32 51));
-  border-radius: 12px;
-  padding: 14px;
+  border: 1px solid var(--ap-border);
+  background: var(--ap-card);
+  border-radius: 10px;
+  padding: 16px 18px;
   margin-bottom: 14px;
 }
 .rf-audit-panel h3 {
-  margin: 0 0 10px;
-  font-size: 0.94rem;
+  margin: 0 0 12px;
+  font-size: 0.92rem;
+  font-weight: 600;
+  color: var(--ap-text);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.rf-audit-panel h3 svg {
+  color: var(--ap-text-secondary);
+  flex-shrink: 0;
 }
 .rf-audit-explain-pre {
   margin: 0;
@@ -2497,18 +3084,18 @@ a[href*="#arkib-canvas:"]:hover .ac-cc-open {
   line-height: 1.5;
 }
 .rf-alert-row {
-  padding: 9px 11px;
+  padding: 10px 12px;
   border-radius: 8px;
-  border: 1px solid rgb(var(--border-light, 51 65 85));
-  background: rgb(var(--surface-primary, 15 23 42));
+  border: 1px solid var(--ap-border);
+  background: var(--ap-surface);
   margin-bottom: 8px;
-  font-size: 0.84rem;
+  font-size: 0.83rem;
 }
 .rf-audit-summary-box {
   padding: 10px 12px;
   border-radius: 8px;
-  border: 1px solid rgb(var(--border-light, 51 65 85));
-  background: rgb(var(--surface-secondary, 23 32 51));
+  border: 1px solid var(--ap-border);
+  background: var(--ap-surface);
   font-size: 0.83rem;
 }
 .rf-audit-table {
@@ -2519,43 +3106,42 @@ a[href*="#arkib-canvas:"]:hover .ac-cc-open {
 .rf-audit-table th,
 .rf-audit-table td {
   text-align: left;
-  padding: 7px 8px;
-  border-bottom: 1px solid rgb(var(--border-light, 51 65 85));
+  padding: 8px 9px;
+  border-bottom: 1px solid var(--ap-border);
 }
 .rf-audit-table th {
-  color: rgb(var(--text-secondary, 148 163 184));
+  font-size: 0.71rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ap-text-muted);
   font-weight: 600;
 }
 
 
 /* ─── Readable Callouts & Pure-SVG User Behavior Charts ─── */
 .rf-callout {
-  border-radius: 12px;
+  border-radius: 10px;
   padding: 14px 16px;
   margin-bottom: 14px;
-  border: 1px solid rgb(var(--border-light, 51 65 85));
-  border-left-width: 4px;
-  background: rgb(var(--surface-secondary, 23 32 51));
+  border: 1px solid var(--ap-border);
+  border-left-width: 3px;
+  background: var(--ap-card);
 }
 .rf-callout-ok {
   border-left-color: #10b981;
-  background: rgba(16, 185, 129, 0.08);
 }
 .rf-callout-warn {
   border-left-color: #f59e0b;
-  background: rgba(245, 158, 11, 0.09);
 }
 .rf-callout-crit {
   border-left-color: #ef4444;
-  background: rgba(239, 68, 68, 0.1);
 }
 .rf-callout-info {
-  border-left-color: #3b82f6;
-  background: rgba(59, 130, 246, 0.08);
+  border-left-color: var(--ap-border-hover);
 }
 .rf-callout-title {
-  font-size: 0.94rem;
-  font-weight: 700;
+  font-size: 0.92rem;
+  font-weight: 600;
   margin-bottom: 8px;
   display: flex;
   align-items: center;
@@ -2568,11 +3154,11 @@ a[href*="#arkib-canvas:"]:hover .ac-cc-open {
   display: flex;
   flex-direction: column;
   gap: 5px;
-  font-size: 0.85rem;
+  font-size: 0.84rem;
   line-height: 1.5;
 }
 .rf-explain-rich {
-  font-size: 0.86rem;
+  font-size: 0.85rem;
   line-height: 1.6;
 }
 .rf-chart-grid {
@@ -2595,7 +3181,7 @@ a[href*="#arkib-canvas:"]:hover .ac-cc-open {
   gap: 14px;
   flex-wrap: wrap;
   font-size: 0.76rem;
-  color: rgb(var(--text-secondary, 148 163 184));
+  color: var(--ap-text-secondary);
   margin-bottom: 8px;
 }
 .rf-chart-legend i {
@@ -2624,9 +3210,9 @@ a[href*="#arkib-canvas:"]:hover .ac-cc-open {
   text-overflow: ellipsis;
 }
 .rf-bar-track {
-  height: 12px;
+  height: 10px;
   border-radius: 999px;
-  background: rgba(148, 163, 184, 0.16);
+  background: var(--ap-pill-bg);
   overflow: hidden;
 }
 .rf-bar-fill {
@@ -2636,9 +3222,10 @@ a[href*="#arkib-canvas:"]:hover .ac-cc-open {
 }
 .rf-bar-val {
   text-align: right;
-  font-weight: 700;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
   font-size: 0.8rem;
-  color: rgb(var(--text-secondary, 148 163 184));
+  color: var(--ap-text-secondary);
 }
 .rf-donut-wrap {
   display: flex;
@@ -2673,17 +3260,17 @@ a[href*="#arkib-canvas:"]:hover .ac-cc-open {
   box-sizing: border-box;
   min-width: 0;
   max-width: 100%;
-  border-radius: 10px;
+  border-radius: 8px;
   padding: 12px 14px;
-  border: 1px solid rgb(var(--border-light, 51 65 85));
-  border-top-width: 3px;
-  background: rgb(var(--surface-primary, 15 23 42));
+  border: 1px solid var(--ap-border);
+  border-top-width: 2px;
+  background: var(--ap-surface);
   display: flex;
   flex-direction: column;
   gap: 6px;
 }
 .rf-insight-warn { border-top-color: #f59e0b; }
-.rf-insight-info { border-top-color: #3b82f6; }
+.rf-insight-info { border-top-color: var(--ap-border-hover); }
 .rf-insight-ok   { border-top-color: #10b981; }
 .rf-insight-top {
   display: flex;
@@ -2695,18 +3282,18 @@ a[href*="#arkib-canvas:"]:hover .ac-cc-open {
 .rf-insight-metric {
   font-size: 0.74rem;
   font-weight: 600;
-  color: rgb(var(--text-secondary, 148 163 184));
+  color: var(--ap-text-secondary);
 }
 .rf-insight-head {
-  font-size: 1.02rem;
-  font-weight: 700;
-  color: rgb(var(--text-primary, 241 245 249));
+  font-size: 0.94rem;
+  font-weight: 600;
+  color: var(--ap-text);
   overflow-wrap: anywhere;
 }
 .rf-insight-desc {
-  font-size: 0.81rem;
-  line-height: 1.45;
-  color: rgb(var(--text-secondary, 148 163 184));
+  font-size: 0.8rem;
+  line-height: 1.48;
+  color: var(--ap-text-secondary);
   overflow-wrap: anywhere;
   word-break: break-word;
 }
@@ -2718,20 +3305,20 @@ a[href*="#arkib-canvas:"]:hover .ac-cc-open {
 }
 .rf-sum-cell {
   border-radius: 8px;
-  padding: 9px 11px;
-  background: rgb(var(--surface-primary, 15 23 42));
-  border: 1px solid rgb(var(--border-light, 51 65 85));
+  padding: 10px 12px;
+  background: var(--ap-surface);
+  border: 1px solid var(--ap-border);
   display: flex;
   flex-direction: column;
   gap: 4px;
-  font-size: 0.83rem;
+  font-size: 0.82rem;
 }
 .rf-sum-lbl {
-  font-size: 0.71rem;
+  font-size: 0.7rem;
   font-weight: 600;
   text-transform: uppercase;
-  letter-spacing: 0.03em;
-  color: rgb(var(--text-secondary, 148 163 184));
+  letter-spacing: 0.04em;
+  color: var(--ap-text-muted);
 }
 
 
@@ -3106,53 +3693,42 @@ a[href*="#arkib-canvas:"]:hover .ac-cc-open {
   background: rgb(16, 185, 129) !important;
   box-shadow: 0 2px 10px rgba(16, 185, 129, 0.35);
 }
-.rf-pill-guest {
-  background: rgba(16, 185, 129, 0.16) !important;
-  color: #34d399 !important;
-  border: 1px solid rgba(16, 185, 129, 0.42) !important;
-}
-.rf-guest-banner {
-  padding: 9px 22px;
-  font-size: 0.81rem;
-  line-height: 1.45;
-  color: #a7f3d0;
-  background: linear-gradient(90deg, rgba(16, 185, 129, 0.13), rgba(14, 165, 233, 0.08));
-  border-bottom: 1px solid rgba(16, 185, 129, 0.28);
-  flex-shrink: 0;
-}
 .rf-login-guest-sep {
   display: flex;
   align-items: center;
   gap: 10px;
   margin: 16px 0 12px;
   font-size: 0.76rem;
-  color: rgb(var(--text-secondary, 148 163 184));
+  color: var(--ap-text-secondary);
 }
 .rf-login-guest-sep::before,
 .rf-login-guest-sep::after {
   content: "";
   flex: 1;
   height: 1px;
-  background: rgb(var(--border-light, 51 65 85));
+  background: var(--ap-border);
 }
 .rf-btn-guest {
-  border-color: rgba(16, 185, 129, 0.48) !important;
-  background: rgba(16, 185, 129, 0.12) !important;
-  color: #34d399 !important;
+  border-color: var(--ap-input-border) !important;
+  background: transparent !important;
+  color: var(--ap-text) !important;
 }
 .rf-btn-guest:hover {
-  background: rgba(16, 185, 129, 0.22) !important;
-  border-color: rgba(16, 185, 129, 0.75) !important;
+  background: var(--ap-hover) !important;
+  border-color: var(--ap-border-hover) !important;
 }
 .rf-guest-readonly-note {
   margin-top: 12px;
   padding: 10px 14px;
-  border-radius: 10px;
-  border: 1px solid rgba(16, 185, 129, 0.35);
-  background: rgba(16, 185, 129, 0.09);
-  color: #a7f3d0;
-  font-size: 0.83rem;
+  border-radius: 8px;
+  border: 1px solid var(--ap-border);
+  background: var(--ap-surface);
+  color: var(--ap-text-secondary);
+  font-size: 0.82rem;
   line-height: 1.5;
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 .rf-guest-kv-grid {
   display: grid;
@@ -3165,17 +3741,17 @@ a[href*="#arkib-canvas:"]:hover .ac-cc-open {
 }
 .rf-guest-kv {
   padding: 10px 12px;
-  border-radius: 10px;
-  border: 1px solid rgb(var(--border-light, 51 65 85));
-  background: rgb(var(--surface-secondary, 23 32 51));
+  border-radius: 8px;
+  border: 1px solid var(--ap-border);
+  background: var(--ap-surface);
   font-size: 0.84rem;
 }
 .rf-guest-kv > span {
   display: block;
-  font-size: 0.72rem;
+  font-size: 0.71rem;
   text-transform: uppercase;
   letter-spacing: 0.04em;
-  color: rgb(var(--text-secondary, 148 163 184));
+  color: var(--ap-text-muted);
   margin-bottom: 4px;
 }
 .rf-guest-kv-full {
@@ -3186,9 +3762,9 @@ a[href*="#arkib-canvas:"]:hover .ac-cc-open {
   padding: 10px 12px;
   max-height: 240px;
   overflow: auto;
-  border-radius: 8px;
-  background: rgb(var(--surface-primary, 15 23 42));
-  border: 1px solid rgb(var(--border-light, 51 65 85));
+  border-radius: 6px;
+  background: var(--ap-card);
+  border: 1px solid var(--ap-border);
   white-space: pre-wrap;
   word-break: break-word;
   font-family: inherit;
@@ -3202,16 +3778,15 @@ a[href*="#arkib-canvas:"]:hover .ac-cc-open {
 }
 .rf-guest-photo {
   margin: 0;
-  border-radius: 10px;
+  border-radius: 8px;
   overflow: hidden;
-  border: 1px solid rgb(var(--border-light, 51 65 85));
-  background: rgb(var(--surface-secondary, 23 32 51));
+  border: 1px solid var(--ap-border);
+  background: var(--ap-surface);
   cursor: pointer;
-  transition: transform 0.14s ease, border-color 0.14s ease;
+  transition: border-color var(--ap-ease);
 }
 .rf-guest-photo:hover {
-  transform: translateY(-2px);
-  border-color: rgba(16, 185, 129, 0.6);
+  border-color: var(--ap-border-hover);
 }
 .rf-guest-photo img {
   width: 100%;
@@ -3222,125 +3797,81 @@ a[href*="#arkib-canvas:"]:hover .ac-cc-open {
 .rf-guest-photo figcaption {
   padding: 6px 8px;
   font-size: 0.74rem;
-  color: rgb(var(--text-secondary, 148 163 184));
+  color: var(--ap-text-secondary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .rf-guest-file-tile {
   padding: 12px;
-  border-radius: 10px;
-  border: 1px solid rgb(var(--border-light, 51 65 85));
-  background: rgb(var(--surface-secondary, 23 32 51));
+  border-radius: 8px;
+  border: 1px solid var(--ap-border);
+  background: var(--ap-surface);
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   justify-content: space-between;
-}
-.rf-folder-readonly {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 36px;
-  padding: 6px 12px;
-  border-radius: 4px;
-  border: 1px solid var(--arkib-border, rgb(var(--border-medium, 71 85 105)));
-  background: var(--arkib-surface, rgb(var(--field-fill, 15 23 42)));
-  color: var(--arkib-text, rgb(var(--text-primary, 241 245 249)));
-  font-family: inherit;
-  font-size: 0.84rem;
-  font-weight: 500;
-  line-height: 1.2;
-  white-space: nowrap;
-  user-select: none;
+  gap: 8px;
 }
 
 /* ═════════════════════════════════════════════════════════════════════════════
    ArkibVision Unified Theme-Aware Structured Input System (Light & Dark Safe)
    Strictly scoped to ArkibVision containers — LibreChat inputs are untouched.
    ═════════════════════════════════════════════════════════════════════════════ */
-#rf-admin-stage,
-#arkib-admin,
-.rf-modal-backdrop,
-.arkib-modal {
-  --arkib-surface: rgb(var(--field-fill, var(--surface-primary, 15 23 42)));
-  --arkib-surface-alt: rgb(var(--surface-secondary, 23 32 51));
-  --arkib-surface-focus: rgb(var(--surface-tertiary, 30 41 59));
-  --arkib-text: rgb(var(--text-primary, 241 245 249));
-  --arkib-text-muted: rgb(var(--text-secondary, 148 163 184));
-  --arkib-border: rgb(var(--border-medium, 71 85 105));
-  --arkib-accent: rgb(var(--border-field-focus, 59 130 246));
-  --arkib-danger: #c81010;
-  --arkib-danger-text: #ffffff;
-}
-html:not(.dark) #rf-admin-stage,
-html:not(.dark) #arkib-admin,
-html:not(.dark) .rf-modal-backdrop,
-html:not(.dark) .arkib-modal {
-  --arkib-surface: rgb(var(--field-fill, var(--surface-primary, 255 255 255)));
-  --arkib-surface-alt: rgb(var(--surface-secondary, 241 245 249));
-  --arkib-surface-focus: rgb(var(--surface-tertiary, 238 242 255));
-  --arkib-text: rgb(var(--text-primary, 15 23 42));
-  --arkib-text-muted: rgb(var(--text-secondary, 71 85 105));
-  --arkib-border: rgb(var(--border-medium, 148 163 184));
-  --arkib-accent: rgb(var(--button-primary, 29 78 216));
-  --arkib-danger: #c81010;
-  --arkib-danger-text: #ffffff;
-}
 
 /* 1. Label Above Input (.arkib-field / .rf-field) */
-:is(#rf-admin-stage, #arkib-admin, .rf-modal-backdrop, .arkib-modal) .arkib-field,
-:is(#rf-admin-stage, #arkib-admin, .rf-modal-backdrop, .arkib-modal) .rf-field {
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal, .rf-modal-backdrop, .arkib-modal) .arkib-field,
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal, .rf-modal-backdrop, .arkib-modal) .rf-field {
   display: flex;
   flex-direction: column;
   gap: 0;
   min-width: 0;
 }
-:is(#rf-admin-stage, #arkib-admin, .rf-modal-backdrop, .arkib-modal) .arkib-label,
-:is(#rf-admin-stage, #arkib-admin, .rf-modal-backdrop, .arkib-modal) .rf-field > label {
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal, .rf-modal-backdrop, .arkib-modal) .arkib-label,
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal, .rf-modal-backdrop, .arkib-modal) .rf-field > label {
   display: block;
-  font-size: 0.82rem;
+  font-size: 0.78rem;
   font-weight: 500;
   line-height: 1.35;
   margin: 0 0 6px;
-  color: var(--arkib-text);
+  color: var(--arkib-text-muted);
   font-family: inherit;
 }
 
 /* 2. Default Input Style (Clean Outlined + Subtle Surface) */
-:is(#rf-admin-stage, #arkib-admin, .rf-modal-backdrop, .arkib-modal) :is(.arkib-input, .rf-input, .rf-select, .rf-textarea) {
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal, .rf-modal-backdrop, .arkib-modal) :is(.arkib-input, .rf-input, .rf-select, .rf-textarea) {
   width: 100%;
   box-sizing: border-box;
-  min-height: 44px;
-  padding: 10px 14px;
-  border-radius: 4px;
+  min-height: 40px;
+  padding: 9px 12px;
+  border-radius: 6px;
   border: 1px solid var(--arkib-border);
   background: var(--arkib-surface);
   color: var(--arkib-text);
   font-family: inherit;
-  font-size: 0.95rem;
+  font-size: 0.86rem;
   line-height: 1.4;
   outline: none;
   box-shadow: none;
   transition: border-color 150ms ease, background-color 150ms ease, box-shadow 150ms ease;
 }
-:is(#rf-admin-stage, #arkib-admin, .rf-modal-backdrop, .arkib-modal) :is(.arkib-input, .rf-input, .rf-select, .rf-textarea)::placeholder {
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal, .rf-modal-backdrop, .arkib-modal) :is(.arkib-input, .rf-input, .rf-select, .rf-textarea)::placeholder {
   color: var(--arkib-text-muted);
-  opacity: 0.65;
+  opacity: 0.75;
 }
-:is(#rf-admin-stage, #arkib-admin, .rf-modal-backdrop, .arkib-modal) input[type="file"]:is(.arkib-input, .rf-input) {
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal, .rf-modal-backdrop, .arkib-modal) input[type="file"]:is(.arkib-input, .rf-input) {
   padding: 8px 12px;
-  font-size: 0.86rem;
+  font-size: 0.84rem;
   cursor: pointer;
 }
-:is(#rf-admin-stage, #arkib-admin, .rf-modal-backdrop, .arkib-modal) textarea:is(.arkib-input, .rf-textarea) {
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal, .rf-modal-backdrop, .arkib-modal) textarea:is(.arkib-input, .rf-textarea) {
   min-height: 88px;
   resize: vertical;
 }
 
-/* 3. Focused / Active State (Crisp 2px Solid Accent Border, Zero Layout Shift) */
-:is(#rf-admin-stage, #arkib-admin, .rf-modal-backdrop, .arkib-modal) :is(.arkib-input, .rf-input, .rf-select, .rf-textarea):focus,
-:is(#rf-admin-stage, #arkib-admin, .rf-modal-backdrop, .arkib-modal) :is(.arkib-input, .rf-input, .rf-select, .rf-textarea):focus-visible {
+/* 3. Focused / Active State (Crisp 2px Solid Royal Blue Accent Border, Zero Layout Shift) */
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal, .rf-modal-backdrop, .arkib-modal) :is(.arkib-input, .rf-input, .rf-select, .rf-textarea):focus,
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal, .rf-modal-backdrop, .arkib-modal) :is(.arkib-input, .rf-input, .rf-select, .rf-textarea):focus-visible {
   outline: none;
   border-color: var(--arkib-accent);
   background: var(--arkib-surface-focus);
@@ -3348,34 +3879,15 @@ html:not(.dark) .arkib-modal {
 }
 
 /* Disabled & Read-Only States */
-:is(#rf-admin-stage, #arkib-admin, .rf-modal-backdrop, .arkib-modal) :is(.arkib-input, .rf-input, .rf-select, .rf-textarea):disabled,
-:is(#rf-admin-stage, #arkib-admin, .rf-modal-backdrop, .arkib-modal) :is(.arkib-input, .rf-input, .rf-select, .rf-textarea)[readonly] {
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal, .rf-modal-backdrop, .arkib-modal) :is(.arkib-input, .rf-input, .rf-select, .rf-textarea):disabled,
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal, .rf-modal-backdrop, .arkib-modal) :is(.arkib-input, .rf-input, .rf-select, .rf-textarea)[readonly] {
   background: var(--arkib-surface-alt);
   color: var(--arkib-text-muted);
   opacity: 0.72;
   cursor: not-allowed;
 }
 
-/* Compact Toolbar / Card-Inline Select & Number Overrides (Preserve Same 4px Geometry) */
-:is(#rf-admin-stage, #arkib-admin, .rf-modal-backdrop, #ac-drawer) :is(.rf-folder-select, .rf-compact-select, .rf-move-sel, .rf-kv-k, .rf-kv-v) {
-  width: auto;
-  min-height: 36px;
-  padding: 6px 10px;
-  font-size: 0.84rem;
-  border-radius: 4px;
-}
-:is(#rf-admin-stage, #arkib-admin, .rf-modal-backdrop, #ac-drawer) .rf-move-sel {
-  border: 1px solid var(--arkib-border);
-  background: var(--arkib-surface);
-  color: var(--arkib-text);
-  font-family: inherit;
-  transition: border-color 150ms ease, background-color 150ms ease, box-shadow 150ms ease;
-}
-:is(#rf-admin-stage, #arkib-admin, .rf-modal-backdrop, #ac-drawer) .rf-move-sel:focus {
-  outline: none;
-  border-color: var(--arkib-accent);
-  box-shadow: inset 0 0 0 1px var(--arkib-accent);
-}
+/* Compact KV Inputs */
 :is(#rf-admin-stage, #arkib-admin, .rf-modal-backdrop) .rf-kv-k,
 :is(#rf-admin-stage, #arkib-admin, .rf-modal-backdrop) .rf-kv-v {
   width: 100%;
@@ -3385,18 +3897,18 @@ html:not(.dark) .arkib-modal {
 }
 
 /* 4. Optional Utility Variants (.arkib-input--filled & .arkib-input--underline) */
-:is(#rf-admin-stage, #arkib-admin, .rf-modal-backdrop, .arkib-modal, #ac-drawer, .arkib-canvas) .arkib-input--filled {
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal, .rf-modal-backdrop, .arkib-modal, #ac-drawer, .arkib-canvas) .arkib-input--filled {
   border-color: transparent;
   background: var(--arkib-surface-alt);
 }
-:is(#rf-admin-stage, #arkib-admin, .rf-modal-backdrop, .arkib-modal, #ac-drawer, .arkib-canvas) .arkib-input--filled:focus,
-:is(#rf-admin-stage, #arkib-admin, .rf-modal-backdrop, .arkib-modal, #ac-drawer, .arkib-canvas) .arkib-input--filled:focus-visible {
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal, .rf-modal-backdrop, .arkib-modal, #ac-drawer, .arkib-canvas) .arkib-input--filled:focus,
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal, .rf-modal-backdrop, .arkib-modal, #ac-drawer, .arkib-canvas) .arkib-input--filled:focus-visible {
   border-color: var(--arkib-accent);
   background: var(--arkib-surface-focus);
   box-shadow: inset 0 0 0 1px var(--arkib-accent);
 }
 
-:is(#rf-admin-stage, #arkib-admin, .rf-modal-backdrop, .arkib-modal, #ac-drawer, .arkib-canvas) .arkib-input--underline {
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal, .rf-modal-backdrop, .arkib-modal, #ac-drawer, .arkib-canvas) .arkib-input--underline {
   border-top: 0;
   border-left: 0;
   border-right: 0;
@@ -3405,8 +3917,8 @@ html:not(.dark) .arkib-modal {
   background: var(--arkib-surface-alt);
   box-shadow: none;
 }
-:is(#rf-admin-stage, #arkib-admin, .rf-modal-backdrop, .arkib-modal, #ac-drawer, .arkib-canvas) .arkib-input--underline:focus,
-:is(#rf-admin-stage, #arkib-admin, .rf-modal-backdrop, .arkib-modal, #ac-drawer, .arkib-canvas) .arkib-input--underline:focus-visible {
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal, .rf-modal-backdrop, .arkib-modal, #ac-drawer, .arkib-canvas) .arkib-input--underline:focus,
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal, .rf-modal-backdrop, .arkib-modal, #ac-drawer, .arkib-canvas) .arkib-input--underline:focus-visible {
   border-top: 0;
   border-left: 0;
   border-right: 0;
@@ -3416,18 +3928,18 @@ html:not(.dark) .arkib-modal {
 }
 
 /* 5. Attached Full-Width Error Banner (.is-invalid) */
-:is(#rf-admin-stage, #arkib-admin, .rf-modal-backdrop, .arkib-modal, #ac-drawer, .arkib-canvas) :is(.arkib-field, .rf-field, .ac-field).is-invalid :is(.arkib-input, .rf-input, .rf-select, .rf-textarea, .ac-input, .ac-textarea, .ac-rumi-textarea, .ac-jawi-textarea) {
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal, .rf-modal-backdrop, .arkib-modal, #ac-drawer, .arkib-canvas) :is(.arkib-field, .rf-field, .ac-field).is-invalid :is(.arkib-input, .rf-input, .rf-select, .rf-textarea, .ac-input, .ac-textarea, .ac-rumi-textarea, .ac-jawi-textarea) {
   background: var(--arkib-surface-alt);
   border-color: var(--arkib-danger);
   border-bottom-left-radius: 0;
   border-bottom-right-radius: 0;
   box-shadow: none;
 }
-:is(#rf-admin-stage, #arkib-admin, .rf-modal-backdrop, .arkib-modal, #ac-drawer, .arkib-canvas) :is(.arkib-field, .rf-field, .ac-field).is-invalid :is(.arkib-input, .rf-input, .rf-select, .rf-textarea, .ac-input, .ac-textarea, .ac-rumi-textarea, .ac-jawi-textarea):focus {
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal, .rf-modal-backdrop, .arkib-modal, #ac-drawer, .arkib-canvas) :is(.arkib-field, .rf-field, .ac-field).is-invalid :is(.arkib-input, .rf-input, .rf-select, .rf-textarea, .ac-input, .ac-textarea, .ac-rumi-textarea, .ac-jawi-textarea):focus {
   border-color: var(--arkib-danger);
   box-shadow: inset 0 0 0 1px var(--arkib-danger);
 }
-:is(#rf-admin-stage, #arkib-admin, .rf-modal-backdrop, .arkib-modal, #ac-drawer, .arkib-canvas) .arkib-field-error {
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal, .rf-modal-backdrop, .arkib-modal, #ac-drawer, .arkib-canvas) .arkib-field-error {
   display: block;
   width: 100%;
   box-sizing: border-box;
@@ -3442,20 +3954,16 @@ html:not(.dark) .arkib-modal {
   line-height: 1.35;
 }
 
-/* Inline AI Image Description Suggestion Card */
+/* Inline AI Image Description Suggestion Card (Quiet Neutral Slate) */
 .rf-ai-desc-box {
   margin-top: 8px;
   padding: 10px 12px;
   border-radius: 6px;
-  border: 1px solid rgba(59, 130, 246, 0.38);
-  background: rgba(59, 130, 246, 0.08);
+  border: 1px solid var(--ap-border);
+  background: var(--ap-surface);
   display: flex;
   flex-direction: column;
   gap: 8px;
-}
-html:not(.dark) .rf-ai-desc-box {
-  background: rgba(37, 99, 235, 0.06);
-  border-color: rgba(37, 99, 235, 0.32);
 }
 .rf-ai-desc-head {
   display: flex;
@@ -3464,12 +3972,12 @@ html:not(.dark) .rf-ai-desc-box {
   gap: 8px;
   font-size: 0.78rem;
   font-weight: 600;
-  color: var(--arkib-text);
+  color: var(--ap-text);
 }
 .rf-ai-desc-text {
-  font-size: 0.86rem;
+  font-size: 0.85rem;
   line-height: 1.5;
-  color: var(--arkib-text);
+  color: var(--ap-text);
 }
 .rf-ai-desc-actions {
   display: flex;
@@ -3491,14 +3999,10 @@ html:not(.dark) .rf-ai-desc-box {
   gap: 10px 18px;
   padding: 9px 12px;
   border-radius: 8px;
-  background: rgba(15, 23, 42, 0.35);
-  border: 1px solid rgba(148, 163, 184, 0.18);
+  background: var(--ap-surface);
+  border: 1px solid var(--ap-border);
   font-size: 0.82rem;
-  color: var(--arkib-text, rgb(var(--text-primary, 241 245 249)));
-}
-html:not(.dark) .rf-aud-meta-strip {
-  background: rgba(15, 23, 42, 0.04);
-  border-color: rgba(15, 23, 42, 0.12);
+  color: var(--ap-text);
 }
 .rf-aud-sec {
   display: flex;
@@ -3506,11 +4010,11 @@ html:not(.dark) .rf-aud-meta-strip {
   gap: 8px;
 }
 .rf-aud-sec-head {
-  font-size: 0.78rem;
-  font-weight: 700;
+  font-size: 0.76rem;
+  font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.04em;
-  color: var(--arkib-text-muted, rgb(var(--text-secondary, 148 163 184)));
+  color: var(--ap-text-muted);
 }
 .rf-aud-card-list {
   display: flex;
@@ -3520,9 +4024,9 @@ html:not(.dark) .rf-aud-meta-strip {
 .rf-aud-finding-card {
   padding: 12px 14px;
   border-radius: 8px;
-  border: 1px solid rgba(148, 163, 184, 0.22);
-  border-left: 4px solid #f59e0b;
-  background: var(--arkib-surface, rgb(var(--surface-primary, 15 23 42)));
+  border: 1px solid var(--ap-border);
+  border-left: 3px solid #f59e0b;
+  background: var(--ap-card);
   display: flex;
   flex-direction: column;
   gap: 7px;
@@ -3545,52 +4049,48 @@ html:not(.dark) .rf-aud-meta-strip {
   gap: 8px;
 }
 .rf-aud-finding-title {
-  font-size: 0.92rem;
+  font-size: 0.9rem;
   font-weight: 600;
-  color: var(--arkib-text, rgb(var(--text-primary, 241 245 249)));
+  color: var(--ap-text);
 }
 .rf-aud-code {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 0.75rem;
+  font-size: 0.74rem;
   padding: 2px 7px;
   border-radius: 4px;
-  background: rgba(148, 163, 184, 0.16);
-  color: var(--arkib-text, rgb(var(--text-primary, 241 245 249)));
+  background: var(--ap-pill-bg);
+  color: var(--ap-text);
   word-break: break-all;
 }
 .rf-aud-finding-meta {
   margin-left: auto;
-  font-size: 0.76rem;
-  color: var(--arkib-text-muted, rgb(var(--text-secondary, 148 163 184)));
+  font-size: 0.75rem;
+  color: var(--ap-text-muted);
 }
 .rf-aud-finding-desc {
   margin: 0;
-  font-size: 0.85rem;
+  font-size: 0.84rem;
   line-height: 1.55;
-  color: var(--arkib-text, rgb(var(--text-primary, 241 245 249)));
+  color: var(--ap-text);
   overflow-wrap: anywhere;
 }
 .rf-aud-rec {
   padding: 8px 11px;
   border-radius: 6px;
-  background: rgba(59, 130, 246, 0.1);
-  border: 1px solid rgba(59, 130, 246, 0.28);
-  font-size: 0.81rem;
+  background: var(--ap-surface);
+  border: 1px solid var(--ap-border);
+  font-size: 0.8rem;
   line-height: 1.45;
-  color: var(--arkib-text, rgb(var(--text-primary, 241 245 249)));
-}
-html:not(.dark) .rf-aud-rec {
-  background: rgba(37, 99, 235, 0.07);
-  border-color: rgba(37, 99, 235, 0.22);
+  color: var(--ap-text-secondary);
 }
 .rf-aud-ai-prose {
   padding: 12px 14px;
   border-radius: 8px;
-  border: 1px solid rgba(59, 130, 246, 0.3);
-  background: var(--arkib-surface, rgb(var(--surface-primary, 15 23 42)));
-  font-size: 0.85rem;
+  border: 1px solid var(--ap-border);
+  background: var(--ap-surface);
+  font-size: 0.84rem;
   line-height: 1.6;
-  color: var(--arkib-text, rgb(var(--text-primary, 241 245 249)));
+  color: var(--ap-text);
 }
 .rf-aud-ai-prose p {
   margin: 0 0 8px;
@@ -3603,7 +4103,7 @@ html:not(.dark) .rf-aud-rec {
 }
 
 /* ─── Preserved Jawi RTL Text inside Document Cards, Admin Modal & Guest View ── */
-:is(#rf-admin-stage, #arkib-admin, .rf-modal-backdrop, .arkib-modal) .rf-jawi-doc-ta,
+:is(#rf-admin-stage, #arkib-admin, .arkib-portal, .rf-modal-backdrop, .arkib-modal) .rf-jawi-doc-ta,
 .rf-jawi-preview {
   direction: rtl !important;
   text-align: right !important;
@@ -3616,13 +4116,13 @@ html:not(.dark) .rf-aud-rec {
   direction: rtl;
   text-align: right;
   font-family: "Amiri", "Scheherazade New", "Traditional Arabic", "Arial", serif !important;
-  font-size: 1.04rem;
-  line-height: 1.7;
+  font-size: 1.02rem;
+  line-height: 1.68;
   padding: 6px 10px;
   border-radius: 6px;
-  background: rgba(59, 130, 246, 0.08);
-  border: 1px solid rgba(59, 130, 246, 0.22);
-  color: var(--arkib-text, rgb(var(--text-primary, 241 245 249)));
+  background: var(--ap-surface);
+  border: 1px solid var(--ap-border);
+  color: var(--ap-text);
   margin-bottom: 6px !important;
 }
 
@@ -3633,34 +4133,10 @@ html:not(.dark) .rf-aud-rec {
   flex-wrap: nowrap;
   gap: 8px;
 }
-.rf-card-menu-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 36px;
-  min-width: 36px;
-  height: 36px;
-  min-height: 36px;
-  padding: 0 !important;
-  border-radius: 4px !important;
-  border: 1px solid var(--arkib-border, rgb(var(--border-medium, 71 85 105))) !important;
-  background: var(--arkib-surface, rgb(var(--field-fill, 15 23 42))) !important;
-  color: var(--arkib-text, rgb(var(--text-primary, 241 245 249))) !important;
-  flex-shrink: 0;
-}
-.rf-card-menu-btn:hover {
-  border-color: var(--arkib-accent, #3b82f6) !important;
-  background: var(--arkib-surface-focus, rgba(59, 130, 246, 0.14)) !important;
-}
 .rf-menu-pop a.rf-menu-item {
   text-decoration: none;
   box-sizing: border-box;
-  font-size: 0.83rem;
-}
-.rf-menu-sep {
-  height: 1px;
-  margin: 4px 6px;
-  background: rgb(var(--border-light, 51 65 85));
+  font-size: 0.81rem;
 }
 
 /* ─── Conservation & Enhancement Lab Before vs. After Side-by-Side Stage ──── */
