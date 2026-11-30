@@ -793,38 +793,100 @@ pub fn build_audit_snapshot(cfg: &AppConfig) -> AuditReportSnapshot {
     }
 }
 
+/// Build a clean, formal executive narrative for DOCX/PDF audit reports (no raw pipes or ISO nanos).
+pub fn executive_audit_narrative(snapshot: &AuditReportSnapshot) -> String {
+    let crit = snapshot
+        .severity_counts
+        .get("CRITICAL")
+        .copied()
+        .unwrap_or(0);
+    let high = snapshot.severity_counts.get("HIGH").copied().unwrap_or(0);
+    let med = snapshot.severity_counts.get("MEDIUM").copied().unwrap_or(0);
+    let low = snapshot.severity_counts.get("LOW").copied().unwrap_or(0);
+
+    if snapshot.rule_alerts.is_empty() && snapshot.statistical_outliers.is_empty() {
+        return format!(
+            "An automated security and governance inspection analyzed {} recorded archive events. No suspicious CRUD write bursts, SQL/NoSQL injection attempts, authentication brute-force patterns, or statistical latency outliers were detected. Overall security posture is LOW with a risk score of 0/100.",
+            snapshot.total_events_analyzed
+        );
+    }
+
+    let mut paragraphs = Vec::new();
+    paragraphs.push(format!(
+        "An automated security and governance inspection analyzed {} archive events and assessed the overall risk posture as {} ({}/100). The inspection identified {} rules-engine alert(s) ({} Critical, {} High, {} Medium, {} Low) and {} statistical behavioral outlier(s).",
+        snapshot.total_events_analyzed,
+        snapshot.risk_level,
+        snapshot.risk_score,
+        snapshot.rule_alerts.len(),
+        crit,
+        high,
+        med,
+        low,
+        snapshot.statistical_outliers.len()
+    ));
+
+    if crit > 0 || high > 0 {
+        let top_titles: Vec<String> = snapshot
+            .rule_alerts
+            .iter()
+            .filter(|a| a.severity == "CRITICAL" || a.severity == "HIGH")
+            .take(4)
+            .map(|a| format!("{} ({})", a.title, a.rule_id))
+            .collect();
+        if !top_titles.is_empty() {
+            paragraphs.push(format!(
+                "Priority items requiring immediate administrator review: {}. Detailed evidence and recommended remediation steps are itemized in Section 2.",
+                top_titles.join("; ")
+            ));
+        }
+    } else {
+        paragraphs.push(
+            "No Critical or High severity threats were detected. Medium/Low alerts and behavioral baselines should be reviewed periodically in accordance with National Archives of Malaysia (Arkib Negara Malaysia) digital governance procedures."
+                .to_string(),
+        );
+    }
+
+    paragraphs.join("\n\n")
+}
+
 /// Build a clean deterministic narrative fallback (always instant, 0 hallucinations).
 pub fn deterministic_anomaly_explanation(snapshot: &AuditReportSnapshot) -> String {
     if snapshot.rule_alerts.is_empty() && snapshot.statistical_outliers.is_empty() {
         return format!(
-            "Audit Inspection Summary ({}): Analyzed {} recent events. No suspicious CRUD bursts, abnormal SQL/injection patterns, authentication brute-force attempts, or statistical outliers were detected. Current system risk posture is LOW (score 0/100).",
-            snapshot.generated_at, snapshot.total_events_analyzed
+            "Risk Summary: LOW (0/100 across {} analyzed events).\n- No suspicious CRUD bursts, abnormal SQL/injection patterns, authentication brute-force attempts, or statistical outliers were detected.",
+            snapshot.total_events_analyzed
         );
     }
 
     let mut lines = vec![format!(
-        "Audit Risk Assessment: {} (Risk Score {}/100 across {} events).",
+        "1. Risk Summary\nOverall security risk is {} ({}/100) across {} analyzed events.",
         snapshot.risk_level, snapshot.risk_score, snapshot.total_events_analyzed
     )];
     if !snapshot.rule_alerts.is_empty() {
         lines.push(format!(
-            "Rules Engine flagged {} alert(s):",
+            "\n2. Key Anomalies ({} Rules Engine alert(s))",
             snapshot.rule_alerts.len()
         ));
         for a in snapshot.rule_alerts.iter().take(6) {
             lines.push(format!(
-                "- [{}] {} ({}) — {} Recommended: {}",
-                a.severity, a.title, a.rule_id, a.description, a.recommended_action
+                "- [{}] {} ({}) — {}",
+                a.severity, a.title, a.rule_id, a.description
             ));
         }
     }
     if !snapshot.statistical_outliers.is_empty() {
         lines.push(format!(
-            "Statistical Outlier Detector flagged {} behavioral anomaly(ies):",
+            "\nStatistical Outliers ({} finding(s)):",
             snapshot.statistical_outliers.len()
         ));
         for o in snapshot.statistical_outliers.iter().take(4) {
             lines.push(format!("- [{}] {}", o.severity, o.explanation));
+        }
+    }
+    if !snapshot.rule_alerts.is_empty() {
+        lines.push("\n3. Recommended Admin Actions".to_string());
+        for a in snapshot.rule_alerts.iter().take(4) {
+            lines.push(format!("- {}: {}", a.title, a.recommended_action));
         }
     }
     lines.join("\n")
@@ -844,23 +906,51 @@ pub async fn explain_anomalies_with_ai(cfg: &AppConfig, snapshot: &AuditReportSn
         });
     }
 
+    let compact_alerts: Vec<Value> = snapshot
+        .rule_alerts
+        .iter()
+        .take(5)
+        .map(|a| {
+            json!({
+                "sev": a.severity,
+                "rule": a.rule_id,
+                "title": a.title,
+                "actor": a.actor,
+                "count": a.event_count,
+                "action": a.recommended_action,
+            })
+        })
+        .collect();
+    let compact_outliers: Vec<Value> = snapshot
+        .statistical_outliers
+        .iter()
+        .take(3)
+        .map(|o| {
+            json!({
+                "sev": o.severity,
+                "metric": o.metric,
+                "z": o.z_score,
+                "detail": o.explanation,
+            })
+        })
+        .collect();
     let compact_summary = json!({
-        "risk_level": snapshot.risk_level,
-        "risk_score": snapshot.risk_score,
-        "total_events": snapshot.total_events_analyzed,
-        "rule_alerts": snapshot.rule_alerts.iter().take(8).collect::<Vec<_>>(),
-        "statistical_outliers": snapshot.statistical_outliers.iter().take(5).collect::<Vec<_>>(),
+        "risk": snapshot.risk_level,
+        "score": snapshot.risk_score,
+        "events": snapshot.total_events_analyzed,
+        "alerts": compact_alerts,
+        "outliers": compact_outliers,
     });
 
     let prompt = format!(
-        "Archival security auditor (ArkibVision). Explain these anomalies in plain English (concise BM terms optional) in <200 words: 1) Risk Summary, 2) Key Anomalies, 3) Admin Actions. Stick strictly to JSON:\n{}",
+        "Archival security auditor (ArkibVision, Arkib Negara Malaysia). In under 160 words using 3 headings (1. Risk Summary, 2. Priority Anomalies, 3. Recommended Admin Actions) and short '- ' bullets, explain strictly from JSON:\n{}",
         serde_json::to_string(&compact_summary).unwrap_or_default()
     );
 
     static AUDIT_HTTP: OnceLock<reqwest::Client> = OnceLock::new();
     let client = AUDIT_HTTP.get_or_init(|| {
         reqwest::Client::builder()
-            .timeout(std::time::Duration::from_secs(40))
+            .timeout(std::time::Duration::from_secs(25))
             .pool_max_idle_per_host(2)
             .build()
             .unwrap_or_else(|_| reqwest::Client::new())
@@ -874,7 +964,7 @@ pub async fn explain_anomalies_with_ai(cfg: &AppConfig, snapshot: &AuditReportSn
         "options": {
             "num_ctx": OLLAMA_UNIFORM_NUM_CTX,
             "temperature": 0.2,
-            "num_predict": 280
+            "num_predict": 260
         },
         "messages": [
             { "role": "user", "content": prompt }

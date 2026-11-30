@@ -8,7 +8,8 @@
 //! - `PDF` uses `lopdf` to build a clean, word-wrapped, multi-page A4 archival PDF with
 //!   metadata, Hijri-to-Masihi colophon dates, Rumi transcription, summary, and notes.
 
-use chrono::Utc;
+use crate::audit::AuditReportSnapshot;
+use chrono::{DateTime, Utc};
 use lopdf::content::{Content, Operation};
 use lopdf::{Document, Object, Stream, dictionary};
 use serde_json::Value;
@@ -514,6 +515,1008 @@ pub fn build_pdf_bytes(doc: &ExportDocumentInput) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
+// ═════════════════════════════════════════════════════════════════════════════
+// Dedicated Executive Audit & Anomaly Inspection Report (DOCX & PDF)
+// ═════════════════════════════════════════════════════════════════════════════
+
+fn format_audit_ts(raw: &str) -> String {
+    if let Ok(dt) = DateTime::parse_from_rfc3339(raw.trim()) {
+        return dt
+            .with_timezone(&Utc)
+            .format("%d %b %Y, %H:%M UTC")
+            .to_string();
+    }
+    let clean = raw.trim().replace('T', " ");
+    if clean.len() >= 16 {
+        format!("{} UTC", &clean[..16])
+    } else if !clean.is_empty() {
+        clean
+    } else {
+        Utc::now().format("%d %b %Y, %H:%M UTC").to_string()
+    }
+}
+
+fn format_audit_ts_short(raw: &str) -> String {
+    if let Ok(dt) = DateTime::parse_from_rfc3339(raw.trim()) {
+        return dt.with_timezone(&Utc).format("%Y-%m-%d %H:%M").to_string();
+    }
+    let clean = raw.trim().replace('T', " ");
+    clean.chars().take(16).collect()
+}
+
+fn format_ms_human(ms: u64) -> String {
+    if ms >= 1000 {
+        format!("{:.1} s", ms as f64 / 1000.0)
+    } else {
+        format!("{ms} ms")
+    }
+}
+
+fn severity_docx_colors(sev: &str) -> (&'static str, &'static str) {
+    match sev.to_ascii_uppercase().as_str() {
+        "CRITICAL" => ("B91C1C", "FEE2E2"),
+        "HIGH" => ("C2410C", "FFEDD5"),
+        "MEDIUM" => ("B45309", "FEF3C7"),
+        _ => ("1D4ED8", "DBEAFE"),
+    }
+}
+
+fn severity_pdf_rgb(sev: &str) -> (f32, f32, f32) {
+    match sev.to_ascii_uppercase().as_str() {
+        "CRITICAL" => (0.725, 0.110, 0.110),
+        "HIGH" => (0.761, 0.255, 0.047),
+        "MEDIUM" => (0.706, 0.325, 0.035),
+        _ => (0.114, 0.306, 0.847),
+    }
+}
+
+fn truncate_chars(s: &str, max: usize) -> String {
+    let clean = sanitize_pdf_latin(s);
+    if clean.chars().count() <= max {
+        clean
+    } else {
+        let mut out: String = clean.chars().take(max.saturating_sub(3)).collect();
+        out.push_str("...");
+        out
+    }
+}
+
+fn docx_section_title(num: &str, title: &str) -> String {
+    let n = xml_escape(num);
+    let t = xml_escape(title);
+    format!(
+        "<w:p><w:pPr><w:keepNext/><w:spacing w:before=\"260\" w:after=\"100\"/>\
+         <w:pBdr><w:bottom w:val=\"single\" w:sz=\"8\" w:space=\"4\" w:color=\"1E3A5F\"/></w:pBdr></w:pPr>\
+         <w:r><w:rPr><w:rFonts w:ascii=\"Calibri\" w:hAnsi=\"Calibri\"/><w:b/><w:color w:val=\"1E3A5F\"/><w:sz w:val=\"24\"/><w:szCs w:val=\"24\"/></w:rPr>\
+         <w:t xml:space=\"preserve\">{n}. {t}</w:t></w:r></w:p>"
+    )
+}
+
+fn docx_body_para(text: &str) -> String {
+    let esc = xml_escape(text);
+    format!(
+        "<w:p><w:pPr><w:spacing w:after=\"100\" w:line=\"276\" w:lineRule=\"auto\"/></w:pPr>\
+         <w:r><w:rPr><w:rFonts w:ascii=\"Calibri\" w:hAnsi=\"Calibri\"/><w:color w:val=\"1E293B\"/><w:sz w:val=\"20\"/><w:szCs w:val=\"20\"/></w:rPr>\
+         <w:t xml:space=\"preserve\">{esc}</w:t></w:r></w:p>"
+    )
+}
+
+fn docx_cell(
+    width_twips: u32,
+    fill_hex: Option<&str>,
+    inner_paragraphs: &str,
+    v_align: &str,
+) -> String {
+    let shd = match fill_hex {
+        Some(hex) => format!("<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"{hex}\"/>"),
+        None => String::new(),
+    };
+    format!(
+        "<w:tc><w:tcPr><w:tcW w:w=\"{width_twips}\" w:type=\"dxa\"/>{shd}\
+         <w:vAlign w:val=\"{v_align}\"/></w:tcPr>{inner_paragraphs}</w:tc>"
+    )
+}
+
+fn docx_cell_text(
+    text: &str,
+    bold: bool,
+    size_half_pt: u32,
+    color_hex: &str,
+    align: &str,
+) -> String {
+    let esc = xml_escape(text);
+    let b = if bold { "<w:b/>" } else { "" };
+    format!(
+        "<w:p><w:pPr><w:jc w:val=\"{align}\"/><w:spacing w:before=\"20\" w:after=\"20\"/></w:pPr>\
+         <w:r><w:rPr><w:rFonts w:ascii=\"Calibri\" w:hAnsi=\"Calibri\"/>{b}\
+         <w:color w:val=\"{color_hex}\"/><w:sz w:val=\"{size_half_pt}\"/><w:szCs w:val=\"{size_half_pt}\"/></w:rPr>\
+         <w:t xml:space=\"preserve\">{esc}</w:t></w:r></w:p>"
+    )
+}
+
+fn docx_table_wrap(col_widths: &[u32], rows_xml: &str, border_hex: &str) -> String {
+    let total: u32 = col_widths.iter().sum();
+    let grid: String = col_widths
+        .iter()
+        .map(|w| format!("<w:gridCol w:w=\"{w}\"/>"))
+        .collect();
+    format!(
+        "<w:tbl><w:tblPr><w:tblW w:w=\"{total}\" w:type=\"dxa\"/>\
+         <w:tblLayout w:type=\"fixed\"/>\
+         <w:tblBorders>\
+         <w:top w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"{border_hex}\"/>\
+         <w:left w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"{border_hex}\"/>\
+         <w:bottom w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"{border_hex}\"/>\
+         <w:right w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"{border_hex}\"/>\
+         <w:insideH w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"{border_hex}\"/>\
+         <w:insideV w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"{border_hex}\"/>\
+         </w:tblBorders>\
+         <w:tblCellMar><w:top w:w=\"90\" w:type=\"dxa\"/><w:left w:w=\"120\" w:type=\"dxa\"/>\
+         <w:bottom w:w=\"90\" w:type=\"dxa\"/><w:right w:w=\"120\" w:type=\"dxa\"/></w:tblCellMar>\
+         </w:tblPr><w:tblGrid>{grid}</w:tblGrid>{rows_xml}</w:tbl>"
+    )
+}
+
+/// Generates a formal, executive-formatted Audit & Anomaly Inspection Report `.docx`
+/// with institutional Royal Navy banner, document control grid, KPI strip, structured
+/// findings tables, outlier baselines, recent activity log, and auditor sign-off block.
+pub fn build_audit_report_docx(
+    snapshot: &AuditReportSnapshot,
+    executive_summary: &str,
+) -> Result<Vec<u8>, String> {
+    let date_code = snapshot
+        .generated_at
+        .get(..10)
+        .unwrap_or("2026-01-01")
+        .to_string();
+    let ref_code = format!("ANM-AUDIT-{date_code}");
+    let gen_human = format_audit_ts(&snapshot.generated_at);
+    let crit = snapshot
+        .severity_counts
+        .get("CRITICAL")
+        .copied()
+        .unwrap_or(0);
+    let high = snapshot.severity_counts.get("HIGH").copied().unwrap_or(0);
+    let med = snapshot.severity_counts.get("MEDIUM").copied().unwrap_or(0);
+    let low = snapshot.severity_counts.get("LOW").copied().unwrap_or(0);
+    let (risk_fg, risk_bg) = severity_docx_colors(&snapshot.risk_level);
+
+    // Usable width on A4 (11906 twips) with 0.75 in (1080 twips) L/R margins = 9746 twips
+    let mut body = String::with_capacity(16384);
+
+    // 1. Institutional Royal Navy Header Banner
+    let banner_inner = format!(
+        "<w:p><w:pPr><w:spacing w:before=\"60\" w:after=\"40\"/></w:pPr>\
+         <w:r><w:rPr><w:rFonts w:ascii=\"Calibri\" w:hAnsi=\"Calibri\"/><w:b/><w:color w:val=\"FFFFFF\"/><w:sz w:val=\"32\"/><w:szCs w:val=\"32\"/></w:rPr>\
+         <w:t xml:space=\"preserve\">ARKIBVISION — AUDIT &amp; ANOMALY INSPECTION REPORT</w:t></w:r></w:p>\
+         <w:p><w:pPr><w:spacing w:before=\"0\" w:after=\"40\"/></w:pPr>\
+         <w:r><w:rPr><w:rFonts w:ascii=\"Calibri\" w:hAnsi=\"Calibri\"/><w:color w:val=\"CBD5E1\"/><w:sz w:val=\"19\"/><w:szCs w:val=\"19\"/></w:rPr>\
+         <w:t xml:space=\"preserve\">National Archives of Malaysia (Arkib Negara Malaysia) · Digital Archive Security &amp; Governance</w:t></w:r></w:p>"
+    );
+    let banner_row = format!(
+        "<w:tr><w:trPr><w:cantSplit/></w:trPr>{}</w:tr>",
+        docx_cell(9746, Some("1E3A5F"), &banner_inner, "center")
+    );
+    body.push_str(&docx_table_wrap(&[9746], &banner_row, "1E3A5F"));
+    body.push_str("<w:p><w:pPr><w:spacing w:before=\"0\" w:after=\"80\"/></w:pPr></w:p>");
+
+    // 2. Document Control Metadata Grid (4 cols: 1850 + 3023 + 1850 + 3023 = 9746)
+    let meta_rows = format!(
+        "<w:tr><w:trPr><w:cantSplit/></w:trPr>{}{}{}{}</w:tr>\
+         <w:tr><w:trPr><w:cantSplit/></w:trPr>{}{}{}{}</w:tr>\
+         <w:tr><w:trPr><w:cantSplit/></w:trPr>{}{}{}{}</w:tr>",
+        docx_cell(1850, Some("F1F5F9"), &docx_cell_text("Report Reference", true, 18, "334155", "left"), "center"),
+        docx_cell(3023, Some("FFFFFF"), &docx_cell_text(&ref_code, true, 18, "0F172A", "left"), "center"),
+        docx_cell(1850, Some("F1F5F9"), &docx_cell_text("Generated On", true, 18, "334155", "left"), "center"),
+        docx_cell(3023, Some("FFFFFF"), &docx_cell_text(&gen_human, false, 18, "0F172A", "left"), "center"),
+        docx_cell(1850, Some("F1F5F9"), &docx_cell_text("Overall Risk Level", true, 18, "334155", "left"), "center"),
+        docx_cell(3023, Some(risk_bg), &docx_cell_text(&format!("{} ({} / 100)", snapshot.risk_level, snapshot.risk_score), true, 18, risk_fg, "left"), "center"),
+        docx_cell(1850, Some("F1F5F9"), &docx_cell_text("Classification", true, 18, "334155", "left"), "center"),
+        docx_cell(3023, Some("FFFFFF"), &docx_cell_text("Confidential — Internal Audit", false, 18, "0F172A", "left"), "center"),
+        docx_cell(1850, Some("F1F5F9"), &docx_cell_text("Prepared By", true, 18, "334155", "left"), "center"),
+        docx_cell(3023, Some("FFFFFF"), &docx_cell_text("ArkibVision Automated Audit Engine", false, 18, "0F172A", "left"), "center"),
+        docx_cell(1850, Some("F1F5F9"), &docx_cell_text("Inspection Scope", true, 18, "334155", "left"), "center"),
+        docx_cell(3023, Some("FFFFFF"), &docx_cell_text(&format!("{} recorded events analyzed", snapshot.total_events_analyzed), false, 18, "0F172A", "left"), "center"),
+    );
+    body.push_str(&docx_table_wrap(
+        &[1850, 3023, 1850, 3023],
+        &meta_rows,
+        "CBD5E1",
+    ));
+
+    // 3. Section 1: Executive Summary & Severity Breakdown
+    body.push_str(&docx_section_title("1", "EXECUTIVE SUMMARY & RISK OVERVIEW"));
+
+    let kpi_widths = [1950, 1949, 1949, 1949, 1949];
+    let kpi_head = format!(
+        "<w:tr><w:trPr><w:cantSplit/></w:trPr>{}{}{}{}{}</w:tr>",
+        docx_cell(1950, Some("F1F5F9"), &docx_cell_text("EVENTS ANALYZED", true, 16, "475569", "center"), "center"),
+        docx_cell(1949, Some("FEE2E2"), &docx_cell_text("CRITICAL ALERTS", true, 16, "991B1B", "center"), "center"),
+        docx_cell(1949, Some("FFEDD5"), &docx_cell_text("HIGH ALERTS", true, 16, "9A3412", "center"), "center"),
+        docx_cell(1949, Some("FEF3C7"), &docx_cell_text("MEDIUM ALERTS", true, 16, "92400E", "center"), "center"),
+        docx_cell(1949, Some("DBEAFE"), &docx_cell_text("LOW / OUTLIERS", true, 16, "1E40AF", "center"), "center"),
+    );
+    let kpi_vals = format!(
+        "<w:tr><w:trPr><w:cantSplit/></w:trPr>{}{}{}{}{}</w:tr>",
+        docx_cell(1950, Some("FFFFFF"), &docx_cell_text(&snapshot.total_events_analyzed.to_string(), true, 28, "0F172A", "center"), "center"),
+        docx_cell(1949, Some("FFFFFF"), &docx_cell_text(&crit.to_string(), true, 28, if crit > 0 { "B91C1C" } else { "64748B" }, "center"), "center"),
+        docx_cell(1949, Some("FFFFFF"), &docx_cell_text(&high.to_string(), true, 28, if high > 0 { "C2410C" } else { "64748B" }, "center"), "center"),
+        docx_cell(1949, Some("FFFFFF"), &docx_cell_text(&med.to_string(), true, 28, if med > 0 { "B45309" } else { "64748B" }, "center"), "center"),
+        docx_cell(1949, Some("FFFFFF"), &docx_cell_text(&format!("{} / {}", low, snapshot.statistical_outliers.len()), true, 28, "1E3A5F", "center"), "center"),
+    );
+    body.push_str(&docx_table_wrap(
+        &kpi_widths,
+        &format!("{kpi_head}{kpi_vals}"),
+        "CBD5E1",
+    ));
+    body.push_str("<w:p><w:pPr><w:spacing w:before=\"0\" w:after=\"80\"/></w:pPr></w:p>");
+
+    for para in executive_summary.split("\n\n") {
+        let trimmed = para.trim();
+        if !trimmed.is_empty() {
+            body.push_str(&docx_body_para(&trimmed.replace('\n', " ")));
+        }
+    }
+
+    // 4. Section 2: Security & Anomaly Findings (Rules Engine Alerts)
+    body.push_str(&docx_section_title(
+        "2",
+        &format!(
+            "SECURITY & ANOMALY FINDINGS ({} ALERT{})",
+            snapshot.rule_alerts.len(),
+            if snapshot.rule_alerts.len() == 1 { "" } else { "S" }
+        ),
+    ));
+
+    if snapshot.rule_alerts.is_empty() {
+        let ok_row = format!(
+            "<w:tr><w:trPr><w:cantSplit/></w:trPr>{}</w:tr>",
+            docx_cell(
+                9746,
+                Some("ECFDF5"),
+                &docx_cell_text(
+                    "No rules-engine security, CRUD burst, authentication brute-force, or injection anomalies were detected.",
+                    false,
+                    19,
+                    "065F46",
+                    "left",
+                ),
+                "center",
+            )
+        );
+        body.push_str(&docx_table_wrap(&[9746], &ok_row, "A7F3D0"));
+    } else {
+        // Columns: Severity (1150) | Rule & Finding (2450) | Actor & Count (1650) | Details & Recommended Action (4496) = 9746
+        let col_w = [1150, 2450, 1650, 4496];
+        let mut rows = format!(
+            "<w:tr><w:trPr><w:tblHeader/><w:cantSplit/></w:trPr>{}{}{}{}</w:tr>",
+            docx_cell(1150, Some("1E3A5F"), &docx_cell_text("SEVERITY", true, 17, "FFFFFF", "center"), "center"),
+            docx_cell(2450, Some("1E3A5F"), &docx_cell_text("FINDING & RULE ID", true, 17, "FFFFFF", "left"), "center"),
+            docx_cell(1650, Some("1E3A5F"), &docx_cell_text("ACTOR / EVENTS", true, 17, "FFFFFF", "left"), "center"),
+            docx_cell(4496, Some("1E3A5F"), &docx_cell_text("TECHNICAL DETAILS & REMEDIATION", true, 17, "FFFFFF", "left"), "center"),
+        );
+        for (idx, a) in snapshot.rule_alerts.iter().enumerate() {
+            let row_bg = if idx % 2 == 1 { "F8FAFC" } else { "FFFFFF" };
+            let (s_fg, s_bg) = severity_docx_colors(&a.severity);
+            let finding_cell = format!(
+                "{}{}",
+                docx_cell_text(&a.title, true, 18, "0F172A", "left"),
+                docx_cell_text(&a.rule_id, false, 16, "475569", "left"),
+            );
+            let actor_cell = format!(
+                "{}{}{}",
+                docx_cell_text(&a.actor, true, 18, "0F172A", "left"),
+                docx_cell_text(&format!("{} event(s)", a.event_count), false, 17, "475569", "left"),
+                docx_cell_text(&format_audit_ts_short(&a.timestamp), false, 16, "64748B", "left"),
+            );
+            let detail_cell = format!(
+                "{}<w:p><w:pPr><w:spacing w:before=\"60\" w:after=\"20\"/></w:pPr>\
+                 <w:r><w:rPr><w:rFonts w:ascii=\"Calibri\" w:hAnsi=\"Calibri\"/><w:b/><w:color w:val=\"1E3A5F\"/><w:sz w:val=\"17\"/><w:szCs w:val=\"17\"/></w:rPr>\
+                 <w:t xml:space=\"preserve\">Recommended Action: </w:t></w:r>\
+                 <w:r><w:rPr><w:rFonts w:ascii=\"Calibri\" w:hAnsi=\"Calibri\"/><w:color w:val=\"1E293B\"/><w:sz w:val=\"17\"/><w:szCs w:val=\"17\"/></w:rPr>\
+                 <w:t xml:space=\"preserve\">{}</w:t></w:r></w:p>",
+                docx_cell_text(&a.description, false, 18, "1E293B", "left"),
+                xml_escape(&a.recommended_action),
+            );
+            rows.push_str(&format!(
+                "<w:tr><w:trPr><w:cantSplit/></w:trPr>{}{}{}{}</w:tr>",
+                docx_cell(1150, Some(s_bg), &docx_cell_text(&a.severity, true, 17, s_fg, "center"), "center"),
+                docx_cell(2450, Some(row_bg), &finding_cell, "top"),
+                docx_cell(1650, Some(row_bg), &actor_cell, "top"),
+                docx_cell(4496, Some(row_bg), &detail_cell, "top"),
+            ));
+        }
+        body.push_str(&docx_table_wrap(&col_w, &rows, "CBD5E1"));
+    }
+
+    // 5. Section 3: Statistical & Behavioral Outlier Findings
+    body.push_str(&docx_section_title(
+        "3",
+        &format!(
+            "STATISTICAL & BEHAVIORAL OUTLIERS ({} FINDING{})",
+            snapshot.statistical_outliers.len(),
+            if snapshot.statistical_outliers.len() == 1 { "" } else { "S" }
+        ),
+    ));
+
+    if snapshot.statistical_outliers.is_empty() {
+        body.push_str(&docx_body_para(
+            "No statistical behavioral or latency outliers were detected against current rolling baselines.",
+        ));
+    } else {
+        // Cols: Severity (1100) | Metric & Actor (2200) | Observed / Baseline (1750) | Z-Score (950) | Explanation (3746) = 9746
+        let o_w = [1100, 2200, 1750, 950, 3746];
+        let mut o_rows = format!(
+            "<w:tr><w:trPr><w:tblHeader/><w:cantSplit/></w:trPr>{}{}{}{}{}</w:tr>",
+            docx_cell(1100, Some("1E3A5F"), &docx_cell_text("SEVERITY", true, 17, "FFFFFF", "center"), "center"),
+            docx_cell(2200, Some("1E3A5F"), &docx_cell_text("METRIC / ACTOR", true, 17, "FFFFFF", "left"), "center"),
+            docx_cell(1750, Some("1E3A5F"), &docx_cell_text("OBS. / BASELINE", true, 17, "FFFFFF", "left"), "center"),
+            docx_cell(950, Some("1E3A5F"), &docx_cell_text("Z-SCORE", true, 17, "FFFFFF", "center"), "center"),
+            docx_cell(3746, Some("1E3A5F"), &docx_cell_text("EXPLANATION", true, 17, "FFFFFF", "left"), "center"),
+        );
+        for (idx, o) in snapshot.statistical_outliers.iter().take(25).enumerate() {
+            let row_bg = if idx % 2 == 1 { "F8FAFC" } else { "FFFFFF" };
+            let (s_fg, s_bg) = severity_docx_colors(&o.severity);
+            let metric_pretty = o.metric.replace('_', " ");
+            let metric_cell = format!(
+                "{}{}",
+                docx_cell_text(&metric_pretty, true, 18, "0F172A", "left"),
+                docx_cell_text(&o.actor, false, 16, "475569", "left"),
+            );
+            let obs_txt = format!("{:.1} vs {:.1}", o.observed_value, o.baseline_mean);
+            o_rows.push_str(&format!(
+                "<w:tr><w:trPr><w:cantSplit/></w:trPr>{}{}{}{}{}</w:tr>",
+                docx_cell(1100, Some(s_bg), &docx_cell_text(&o.severity, true, 17, s_fg, "center"), "center"),
+                docx_cell(2200, Some(row_bg), &metric_cell, "top"),
+                docx_cell(1750, Some(row_bg), &docx_cell_text(&obs_txt, false, 17, "1E293B", "left"), "top"),
+                docx_cell(950, Some(row_bg), &docx_cell_text(&format!("{:.2}", o.z_score), true, 17, "1E3A5F", "center"), "top"),
+                docx_cell(3746, Some(row_bg), &docx_cell_text(&o.explanation, false, 17, "1E293B", "left"), "top"),
+            ));
+        }
+        body.push_str(&docx_table_wrap(&o_w, &o_rows, "CBD5E1"));
+    }
+
+    // 6. Section 4: Recent Access & CRUD Activity Log (Latest 20 Events)
+    let ev_slice: Vec<_> = snapshot.recent_events.iter().take(20).collect();
+    body.push_str(&docx_section_title(
+        "4",
+        &format!("RECENT ACCESS & CRUD ACTIVITY LOG (LATEST {})", ev_slice.len()),
+    ));
+
+    if ev_slice.is_empty() {
+        body.push_str(&docx_body_para("No recent audit events recorded."));
+    } else {
+        // Cols: Time (1650) | Actor (1450) | Action (1150) | Endpoint / Resource (3796) | Status (800) | Latency (900) = 9746
+        let e_w = [1650, 1450, 1150, 3796, 800, 900];
+        let mut e_rows = format!(
+            "<w:tr><w:trPr><w:tblHeader/><w:cantSplit/></w:trPr>{}{}{}{}{}{}</w:tr>",
+            docx_cell(1650, Some("1E3A5F"), &docx_cell_text("TIMESTAMP (UTC)", true, 16, "FFFFFF", "left"), "center"),
+            docx_cell(1450, Some("1E3A5F"), &docx_cell_text("ACTOR", true, 16, "FFFFFF", "left"), "center"),
+            docx_cell(1150, Some("1E3A5F"), &docx_cell_text("ACTION", true, 16, "FFFFFF", "center"), "center"),
+            docx_cell(3796, Some("1E3A5F"), &docx_cell_text("RESOURCE / ENDPOINT", true, 16, "FFFFFF", "left"), "center"),
+            docx_cell(800, Some("1E3A5F"), &docx_cell_text("HTTP", true, 16, "FFFFFF", "center"), "center"),
+            docx_cell(900, Some("1E3A5F"), &docx_cell_text("SPEED", true, 16, "FFFFFF", "right"), "center"),
+        );
+        for (idx, ev) in ev_slice.iter().enumerate() {
+            let row_bg = if idx % 2 == 1 { "F8FAFC" } else { "FFFFFF" };
+            let act_color = match ev.action.as_str() {
+                "DELETE" | "LOGIN_FAIL" => "B91C1C",
+                "CREATE" | "LOGIN_OK" => "047857",
+                "UPDATE" => "B45309",
+                _ => "334155",
+            };
+            let ep = if ev.method.is_empty() {
+                ev.path.clone()
+            } else {
+                format!("{} {}", ev.method, ev.path)
+            };
+            e_rows.push_str(&format!(
+                "<w:tr><w:trPr><w:cantSplit/></w:trPr>{}{}{}{}{}{}</w:tr>",
+                docx_cell(1650, Some(row_bg), &docx_cell_text(&format_audit_ts_short(&ev.timestamp), false, 16, "334155", "left"), "center"),
+                docx_cell(1450, Some(row_bg), &docx_cell_text(&ev.actor, true, 16, "0F172A", "left"), "center"),
+                docx_cell(1150, Some(row_bg), &docx_cell_text(&ev.action, true, 16, act_color, "center"), "center"),
+                docx_cell(3796, Some(row_bg), &docx_cell_text(&ep, false, 16, "1E293B", "left"), "center"),
+                docx_cell(800, Some(row_bg), &docx_cell_text(&ev.status_code.to_string(), false, 16, "334155", "center"), "center"),
+                docx_cell(900, Some(row_bg), &docx_cell_text(&format_ms_human(ev.duration_ms), false, 16, "475569", "right"), "center"),
+            ));
+        }
+        body.push_str(&docx_table_wrap(&e_w, &e_rows, "CBD5E1"));
+    }
+
+    // 7. Section 5: Audit Verification & Sign-Off
+    body.push_str(&docx_section_title("5", "AUDIT VERIFICATION & SIGN-OFF"));
+    let sign_rows = format!(
+        "<w:tr><w:trPr><w:cantSplit/></w:trPr>{}{}{}{}</w:tr>\
+         <w:tr><w:trPr><w:cantSplit/></w:trPr>{}{}{}{}</w:tr>",
+        docx_cell(2000, Some("F1F5F9"), &docx_cell_text("Reviewed By", true, 18, "334155", "left"), "center"),
+        docx_cell(2873, Some("FFFFFF"), &docx_cell_text("______________________________", false, 18, "94A3B8", "left"), "center"),
+        docx_cell(2000, Some("F1F5F9"), &docx_cell_text("Review Date", true, 18, "334155", "left"), "center"),
+        docx_cell(2873, Some("FFFFFF"), &docx_cell_text("______________________________", false, 18, "94A3B8", "left"), "center"),
+        docx_cell(2000, Some("F1F5F9"), &docx_cell_text("Remediation Status", true, 18, "334155", "left"), "center"),
+        docx_cell(2873, Some("FFFFFF"), &docx_cell_text("[ ] Resolved   [ ] In Progress   [ ] Escalated", false, 17, "475569", "left"), "center"),
+        docx_cell(2000, Some("F1F5F9"), &docx_cell_text("Signature", true, 18, "334155", "left"), "center"),
+        docx_cell(2873, Some("FFFFFF"), &docx_cell_text("______________________________", false, 18, "94A3B8", "left"), "center"),
+    );
+    body.push_str(&docx_table_wrap(
+        &[2000, 2873, 2000, 2873],
+        &sign_rows,
+        "CBD5E1",
+    ));
+    body.push_str(&format!(
+        "<w:p><w:pPr><w:spacing w:before=\"160\" w:after=\"0\"/><w:jc w:val=\"center\"/></w:pPr>\
+         <w:r><w:rPr><w:rFonts w:ascii=\"Calibri\" w:hAnsi=\"Calibri\"/><w:color w:val=\"64748B\"/><w:sz w:val=\"16\"/></w:rPr>\
+         <w:t xml:space=\"preserve\">Generated offline by ArkibVision Pure-Rust Audit &amp; Governance Engine · Ref: {} · Confidential</w:t></w:r></w:p>",
+        xml_escape(&ref_code)
+    ));
+
+    let document_xml = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+         <w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">\
+         <w:body>{body}<w:sectPr><w:pgSz w:w=\"11906\" w:h=\"16838\"/>\
+         <w:pgMar w:top=\"1000\" w:right=\"1080\" w:bottom=\"1000\" w:left=\"1080\"/></w:sectPr>\
+         </w:body></w:document>"
+    );
+
+    let content_types = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+</Types>"#;
+
+    let root_rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
+</Relationships>"#;
+
+    let doc_rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"/>"#;
+
+    let mut cursor = Cursor::new(Vec::new());
+    {
+        let mut zip = ZipWriter::new(&mut cursor);
+        let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+
+        zip.start_file("[Content_Types].xml", opts)
+            .map_err(|e| format!("DOCX zip error: {e}"))?;
+        zip.write_all(content_types.as_bytes())
+            .map_err(|e| format!("DOCX write error: {e}"))?;
+
+        zip.start_file("_rels/.rels", opts)
+            .map_err(|e| format!("DOCX zip error: {e}"))?;
+        zip.write_all(root_rels.as_bytes())
+            .map_err(|e| format!("DOCX write error: {e}"))?;
+
+        zip.start_file("word/_rels/document.xml.rels", opts)
+            .map_err(|e| format!("DOCX zip error: {e}"))?;
+        zip.write_all(doc_rels.as_bytes())
+            .map_err(|e| format!("DOCX write error: {e}"))?;
+
+        zip.start_file("word/document.xml", opts)
+            .map_err(|e| format!("DOCX zip error: {e}"))?;
+        zip.write_all(document_xml.as_bytes())
+            .map_err(|e| format!("DOCX write error: {e}"))?;
+
+        zip.finish()
+            .map_err(|e| format!("DOCX finish error: {e}"))?;
+    }
+    Ok(cursor.into_inner())
+}
+
+// ─── Structured Audit PDF Helpers ────────────────────────────────────────────
+
+fn pdf_set_fill(ops: &mut Vec<Operation>, r: f32, g: f32, b: f32) {
+    ops.push(Operation::new("rg", vec![r.into(), g.into(), b.into()]));
+}
+
+fn pdf_set_stroke(ops: &mut Vec<Operation>, r: f32, g: f32, b: f32) {
+    ops.push(Operation::new("RG", vec![r.into(), g.into(), b.into()]));
+}
+
+fn pdf_fill_rect(ops: &mut Vec<Operation>, x: f32, y: f32, w: f32, h: f32, rgb: (f32, f32, f32)) {
+    pdf_set_fill(ops, rgb.0, rgb.1, rgb.2);
+    ops.push(Operation::new(
+        "re",
+        vec![x.into(), y.into(), w.into(), h.into()],
+    ));
+    ops.push(Operation::new("f", vec![]));
+}
+
+fn pdf_stroke_rect(
+    ops: &mut Vec<Operation>,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    rgb: (f32, f32, f32),
+    line_w: f32,
+) {
+    ops.push(Operation::new("w", vec![line_w.into()]));
+    pdf_set_stroke(ops, rgb.0, rgb.1, rgb.2);
+    ops.push(Operation::new(
+        "re",
+        vec![x.into(), y.into(), w.into(), h.into()],
+    ));
+    ops.push(Operation::new("S", vec![]));
+}
+
+fn pdf_draw_text(
+    ops: &mut Vec<Operation>,
+    font: &str,
+    size: f32,
+    x: f32,
+    y: f32,
+    rgb: (f32, f32, f32),
+    text: &str,
+) {
+    pdf_set_fill(ops, rgb.0, rgb.1, rgb.2);
+    ops.push(Operation::new("BT", vec![]));
+    ops.push(Operation::new("Tf", vec![font.into(), size.into()]));
+    ops.push(Operation::new("Td", vec![x.into(), y.into()]));
+    ops.push(Operation::new(
+        "Tj",
+        vec![Object::string_literal(sanitize_pdf_latin(text))],
+    ));
+    ops.push(Operation::new("ET", vec![]));
+}
+
+/// Generates a formal, multi-page A4 Audit & Anomaly Inspection Report `.pdf`
+/// with Royal Navy cover banner, KPI summary cards, framed severity-coded findings,
+/// statistical outlier table, recent access log table, and auditor sign-off block.
+pub fn build_audit_report_pdf(
+    snapshot: &AuditReportSnapshot,
+    executive_summary: &str,
+) -> Result<Vec<u8>, String> {
+    let date_code = snapshot
+        .generated_at
+        .get(..10)
+        .unwrap_or("2026-01-01")
+        .to_string();
+    let ref_code = format!("ANM-AUDIT-{date_code}");
+    let gen_human = format_audit_ts(&snapshot.generated_at);
+    let crit = snapshot
+        .severity_counts
+        .get("CRITICAL")
+        .copied()
+        .unwrap_or(0);
+    let high = snapshot.severity_counts.get("HIGH").copied().unwrap_or(0);
+    let med = snapshot.severity_counts.get("MEDIUM").copied().unwrap_or(0);
+    let low = snapshot.severity_counts.get("LOW").copied().unwrap_or(0);
+
+    const MARGIN_L: f32 = 40.0;
+    const CONTENT_W: f32 = 515.0;
+    const BOTTOM_Y: f32 = 54.0;
+    const NAVY: (f32, f32, f32) = (0.118, 0.227, 0.373);
+    const SLATE_DARK: (f32, f32, f32) = (0.059, 0.090, 0.165);
+    const SLATE_TEXT: (f32, f32, f32) = (0.118, 0.161, 0.231);
+    const SLATE_MUTED: (f32, f32, f32) = (0.392, 0.455, 0.545);
+    const BORDER_LIGHT: (f32, f32, f32) = (0.796, 0.835, 0.882);
+    const FILL_ALT: (f32, f32, f32) = (0.969, 0.980, 0.988);
+    const FILL_HEADER_TINT: (f32, f32, f32) = (0.945, 0.961, 0.976);
+    const WHITE: (f32, f32, f32) = (1.0, 1.0, 1.0);
+
+    let mut pages_ops: Vec<Vec<Operation>> = Vec::new();
+    let mut cur_ops: Vec<Operation> = Vec::new();
+    let mut y: f32;
+
+    let start_continuation_page = |ops: &mut Vec<Operation>, ref_str: &str| -> f32 {
+        pdf_fill_rect(ops, MARGIN_L, 804.0, CONTENT_W, 2.0, NAVY);
+        pdf_draw_text(
+            ops,
+            "F2",
+            8.5,
+            MARGIN_L,
+            811.0,
+            NAVY,
+            "ARKIBVISION - AUDIT & ANOMALY INSPECTION REPORT",
+        );
+        pdf_draw_text(
+            ops,
+            "F1",
+            8.5,
+            452.0,
+            811.0,
+            SLATE_MUTED,
+            &format!("Ref: {ref_str}"),
+        );
+        786.0
+    };
+
+    let ensure_space = |needed: f32,
+                        y_cur: &mut f32,
+                        cur: &mut Vec<Operation>,
+                        pages: &mut Vec<Vec<Operation>>| {
+        if *y_cur - needed < BOTTOM_Y {
+            pages.push(std::mem::take(cur));
+            *y_cur = start_continuation_page(cur, &ref_code);
+        }
+    };
+
+    let draw_section_heading = |ops: &mut Vec<Operation>, y_cur: &mut f32, heading: &str| {
+        *y_cur -= 6.0;
+        pdf_draw_text(ops, "F2", 11.0, MARGIN_L, *y_cur, NAVY, heading);
+        *y_cur -= 5.0;
+        pdf_fill_rect(ops, MARGIN_L, *y_cur, CONTENT_W, 1.2, NAVY);
+        *y_cur -= 14.0;
+    };
+
+    // ─── Page 1 Institutional Header Banner ───────────────────────────────
+    pdf_fill_rect(&mut cur_ops, MARGIN_L, 742.0, CONTENT_W, 64.0, NAVY);
+    pdf_draw_text(
+        &mut cur_ops,
+        "F2",
+        15.0,
+        MARGIN_L + 14.0,
+        782.0,
+        WHITE,
+        "ARKIBVISION - AUDIT & ANOMALY INSPECTION REPORT",
+    );
+    pdf_draw_text(
+        &mut cur_ops,
+        "F1",
+        9.0,
+        MARGIN_L + 14.0,
+        764.0,
+        (0.796, 0.835, 0.882),
+        "National Archives of Malaysia (Arkib Negara Malaysia) | Digital Archive Security & Governance",
+    );
+    pdf_draw_text(
+        &mut cur_ops,
+        "F1",
+        8.0,
+        MARGIN_L + 14.0,
+        750.0,
+        (0.580, 0.639, 0.722),
+        "Classification: CONFIDENTIAL - INTERNAL AUDIT",
+    );
+
+    // Document Control Metadata Strip
+    pdf_fill_rect(&mut cur_ops, MARGIN_L, 704.0, CONTENT_W, 34.0, FILL_HEADER_TINT);
+    pdf_stroke_rect(&mut cur_ops, MARGIN_L, 704.0, CONTENT_W, 34.0, BORDER_LIGHT, 0.6);
+    pdf_draw_text(&mut cur_ops, "F2", 8.0, MARGIN_L + 10.0, 725.0, SLATE_MUTED, "REPORT REFERENCE");
+    pdf_draw_text(&mut cur_ops, "F2", 9.0, MARGIN_L + 10.0, 712.0, SLATE_DARK, &ref_code);
+    pdf_draw_text(&mut cur_ops, "F2", 8.0, MARGIN_L + 165.0, 725.0, SLATE_MUTED, "GENERATED ON");
+    pdf_draw_text(&mut cur_ops, "F1", 9.0, MARGIN_L + 165.0, 712.0, SLATE_DARK, &gen_human);
+    pdf_draw_text(&mut cur_ops, "F2", 8.0, MARGIN_L + 355.0, 725.0, SLATE_MUTED, "OVERALL RISK POSTURE");
+    pdf_draw_text(
+        &mut cur_ops,
+        "F2",
+        9.0,
+        MARGIN_L + 355.0,
+        712.0,
+        severity_pdf_rgb(&snapshot.risk_level),
+        &format!("{} ({} / 100)", snapshot.risk_level, snapshot.risk_score),
+    );
+
+    // 5-Card KPI Strip
+    let kpi_y = 644.0_f32;
+    let kpi_h = 50.0_f32;
+    let gap = 8.0_f32;
+    let card_w = (CONTENT_W - gap * 4.0) / 5.0;
+    let kpis = [
+        ("EVENTS ANALYZED", snapshot.total_events_analyzed.to_string(), NAVY),
+        ("CRITICAL", crit.to_string(), if crit > 0 { severity_pdf_rgb("CRITICAL") } else { SLATE_MUTED }),
+        ("HIGH", high.to_string(), if high > 0 { severity_pdf_rgb("HIGH") } else { SLATE_MUTED }),
+        ("MEDIUM", med.to_string(), if med > 0 { severity_pdf_rgb("MEDIUM") } else { SLATE_MUTED }),
+        ("LOW / OUTLIERS", format!("{} / {}", low, snapshot.statistical_outliers.len()), NAVY),
+    ];
+    for (i, (lbl, val, accent)) in kpis.iter().enumerate() {
+        let cx = MARGIN_L + (card_w + gap) * i as f32;
+        pdf_fill_rect(&mut cur_ops, cx, kpi_y, card_w, kpi_h, WHITE);
+        pdf_stroke_rect(&mut cur_ops, cx, kpi_y, card_w, kpi_h, BORDER_LIGHT, 0.6);
+        pdf_fill_rect(&mut cur_ops, cx, kpi_y + kpi_h - 3.0, card_w, 3.0, *accent);
+        pdf_draw_text(&mut cur_ops, "F2", 7.2, cx + 8.0, kpi_y + 33.0, SLATE_MUTED, lbl);
+        pdf_draw_text(&mut cur_ops, "F2", 14.5, cx + 8.0, kpi_y + 13.0, *accent, val);
+    }
+
+    y = 626.0;
+
+    // ─── Section 1: Executive Summary ─────────────────────────────────────
+    draw_section_heading(&mut cur_ops, &mut y, "1. EXECUTIVE SUMMARY");
+    for para in executive_summary.split("\n\n") {
+        let lines = wrap_pdf_lines(para, 94);
+        for line in lines {
+            ensure_space(15.0, &mut y, &mut cur_ops, &mut pages_ops);
+            pdf_draw_text(&mut cur_ops, "F1", 9.5, MARGIN_L, y, SLATE_TEXT, &line);
+            y -= 13.5;
+        }
+        y -= 5.0;
+    }
+
+    // ─── Section 2: Security & Anomaly Findings (Rules Engine Alerts) ─────
+    ensure_space(48.0, &mut y, &mut cur_ops, &mut pages_ops);
+    draw_section_heading(
+        &mut cur_ops,
+        &mut y,
+        &format!(
+            "2. SECURITY & ANOMALY FINDINGS ({} ALERT{})",
+            snapshot.rule_alerts.len(),
+            if snapshot.rule_alerts.len() == 1 { "" } else { "S" }
+        ),
+    );
+
+    if snapshot.rule_alerts.is_empty() {
+        pdf_fill_rect(&mut cur_ops, MARGIN_L, y - 24.0, CONTENT_W, 28.0, (0.925, 0.992, 0.961));
+        pdf_stroke_rect(&mut cur_ops, MARGIN_L, y - 24.0, CONTENT_W, 28.0, (0.655, 0.953, 0.816), 0.6);
+        pdf_draw_text(
+            &mut cur_ops,
+            "F1",
+            9.2,
+            MARGIN_L + 10.0,
+            y - 13.0,
+            (0.024, 0.373, 0.275),
+            "No rules-engine security, CRUD burst, authentication brute-force, or injection anomalies were detected.",
+        );
+        y -= 38.0;
+    } else {
+        for a in &snapshot.rule_alerts {
+            let desc_lines = wrap_pdf_lines(&a.description, 88);
+            let rec_lines = wrap_pdf_lines(&format!("Recommended Action: {}", a.recommended_action), 88);
+            let card_h = 34.0 + (desc_lines.len() as f32 * 12.0) + (rec_lines.len() as f32 * 11.5) + 10.0;
+            ensure_space(card_h + 8.0, &mut y, &mut cur_ops, &mut pages_ops);
+
+            let card_bottom = y - card_h;
+            let sev_rgb = severity_pdf_rgb(&a.severity);
+            pdf_fill_rect(&mut cur_ops, MARGIN_L, card_bottom, CONTENT_W, card_h, FILL_ALT);
+            pdf_stroke_rect(&mut cur_ops, MARGIN_L, card_bottom, CONTENT_W, card_h, BORDER_LIGHT, 0.6);
+            pdf_fill_rect(&mut cur_ops, MARGIN_L, card_bottom, 3.5, card_h, sev_rgb);
+
+            let mut cy = y - 14.0;
+            let header_txt = format!("[{}] {} ({})", a.severity, a.title, a.rule_id);
+            pdf_draw_text(
+                &mut cur_ops,
+                "F2",
+                9.5,
+                MARGIN_L + 11.0,
+                cy,
+                sev_rgb,
+                &truncate_chars(&header_txt, 86),
+            );
+            cy -= 12.0;
+            let meta_txt = format!(
+                "Actor: {}   |   Events: {}   |   Timestamp: {}",
+                a.actor,
+                a.event_count,
+                format_audit_ts(&a.timestamp)
+            );
+            pdf_draw_text(
+                &mut cur_ops,
+                "F1",
+                8.2,
+                MARGIN_L + 11.0,
+                cy,
+                SLATE_MUTED,
+                &truncate_chars(&meta_txt, 92),
+            );
+            cy -= 13.0;
+            for dl in &desc_lines {
+                pdf_draw_text(&mut cur_ops, "F1", 8.8, MARGIN_L + 11.0, cy, SLATE_TEXT, dl);
+                cy -= 12.0;
+            }
+            cy -= 2.0;
+            for (ri, rl) in rec_lines.iter().enumerate() {
+                pdf_draw_text(
+                    &mut cur_ops,
+                    if ri == 0 { "F2" } else { "F1" },
+                    8.5,
+                    MARGIN_L + 11.0,
+                    cy,
+                    NAVY,
+                    rl,
+                );
+                cy -= 11.5;
+            }
+            y = card_bottom - 8.0;
+        }
+    }
+
+    // ─── Section 3: Statistical & Behavioral Outliers ─────────────────────
+    ensure_space(56.0, &mut y, &mut cur_ops, &mut pages_ops);
+    draw_section_heading(
+        &mut cur_ops,
+        &mut y,
+        &format!(
+            "3. STATISTICAL & BEHAVIORAL OUTLIERS ({} FINDING{})",
+            snapshot.statistical_outliers.len(),
+            if snapshot.statistical_outliers.len() == 1 { "" } else { "S" }
+        ),
+    );
+
+    if snapshot.statistical_outliers.is_empty() {
+        pdf_draw_text(
+            &mut cur_ops,
+            "F1",
+            9.0,
+            MARGIN_L,
+            y,
+            SLATE_MUTED,
+            "No statistical behavioral or latency outliers were detected against current rolling baselines.",
+        );
+        y -= 18.0;
+    } else {
+        for (idx, o) in snapshot.statistical_outliers.iter().take(20).enumerate() {
+            let exp_lines = wrap_pdf_lines(&o.explanation, 88);
+            let row_h = 18.0 + (exp_lines.len() as f32 * 11.5) + 6.0;
+            ensure_space(row_h + 4.0, &mut y, &mut cur_ops, &mut pages_ops);
+            let bottom = y - row_h;
+            let bg = if idx % 2 == 1 { FILL_ALT } else { WHITE };
+            pdf_fill_rect(&mut cur_ops, MARGIN_L, bottom, CONTENT_W, row_h, bg);
+            pdf_stroke_rect(&mut cur_ops, MARGIN_L, bottom, CONTENT_W, row_h, BORDER_LIGHT, 0.5);
+            let sev_rgb = severity_pdf_rgb(&o.severity);
+            let title_line = format!(
+                "[{}] {} | Actor: {} | Observed: {:.1} vs Baseline: {:.1} (Z = {:.2})",
+                o.severity,
+                o.metric.replace('_', " "),
+                o.actor,
+                o.observed_value,
+                o.baseline_mean,
+                o.z_score
+            );
+            let mut ry = y - 13.0;
+            pdf_draw_text(
+                &mut cur_ops,
+                "F2",
+                8.5,
+                MARGIN_L + 8.0,
+                ry,
+                sev_rgb,
+                &truncate_chars(&title_line, 92),
+            );
+            ry -= 12.0;
+            for el in &exp_lines {
+                pdf_draw_text(&mut cur_ops, "F1", 8.3, MARGIN_L + 8.0, ry, SLATE_TEXT, el);
+                ry -= 11.5;
+            }
+            y = bottom - 4.0;
+        }
+        y -= 6.0;
+    }
+
+    // ─── Section 4: Recent Access & CRUD Activity Log ─────────────────────
+    let ev_slice: Vec<_> = snapshot.recent_events.iter().take(15).collect();
+    ensure_space(68.0, &mut y, &mut cur_ops, &mut pages_ops);
+    draw_section_heading(
+        &mut cur_ops,
+        &mut y,
+        &format!("4. RECENT ACCESS & CRUD ACTIVITY LOG (LATEST {})", ev_slice.len()),
+    );
+
+    if ev_slice.is_empty() {
+        pdf_draw_text(&mut cur_ops, "F1", 9.0, MARGIN_L, y, SLATE_MUTED, "No audit events recorded.");
+        y -= 18.0;
+    } else {
+        let draw_ev_header = |ops: &mut Vec<Operation>, y_cur: &mut f32| {
+            let hh = 18.0;
+            pdf_fill_rect(ops, MARGIN_L, *y_cur - hh, CONTENT_W, hh, NAVY);
+            let ty = *y_cur - 12.5;
+            pdf_draw_text(ops, "F2", 7.8, MARGIN_L + 6.0, ty, WHITE, "TIME (UTC)");
+            pdf_draw_text(ops, "F2", 7.8, MARGIN_L + 96.0, ty, WHITE, "ACTOR");
+            pdf_draw_text(ops, "F2", 7.8, MARGIN_L + 168.0, ty, WHITE, "ACTION");
+            pdf_draw_text(ops, "F2", 7.8, MARGIN_L + 232.0, ty, WHITE, "ENDPOINT / RESOURCE");
+            pdf_draw_text(ops, "F2", 7.8, MARGIN_L + 436.0, ty, WHITE, "HTTP");
+            pdf_draw_text(ops, "F2", 7.8, MARGIN_L + 472.0, ty, WHITE, "SPEED");
+            *y_cur -= hh;
+        };
+        draw_ev_header(&mut cur_ops, &mut y);
+        for (idx, ev) in ev_slice.iter().enumerate() {
+            let rh = 16.0;
+            if y - rh < BOTTOM_Y {
+                pages_ops.push(std::mem::take(&mut cur_ops));
+                y = start_continuation_page(&mut cur_ops, &ref_code);
+                draw_ev_header(&mut cur_ops, &mut y);
+            }
+            let bg = if idx % 2 == 1 { FILL_ALT } else { WHITE };
+            pdf_fill_rect(&mut cur_ops, MARGIN_L, y - rh, CONTENT_W, rh, bg);
+            pdf_stroke_rect(&mut cur_ops, MARGIN_L, y - rh, CONTENT_W, rh, BORDER_LIGHT, 0.4);
+            let ty = y - 11.2;
+            let ep = if ev.method.is_empty() {
+                ev.path.clone()
+            } else {
+                format!("{} {}", ev.method, ev.path)
+            };
+            pdf_draw_text(&mut cur_ops, "F1", 7.6, MARGIN_L + 6.0, ty, SLATE_MUTED, &format_audit_ts_short(&ev.timestamp));
+            pdf_draw_text(&mut cur_ops, "F2", 7.6, MARGIN_L + 96.0, ty, SLATE_DARK, &truncate_chars(&ev.actor, 14));
+            pdf_draw_text(&mut cur_ops, "F2", 7.6, MARGIN_L + 168.0, ty, NAVY, &truncate_chars(&ev.action, 11));
+            pdf_draw_text(&mut cur_ops, "F1", 7.6, MARGIN_L + 232.0, ty, SLATE_TEXT, &truncate_chars(&ep, 42));
+            pdf_draw_text(&mut cur_ops, "F1", 7.6, MARGIN_L + 436.0, ty, SLATE_MUTED, &ev.status_code.to_string());
+            pdf_draw_text(&mut cur_ops, "F1", 7.6, MARGIN_L + 472.0, ty, SLATE_MUTED, &format_ms_human(ev.duration_ms));
+            y -= rh;
+        }
+        y -= 10.0;
+    }
+
+    // ─── Section 5: Audit Verification & Sign-Off ─────────────────────────
+    ensure_space(80.0, &mut y, &mut cur_ops, &mut pages_ops);
+    draw_section_heading(&mut cur_ops, &mut y, "5. AUDIT VERIFICATION & SIGN-OFF");
+    let box_h = 52.0;
+    pdf_fill_rect(&mut cur_ops, MARGIN_L, y - box_h, CONTENT_W, box_h, FILL_ALT);
+    pdf_stroke_rect(&mut cur_ops, MARGIN_L, y - box_h, CONTENT_W, box_h, BORDER_LIGHT, 0.6);
+    pdf_draw_text(&mut cur_ops, "F2", 8.5, MARGIN_L + 12.0, y - 18.0, SLATE_DARK, "Reviewed By: ______________________________");
+    pdf_draw_text(&mut cur_ops, "F2", 8.5, MARGIN_L + 280.0, y - 18.0, SLATE_DARK, "Review Date: _______________________");
+    pdf_draw_text(&mut cur_ops, "F2", 8.5, MARGIN_L + 12.0, y - 38.0, SLATE_DARK, "Status:  [ ] Resolved   [ ] In Progress   [ ] Escalated");
+    pdf_draw_text(&mut cur_ops, "F2", 8.5, MARGIN_L + 280.0, y - 38.0, SLATE_DARK, "Signature: _________________________");
+
+    pages_ops.push(cur_ops);
+
+    let mut pdf = Document::with_version("1.5");
+    let pages_id = pdf.new_object_id();
+    let font_regular = pdf.add_object(dictionary! {
+        "Type" => "Font",
+        "Subtype" => "Type1",
+        "BaseFont" => "Helvetica",
+        "Encoding" => "WinAnsiEncoding",
+    });
+    let font_bold = pdf.add_object(dictionary! {
+        "Type" => "Font",
+        "Subtype" => "Type1",
+        "BaseFont" => "Helvetica-Bold",
+        "Encoding" => "WinAnsiEncoding",
+    });
+    let resources_id = pdf.add_object(dictionary! {
+        "Font" => dictionary! {
+            "F1" => font_regular,
+            "F2" => font_bold,
+        },
+    });
+
+    let total_pages = pages_ops.len();
+    let mut kids: Vec<Object> = Vec::with_capacity(total_pages);
+    for (idx, mut ops) in pages_ops.into_iter().enumerate() {
+        pdf_fill_rect(&mut ops, MARGIN_L, 38.0, CONTENT_W, 0.6, BORDER_LIGHT);
+        pdf_draw_text(
+            &mut ops,
+            "F1",
+            8.0,
+            MARGIN_L,
+            26.0,
+            SLATE_MUTED,
+            &format!("ArkibVision Security Audit Report  |  Ref: {ref_code}  |  Confidential"),
+        );
+        pdf_draw_text(
+            &mut ops,
+            "F2",
+            8.0,
+            MARGIN_L + CONTENT_W - 62.0,
+            26.0,
+            NAVY,
+            &format!("Page {} of {}", idx + 1, total_pages),
+        );
+
+        let content = Content { operations: ops };
+        let encoded = content
+            .encode()
+            .map_err(|e| format!("PDF content encode error: {e}"))?;
+        let content_id = pdf.add_object(Stream::new(dictionary! {}, encoded));
+        let page_id = pdf.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => pages_id,
+            "Contents" => content_id,
+            "Resources" => resources_id,
+            "MediaBox" => vec![0.into(), 0.into(), 595.into(), 842.into()],
+        });
+        kids.push(page_id.into());
+    }
+
+    pdf.objects.insert(
+        pages_id,
+        Object::Dictionary(dictionary! {
+            "Type" => "Pages",
+            "Kids" => kids,
+            "Count" => total_pages as i64,
+        }),
+    );
+    let catalog_id = pdf.add_object(dictionary! {
+        "Type" => "Catalog",
+        "Pages" => pages_id,
+    });
+    pdf.trailer.set("Root", catalog_id);
+
+    let mut out = Vec::new();
+    pdf.save_to(&mut out)
+        .map_err(|e| format!("PDF save error: {e}"))?;
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -556,5 +1559,92 @@ mod tests {
         assert!(extracted.contains("Surat Sultan 1324H"));
         assert!(extracted.contains("Maka tatkala itu"));
         assert!(extracted.contains("1906-03-09"));
+    }
+
+    #[test]
+    fn test_audit_report_docx_and_pdf_export() {
+        use crate::audit::{AuditEvent, OutlierFinding, RuleAlert};
+        use std::collections::HashMap;
+
+        let mut sev = HashMap::new();
+        sev.insert("CRITICAL".to_string(), 1usize);
+        sev.insert("HIGH".to_string(), 1usize);
+        sev.insert("MEDIUM".to_string(), 0usize);
+        sev.insert("LOW".to_string(), 0usize);
+
+        let snap = AuditReportSnapshot {
+            generated_at: "2026-11-30T03:18:54.814860900+00:00".into(),
+            total_events_analyzed: 1500,
+            risk_level: "CRITICAL".into(),
+            risk_score: 100,
+            severity_counts: sev,
+            rule_alerts: vec![RuleAlert {
+                id: "a1".into(),
+                rule_id: "R003_AUTH_BRUTE_FORCE".into(),
+                severity: "CRITICAL".into(),
+                category: "AUTH".into(),
+                title: "Repeated Authentication Failures (8 attempts)".into(),
+                description: "Detected 8 failed login attempts within 10 minutes.".into(),
+                actor: "guest@127.0.0.1".into(),
+                event_count: 8,
+                timestamp: "2026-11-30T03:10:00+00:00".into(),
+                evidence: vec![],
+                recommended_action: "Rotate admin credentials and verify access controls.".into(),
+            }],
+            statistical_outliers: vec![OutlierFinding {
+                id: "o1".into(),
+                metric: "latency_outlier".into(),
+                severity: "MEDIUM".into(),
+                actor: "admin".into(),
+                observed_value: 4200.0,
+                baseline_mean: 120.0,
+                baseline_std: 40.0,
+                z_score: 5.25,
+                explanation: "Unusually slow request on '/admin/api/audit/explain'.".into(),
+                timestamp: "2026-11-30T03:12:00+00:00".into(),
+            }],
+            recent_events: vec![AuditEvent {
+                id: "e1".into(),
+                timestamp: "2026-11-30T03:18:00+00:00".into(),
+                epoch_secs: 1796008680,
+                actor: "admin".into(),
+                role: "admin".into(),
+                ip: "127.0.0.1".into(),
+                method: "GET".into(),
+                path: "/admin/api/audit/dashboard".into(),
+                query: String::new(),
+                action: "READ".into(),
+                resource_type: "audit".into(),
+                resource_id: String::new(),
+                status_code: 200,
+                payload_preview: String::new(),
+                duration_ms: 42,
+            }],
+            top_actors: vec![],
+        };
+
+        let summary = crate::audit::executive_audit_narrative(&snap);
+
+        let docx_bytes = build_audit_report_docx(&snap, &summary).unwrap();
+        let mut zip = zip::ZipArchive::new(Cursor::new(&docx_bytes)).unwrap();
+        let mut xml = String::new();
+        zip.by_name("word/document.xml")
+            .unwrap()
+            .read_to_string(&mut xml)
+            .unwrap();
+        assert!(xml.contains("AUDIT &amp; ANOMALY INSPECTION REPORT"));
+        assert!(xml.contains("<w:tbl>"));
+        assert!(xml.contains("R003_AUTH_BRUTE_FORCE"));
+        assert!(xml.contains("AUDIT VERIFICATION &amp; SIGN-OFF"));
+        assert!(!xml.contains("Standard Bahasa Malaysia Transcription"));
+        assert!(!xml.contains("=== RULES ENGINE ALERTS ==="));
+
+        let pdf_bytes = build_audit_report_pdf(&snap, &summary).unwrap();
+        let loaded = Document::load_mem(&pdf_bytes).unwrap();
+        let extracted = loaded.extract_text(&[1]).unwrap();
+        assert!(extracted.contains("AUDIT & ANOMALY INSPECTION REPORT"));
+        assert!(extracted.contains("EXECUTIVE SUMMARY"));
+        assert!(extracted.contains("R003_AUTH_BRUTE_FORCE"));
+        assert!(!extracted.contains("Standard Bahasa Malaysia Transcription"));
     }
 }

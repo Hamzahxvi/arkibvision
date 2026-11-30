@@ -4313,14 +4313,59 @@ a[href*="#arkib-canvas:"]:hover .ac-cc-open {
   line-height: 1.45;
   color: var(--ap-text-secondary);
 }
+.rf-aud-ai-panel {
+  margin: 0 0 16px;
+  padding: 16px 18px;
+  border-radius: 8px;
+  border: 1px solid var(--ap-border);
+  border-left: 3px solid var(--ap-accent);
+  background: var(--ap-card);
+}
+.rf-aud-ai-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.rf-aud-ai-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.92rem;
+  font-weight: 600;
+  color: var(--ap-text);
+  flex-wrap: wrap;
+}
+.rf-aud-ai-title svg {
+  color: var(--ap-accent);
+}
+.rf-aud-ai-loading {
+  padding: 12px 14px;
+  border-radius: 6px;
+  border: 1px dashed var(--ap-dashed);
+  background: var(--ap-surface);
+  font-size: 0.84rem;
+  color: var(--ap-text-secondary);
+}
 .rf-aud-ai-prose {
   padding: 12px 14px;
-  border-radius: 8px;
+  border-radius: 6px;
   border: 1px solid var(--ap-border);
   background: var(--ap-surface);
   font-size: 0.84rem;
   line-height: 1.6;
   color: var(--ap-text);
+}
+.rf-aud-ai-h {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--ap-text);
+  margin: 10px 0 4px;
+}
+.rf-aud-ai-h:first-child {
+  margin-top: 0;
 }
 .rf-aud-ai-prose p {
   margin: 0 0 8px;
@@ -4329,7 +4374,10 @@ a[href*="#arkib-canvas:"]:hover .ac-cc-open {
   margin-bottom: 0;
 }
 .rf-aud-ai-bullet {
-  padding: 3px 0 3px 6px;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 2px 0 2px 4px;
 }
 
 /* ─── Preserved Jawi RTL Text inside Document Cards, Admin Modal & Guest View ── */

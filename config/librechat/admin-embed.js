@@ -99,6 +99,8 @@
     auditChangeFilter: 'all',
     auditAiExplanation: '',
     auditAiSource: '',
+    auditAiModel: '',
+    auditAiLoading: false,
     behaviorData: null,
     diskScanResult: null,
     sqlInspectResult: null,
@@ -3600,10 +3602,52 @@
       : (RF_ICONS.alertTriangle + '<span>' + (alertCount + outlierCount) + ' Anomaly Finding(s) Require Admin Review</span>');
 
     var sourceLabel = state.auditAiSource
-      ? (String(state.auditAiSource).toLowerCase().indexOf('fallback') !== -1
-        ? 'Rules & Statistical Engine'
-        : 'Local AI Analysis')
+      ? (String(state.auditAiSource).toLowerCase() === 'ollama_ai'
+        ? ('Local AI' + (state.auditAiModel ? ' · ' + state.auditAiModel : ''))
+        : String(state.auditAiSource).toLowerCase().indexOf('fallback') !== -1
+          ? 'Rules Engine Summary (Local AI Fallback)'
+          : 'Rules & Statistical Engine')
       : '';
+
+    function renderAiAuditProse(rawText) {
+      var fmtInline = function (s) {
+        return esc(s).replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+      };
+      var lines = String(rawText || '').split(/\r?\n/).map(function (ln) { return ln.trim(); }).filter(Boolean);
+      return lines.map(function (ln) {
+        if (/^#{1,4}\s+/.test(ln)) {
+          return '<div class="rf-aud-ai-h">' + fmtInline(ln.replace(/^#{1,4}\s+/, '')) + '</div>';
+        }
+        if (/^\d+[\.\)]\s+/.test(ln) && ln.length < 90) {
+          return '<div class="rf-aud-ai-h">' + fmtInline(ln) + '</div>';
+        }
+        if (ln.indexOf('- ') === 0 || ln.indexOf('* ') === 0 || ln.indexOf('• ') === 0) {
+          return '<div class="rf-aud-ai-bullet"><span>•</span><span>' + fmtInline(ln.slice(2)) + '</span></div>';
+        }
+        return '<p>' + fmtInline(ln) + '</p>';
+      }).join('');
+    }
+
+    var aiPanelHtml = '';
+    if (state.auditAiLoading) {
+      aiPanelHtml =
+        '<div class="rf-aud-ai-panel" id="rf-aud-ai-panel">' +
+        '<div class="rf-aud-ai-head">' +
+        '<div class="rf-aud-ai-title">' + RF_ICONS.sparkles + '<span>AI Executive Assessment</span><span class="rf-badge rf-badge-info">Analyzing…</span></div>' +
+        '</div>' +
+        '<div class="rf-aud-ai-loading">Analyzing ' + Number(snap.total_events_analyzed || 0) + ' event(s), ' + alertCount + ' rules-engine alert(s), and ' + outlierCount + ' outlier(s) with local AI…</div>' +
+        '</div>';
+    } else if (state.auditAiExplanation) {
+      aiPanelHtml =
+        '<div class="rf-aud-ai-panel" id="rf-aud-ai-panel">' +
+        '<div class="rf-aud-ai-head">' +
+        '<div class="rf-aud-ai-title">' + RF_ICONS.sparkles + '<span>AI Executive Assessment</span>' +
+        (sourceLabel ? '<span class="rf-badge rf-badge-info">' + esc(sourceLabel) + '</span>' : '') + '</div>' +
+        '<button type="button" class="rf-btn rf-btn-sm" id="rf-aud-clear-exp">' + RF_ICONS.close + '<span>Dismiss</span></button>' +
+        '</div>' +
+        '<div class="rf-aud-ai-prose">' + renderAiAuditProse(state.auditAiExplanation) + '</div>' +
+        '</div>';
+    }
 
     function fmtDurHuman(msVal) {
       var n = Number(msVal || 0);
@@ -3693,26 +3737,10 @@
         );
       }
 
-      if (state.auditAiExplanation && String(state.auditAiSource || '').toLowerCase().indexOf('fallback') === -1) {
-        var lines = String(state.auditAiExplanation).split(/\r?\n/).map(function (ln) { return ln.trim(); }).filter(Boolean);
-        parts.push(
-          '<div class="rf-aud-sec">' +
-          '<div class="rf-aud-sec-head">AI Executive Assessment</div>' +
-          '<div class="rf-aud-ai-prose">' +
-          lines.map(function (ln) {
-            if (ln.indexOf('- ') === 0 || ln.indexOf('* ') === 0) {
-              return '<div class="rf-aud-ai-bullet">• ' + esc(ln.slice(2)) + '</div>';
-            }
-            return '<p>' + esc(ln) + '</p>';
-          }).join('') +
-          '</div></div>'
-        );
-      }
-
       return '<div class="rf-aud-review-wrap">' + parts.join('') + '</div>';
     }
 
-    var summaryBodyHtml = (state.auditAiExplanation || alertCount > 0 || outlierCount > 0)
+    var summaryBodyHtml = (alertCount > 0 || outlierCount > 0)
       ? renderStructuredAnomalyBody()
       : '<div class="rf-sum-grid">' +
         '<div class="rf-sum-cell"><span class="rf-sum-lbl">Last Checked</span><strong>' + esc(fmtTime(snap.generated_at)) + '</strong></div>' +
@@ -3781,7 +3809,7 @@
       '<button type="button" class="rf-btn" id="rf-aud-disk-btn">' + RF_ICONS.hardDrive + '<span>Scan Disk</span></button>' +
       '<a class="rf-btn" href="' + esc(apiUrl('/admin/api/audit/report/docx')) + '" download="arkib_audit_report.docx">' + RF_ICONS.download + '<span>DOCX</span></a>' +
       '<a class="rf-btn" href="' + esc(apiUrl('/admin/api/audit/report/pdf')) + '" download="arkib_audit_report.pdf">' + RF_ICONS.download + '<span>PDF</span></a>' +
-      '<button type="button" class="rf-btn rf-btn-primary" id="rf-aud-explain-btn">' + RF_ICONS.sparkles + '<span>AI Explain Anomalies</span></button>' +
+      '<button type="button" class="rf-btn rf-btn-primary" id="rf-aud-explain-btn"' + (state.auditAiLoading ? ' disabled' : '') + '>' + RF_ICONS.sparkles + '<span>' + (state.auditAiLoading ? 'Analyzing with AI…' : 'AI Explain Anomalies') + '</span></button>' +
       '</div></div>' +
       '<div class="rf-kpi-grid">' +
       '<div class="rf-kpi-card"><div class="rf-kpi-lbl">Overall Risk</div><div class="rf-kpi-val"><span class="rf-badge ' + sevCls(snap.risk_level) + '" style="font-size:.86rem;padding:3px 10px">' + esc(snap.risk_level) + '</span> <span style="font-size:.88rem;color:var(--ap-text-secondary)">' + Number(snap.risk_score || 0) + '/100</span></div></div>' +
@@ -3790,11 +3818,10 @@
       '<div class="rf-kpi-card"><div class="rf-kpi-lbl">Statistical Outliers</div><div class="rf-kpi-val">' + outlierCount + '</div></div>' +
       '<div class="rf-kpi-card"><div class="rf-kpi-lbl">Tracked Changes</div><div class="rf-kpi-val">' + allRevs.length + '</div></div>' +
       '</div>' +
+      aiPanelHtml +
       '<div class="rf-callout ' + calloutTone + '">' +
       '<div class="rf-callout-title" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">' +
-      '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">' + statusHeadline +
-      (sourceLabel ? '<span class="rf-badge rf-badge-info">' + esc(sourceLabel) + '</span>' : '') + '</div>' +
-      (state.auditAiExplanation ? '<button type="button" class="rf-btn rf-btn-sm" id="rf-aud-clear-exp">' + RF_ICONS.close + '<span>Dismiss</span></button>' : '') +
+      '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">' + statusHeadline + '</div>' +
       '</div>' +
       summaryBodyHtml +
       '</div>' +
@@ -3851,6 +3878,7 @@
       clrExpBtn.onclick = function () {
         state.auditAiExplanation = '';
         state.auditAiSource = '';
+        state.auditAiModel = '';
         renderAudit(body);
       };
     }
@@ -3860,19 +3888,30 @@
         renderAudit(body);
       };
     });
-    document.getElementById('rf-aud-explain-btn').onclick = async function (ev) {
-      var btn = ev.currentTarget;
-      btn.disabled = true;
-      btn.textContent = 'Analyzing with AI…';
-      var r = await api('/admin/api/audit/explain', { method: 'POST' });
-      btn.disabled = false;
-      btn.innerHTML = RF_ICONS.sparkles + '<span>AI Explain Anomalies</span>';
-      if (r.ok && r.data) {
-        state.auditAiExplanation = r.data.explanation || '';
-        state.auditAiSource = r.data.source || 'ai';
-        toast('Audit explanation updated');
+    document.getElementById('rf-aud-explain-btn').onclick = async function () {
+      if (state.auditAiLoading) return;
+      state.auditAiLoading = true;
+      renderAudit(body);
+      var loadingBox = document.getElementById('rf-aud-ai-panel');
+      if (loadingBox) loadingBox.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      try {
+        var r = await api('/admin/api/audit/explain', { method: 'POST' });
+        if (r.ok && r.data && r.data.explanation) {
+          state.auditAiExplanation = String(r.data.explanation);
+          state.auditAiSource = r.data.source || 'ai';
+          state.auditAiModel = r.data.model || '';
+          toast(state.auditAiSource === 'ollama_ai' ? 'AI anomaly analysis complete' : 'Rules engine anomaly explanation ready');
+        } else {
+          toast((r.data && r.data.reason) || 'Failed explaining anomalies', false);
+        }
+      } catch (err) {
+        toast('Error analyzing anomalies: ' + (err && err.message ? err.message : 'network error'), false);
+      } finally {
+        state.auditAiLoading = false;
         renderAudit(body);
-      } else toast('Failed explaining anomalies', false);
+        var doneBox = document.getElementById('rf-aud-ai-panel');
+        if (doneBox) doneBox.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
     };
     document.getElementById('rf-aud-sql-btn').onclick = function () {
       openSqlInspectModal(function () { refreshAll(false); });
