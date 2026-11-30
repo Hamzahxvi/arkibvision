@@ -138,7 +138,7 @@
       errEl = document.createElement('div');
       errEl.className = 'arkib-field-error';
       errEl.setAttribute('role', 'alert');
-      if (inputEl.nextSibling) field.insertBefore(errEl, inputEl.nextSibling);
+      if (inputEl.parentNode === field && inputEl.nextSibling) field.insertBefore(errEl, inputEl.nextSibling);
       else field.appendChild(errEl);
     }
     errEl.textContent = String(message || 'This field is invalid.');
@@ -4357,6 +4357,7 @@
 // Arkib Canvas — Split-Screen Right-Side Drawer (Zero-LLM-Token Native UI)
 // Mode 1: Jawi & Manuscript OCR Workbench (`ocr`)
 // Mode 2: Identity & Photo Enrollment Canvas (`enroll`)
+// Mode 3: Before & After Comparison Studio (`compare`)
 // ═════════════════════════════════════════════════════════════════════════════
 (function () {
   var API_ORIGIN = (window.location.hostname === '127.0.0.1' || window.location.hostname === 'localhost')
@@ -4364,6 +4365,41 @@
     : 'http://127.0.0.1:8005';
   var DRAWER_ID = 'ac-drawer';
   var RAIL_BTN_ID = 'ac-canvas-rail-btn';
+
+  // Crisp inline monochrome SVGs (14px-16px, stroke="currentColor", stroke-width="1.75")
+  function acSvg(d, size) {
+    var s = size || 14;
+    return '<svg xmlns="http://www.w3.org/2000/svg" width="' + s + '" height="' + s + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + d + '</svg>';
+  }
+  var AC_ICONS = {
+    layers: acSvg('<polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/>', 16),
+    book: acSvg('<path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/>', 14),
+    user: acSvg('<path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>', 14),
+    users: acSvg('<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>', 14),
+    columns: acSvg('<rect x="3" y="4" width="18" height="16" rx="2"/><line x1="12" y1="4" x2="12" y2="20"/>', 14),
+    pen: acSvg('<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/>', 14),
+    languages: acSvg('<path d="m5 8 6 6"/><path d="m4 14 6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="m22 22-5-10-5 10"/><path d="M14 18h6"/>', 14),
+    image: acSvg('<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/>', 14),
+    imageLg: acSvg('<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/>', 22),
+    crop: acSvg('<path d="M6 2v14a2 2 0 0 0 2 2h14"/><path d="M18 22V8a2 2 0 0 0-2-2H2"/>', 14),
+    upload: acSvg('<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>', 14),
+    uploadLg: acSvg('<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>', 18),
+    rotL: acSvg('<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>', 13),
+    rotR: acSvg('<path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/>', 13),
+    globe: acSvg('<circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>', 14),
+    lock: acSvg('<rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>', 14),
+    fileText: acSvg('<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/>', 14),
+    archive: acSvg('<rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/>', 14),
+    shield: acSvg('<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>', 14),
+    clipboard: acSvg('<rect width="8" height="4" x="8" y="2" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/>', 14),
+    packageBox: acSvg('<path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/>', 14),
+    calendar: acSvg('<rect width="18" height="18" x="3" y="4" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/>', 14),
+    chevronDown: '<svg class="ac-disclosure-chev" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>',
+    close: acSvg('<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>', 15),
+    arrowUpRight: acSvg('<line x1="7" y1="17" x2="17" y2="7"/><polyline points="7 7 17 7 17 17"/>', 12),
+    check: acSvg('<polyline points="20 6 9 17 4 12"/>', 14),
+    splitHandle: acSvg('<polyline points="8 7 3 12 8 17"/><polyline points="16 7 21 12 16 17"/>', 13)
+  };
 
   var ac = {
     open: false,
@@ -4395,7 +4431,10 @@
     enrollMode: 'new', // 'new' | 'existing'
     dragMode: null,
     dragStart: null,
-    cropStart: null
+    cropStart: null,
+    // Mode 3 (Compare) state
+    cmpBeforeFile: null,
+    cmpAfterFile: null
   };
 
   function esc(s) {
@@ -4449,30 +4488,33 @@
     if (el) return el;
     el = document.createElement('aside');
     el.id = DRAWER_ID;
+    el.className = 'arkib-canvas';
     el.setAttribute('aria-label', 'Arkib Canvas');
     el.innerHTML =
       '<div class="ac-resize-handle" id="ac-resize-handle" title="Drag to resize Canvas"></div>' +
-      '<div class="ac-header">' +
+      '<header class="ac-header">' +
       '  <div class="ac-title-wrap">' +
-      '    <span id="ac-header-title">🗂️ Arkib Canvas</span>' +
-      '    <span class="ac-role-pill" id="ac-role-pill">Guest · Staged Approval</span>' +
+      '    <span class="ac-header-title" id="ac-header-title">' + AC_ICONS.layers + '<span>Arkib Canvas</span></span>' +
+      '    <span class="ac-role-pill" id="ac-role-pill"><span class="ac-role-dot"></span><span id="ac-role-label">Guest · Staged Approval</span></span>' +
       '  </div>' +
-      '  <div style="display:flex;align-items:center;gap:6px">' +
-      '    <button type="button" class="rf-btn" id="ac-clear-btn" style="padding:4px 9px;font-size:.72rem" title="Clear workspace">Clear</button>' +
-      '    <button type="button" class="rf-btn" id="ac-close-btn" style="padding:4px 9px;font-size:.78rem" aria-label="Close Arkib Canvas">✕</button>' +
+      '  <div class="ac-header-actions">' +
+      '    <button type="button" class="ac-ghost-btn" id="ac-clear-btn" title="Clear workspace">Clear</button>' +
+      '    <button type="button" class="ac-ghost-btn ac-icon-only" id="ac-close-btn" aria-label="Close Arkib Canvas" title="Close">' + AC_ICONS.close + '</button>' +
       '  </div>' +
-      '</div>' +
-      '<div class="ac-mode-tabs" id="ac-mode-tabs">' +
-      '  <button type="button" class="ac-mode-tab" data-ac-mode="ocr">📜 Jawi OCR</button>' +
-      '  <button type="button" class="ac-mode-tab" data-ac-mode="enroll">🪪 Enrollment</button>' +
-      '  <button type="button" class="ac-mode-tab" data-ac-mode="compare">⚖️ Before / After</button>' +
-      '</div>' +
-      '<div class="ac-body" id="ac-body"><div class="rf-empty">Loading…</div></div>' +
-      '<div class="ac-footer" id="ac-footer"></div>';
+      '</header>' +
+      '<nav class="ac-mode-tabs" id="ac-mode-tabs" role="tablist" aria-label="Arkib Canvas Modes">' +
+      '  <button type="button" class="ac-mode-tab" role="tab" aria-selected="false" data-ac-mode="ocr">' + AC_ICONS.book + '<span>Jawi OCR</span></button>' +
+      '  <button type="button" class="ac-mode-tab" role="tab" aria-selected="false" data-ac-mode="enroll">' + AC_ICONS.user + '<span>Enrollment</span></button>' +
+      '  <button type="button" class="ac-mode-tab" role="tab" aria-selected="false" data-ac-mode="compare">' + AC_ICONS.columns + '<span>Before / After</span></button>' +
+      '</nav>' +
+      '<div class="ac-body" id="ac-body"><div class="ac-empty-state">Loading…</div></div>' +
+      '<footer class="ac-footer" id="ac-footer"></footer>';
     document.body.appendChild(el);
 
     document.getElementById('ac-close-btn').onclick = closeCanvas;
     document.getElementById('ac-clear-btn').onclick = function () {
+      ac.cmpBeforeFile = null;
+      ac.cmpAfterFile = null;
       loadSession(ac.mode, 'new');
     };
     el.querySelectorAll('[data-ac-mode]').forEach(function (btn) {
@@ -4484,7 +4526,7 @@
       };
     });
 
-    // Draggable left-edge resize handle (360px .. 75vw)
+    // Draggable left-edge hairline resize handle (360px .. 75vw)
     var handle = document.getElementById('ac-resize-handle');
     handle.addEventListener('mousedown', function (ev) {
       ev.preventDefault();
@@ -4528,6 +4570,8 @@
     ac.rotateDeg = 0;
     ac.brightness = 100;
     ac.contrast = 100;
+    ac.cmpBeforeFile = null;
+    ac.cmpAfterFile = null;
   }
 
   function closeCanvas() {
@@ -4551,14 +4595,20 @@
     ac.open = true;
     applyDrawerWidth(ac.widthVw + 'vw');
     document.body.classList.add('ac-canvas-open');
-    var el = ensureDrawer();
+    ensureDrawer();
     var tabsEl = document.getElementById('ac-mode-tabs');
     if (tabsEl) tabsEl.style.display = ac.lockedMode ? 'none' : 'flex';
     var titleEl = document.getElementById('ac-header-title');
     if (titleEl) {
-      titleEl.textContent = ac.lockedMode
-        ? (ac.mode === 'ocr' ? '📜 Jawi OCR Workbench' : ac.mode === 'compare' ? '⚖️ Before & After Comparison Studio' : '🪪 Identity Enrollment')
-        : '🗂️ Arkib Canvas';
+      if (ac.lockedMode) {
+        titleEl.innerHTML = ac.mode === 'ocr'
+          ? (AC_ICONS.book + '<span>Jawi OCR Workbench</span>')
+          : ac.mode === 'compare'
+            ? (AC_ICONS.columns + '<span>Before / After Studio</span>')
+            : (AC_ICONS.user + '<span>Identity Enrollment</span>');
+      } else {
+        titleEl.innerHTML = AC_ICONS.layers + '<span>Arkib Canvas</span>';
+      }
     }
     updateRailButtonState();
     await loadSession(ac.mode, ac.sessionId);
@@ -4567,26 +4617,31 @@
   async function loadSession(mode, id) {
     var el = ensureDrawer();
     el.querySelectorAll('[data-ac-mode]').forEach(function (b) {
-      b.classList.toggle('ac-active', b.getAttribute('data-ac-mode') === mode);
+      var active = b.getAttribute('data-ac-mode') === mode;
+      b.classList.toggle('ac-active', active);
+      b.setAttribute('aria-selected', active ? 'true' : 'false');
     });
     var body = document.getElementById('ac-body');
     var footer = document.getElementById('ac-footer');
-    body.innerHTML = '<div class="rf-empty">Loading ' + (mode === 'ocr' ? 'Jawi OCR Workbench' : mode === 'compare' ? 'Before & After Comparison Studio' : 'Enrollment Canvas') + '…</div>';
+    body.innerHTML = '<div class="ac-empty-state">Loading ' + (mode === 'ocr' ? 'Jawi OCR Workbench' : mode === 'compare' ? 'Before & After Studio' : 'Enrollment Canvas') + '…</div>';
     footer.innerHTML = '';
 
     try {
       var r = await acApi('/canvas/api/session/' + encodeURIComponent(mode) + '/' + encodeURIComponent(id || 'new'));
       if (!r.ok || !r.data) {
-        body.innerHTML = '<div class="rf-err-banner">Could not load Arkib Canvas session (' + esc(r.data && r.data.reason || r.status) + ').</div>';
+        body.innerHTML = '<div class="ac-section"><div class="rf-err-banner">Could not load Arkib Canvas session (' + esc(r.data && r.data.reason || r.status) + ').</div></div>';
         return;
       }
       ac.data = r.data;
       ac.isAdmin = !!r.data.is_admin;
       ac.sessionId = r.data.session_id || id || 'new';
       var pill = document.getElementById('ac-role-pill');
+      var pillLbl = document.getElementById('ac-role-label');
       if (pill) {
         pill.className = 'ac-role-pill' + (ac.isAdmin ? ' ac-admin' : '');
-        pill.textContent = ac.isAdmin ? 'Admin · Direct Save' : 'Guest · Staged Approval';
+      }
+      if (pillLbl) {
+        pillLbl.textContent = ac.isAdmin ? 'Admin · Direct Commit' : 'Guest · Staged Approval';
       }
       if (mode === 'ocr') {
         ac.ocrZoom = 1;
@@ -4609,6 +4664,8 @@
         ac.compareDiffMode = 'side';
         ac.compareSliderPct = 50;
         ac.compareMetaChangedOnly = false;
+        ac.cmpBeforeFile = null;
+        ac.cmpAfterFile = null;
         renderCompareCanvas(body, footer);
       } else {
         ac.rotateDeg = 0;
@@ -4622,8 +4679,20 @@
         renderEnrollCanvas(body, footer);
       }
     } catch (err) {
-      body.innerHTML = '<div class="rf-err-banner">Could not reach local ArkibVision server (port 8005): ' + esc(err.message) + '</div>';
+      body.innerHTML = '<div class="ac-section"><div class="rf-err-banner">Could not reach local ArkibVision server (port 8005): ' + esc(err.message) + '</div></div>';
     }
+  }
+
+  // Bind collapsible disclosure sections cleanly
+  function bindDisclosures(root) {
+    root.querySelectorAll('.ac-disclosure-trigger').forEach(function (trig) {
+      trig.onclick = function () {
+        var box = trig.closest('.ac-disclosure');
+        if (!box) return;
+        var open = box.classList.toggle('ac-open');
+        trig.setAttribute('aria-expanded', open ? 'true' : 'false');
+      };
+    });
   }
 
   // ─── Mode 1: Jawi & Manuscript OCR Workbench ──────────────────────────────
@@ -4650,63 +4719,69 @@
     var styleLbl = d.script_style === 'old_classical_jawi_or_mixed' ? 'Old Classical Jawi' : 'Modern Jawi';
     var hijri = Array.isArray(d.hijri_colophon_dates) ? d.hijri_colophon_dates : [];
     var hijriHtml = hijri.length
-      ? '<div id="ac-hijri-bar" style="font-size:.74rem;color:#fbbf24;padding:4px 8px;border-radius:6px;background:rgba(245,158,11,.1)">📅 Colophon Date: ' +
-        hijri.map(function (h) { return esc(h.hijri_date) + ' → ' + esc(h.gregorian_date_masihi); }).join(' · ') + '</div>'
-      : '<div id="ac-hijri-bar" style="display:none"></div>';
+      ? '<div id="ac-hijri-bar" class="ac-hijri-bar">' + AC_ICONS.calendar + '<span>Colophon Date: ' +
+        hijri.map(function (h) { return esc(h.hijri_date) + ' → ' + esc(h.gregorian_date_masihi); }).join(' · ') + '</span></div>'
+      : '<div id="ac-hijri-bar" class="ac-hijri-bar" style="display:none"></div>';
 
     body.innerHTML =
       (activeImgUrl
-        ? '<div class="ac-card">' +
-          '  <div class="ac-card-head">' +
-          '    <span>🖼️ Scan Viewer ' + (d.file ? '· ' + esc(d.file) : '') + (d.has_rubrication ? ' <span class="ac-badge-red">Dakwat Merah</span>' : '') + '</span>' +
-          '    <div style="display:flex;gap:4px">' +
-          '      <button type="button" class="rf-btn" id="ac-zoom-out" style="padding:2px 8px;font-size:.74rem">−</button>' +
-          '      <button type="button" class="rf-btn" id="ac-zoom-reset" style="padding:2px 8px;font-size:.72rem">100%</button>' +
-          '      <button type="button" class="rf-btn" id="ac-zoom-in" style="padding:2px 8px;font-size:.74rem">+</button>' +
+        ? '<section class="ac-section">' +
+          '  <div class="ac-section-head">' +
+          '    <span class="ac-section-label">' + AC_ICONS.image + '<span>Scan Viewer' + (d.file ? ' · ' + esc(d.file) : '') + '</span>' + (d.has_rubrication ? ' <span class="ac-badge-red">Dakwat Merah</span>' : '') + '</span>' +
+          '    <div class="ac-photo-controls">' +
+          '      <button type="button" class="ac-btn ac-btn-secondary ac-btn-sm" id="ac-zoom-out" title="Zoom out">−</button>' +
+          '      <button type="button" class="ac-btn ac-btn-secondary ac-btn-sm" id="ac-zoom-reset" title="Reset zoom">100%</button>' +
+          '      <button type="button" class="ac-btn ac-btn-secondary ac-btn-sm" id="ac-zoom-in" title="Zoom in">+</button>' +
           '    </div>' +
           '  </div>' +
           '  <div class="ac-scan-viewport" id="ac-scan-vp"><img id="ac-scan-img" src="' + esc(activeImgUrl) + '" alt="Manuscript scan"/></div>' +
           stripHtml +
-          '</div>'
+          '</section>'
         : '') +
-      '<div class="ac-card">' +
-      '  <div class="ac-card-head">' +
-      '    <span>✍️ Jawi Editor (RTL)</span>' +
-      '    <div class="ac-jawi-keys">' +
+      '<section class="ac-section">' +
+      '  <div class="ac-section-head">' +
+      '    <span class="ac-section-label">' + AC_ICONS.pen + '<span>Jawi Editor (RTL)</span></span>' +
+      '    <div class="ac-jawi-keys" aria-label="Malay Jawi Helper Keys">' +
       ['چ', 'ڠ', 'ڤ', 'ݢ', 'ڽ', 'ۏ'].map(function (ch) {
         return '<button type="button" class="ac-jawi-key" data-ac-jawi="' + ch + '" title="Insert ' + ch + '">' + ch + '</button>';
       }).join('') +
       '    </div>' +
       '  </div>' +
-      '  <textarea id="ac-jawi-ta" class="ac-jawi-textarea" dir="rtl" placeholder="توليس اتاو سونتيڠ تيکس جاوي دسيني...">' + esc(ac.jawiText) + '</textarea>' +
-      '</div>' +
-      '<div class="ac-card">' +
-      '  <div class="ac-card-head">' +
-      '    <span>🇲🇾 Live Standard Bahasa Malaysia (Rumi)</span>' +
-      '    <div style="display:flex;align-items:center;gap:6px">' +
-      '      <span class="rf-meta" id="ac-style-lbl">' + esc(styleLbl) + '</span>' +
+      '  <div class="ac-field arkib-field">' +
+      '    <textarea id="ac-jawi-ta" class="ac-textarea ac-jawi-textarea" dir="rtl" spellcheck="false" placeholder="توليس اتاو سونتيڠ تيکس جاوي دسيني...">' + esc(ac.jawiText) + '</textarea>' +
+      '  </div>' +
+      '</section>' +
+      '<section class="ac-section">' +
+      '  <div class="ac-section-head">' +
+      '    <span class="ac-section-label">' + AC_ICONS.languages + '<span>Live Standard Bahasa Malaysia (Rumi)</span></span>' +
+      '    <div class="ac-muted-meta">' +
+      '      <span id="ac-style-lbl">' + esc(styleLbl) + '</span>' +
       '      <span class="ac-badge-cov" id="ac-cov-badge">FST Coverage: ' + esc(cov) + '</span>' +
       '    </div>' +
       '  </div>' +
       hijriHtml +
-      '  <textarea id="ac-rumi-ta" class="ac-rumi-textarea" placeholder="Deterministic Rumi transliteration appears here automatically (<5ms)…">' + esc(ac.rumiText) + '</textarea>' +
-      '</div>' +
-      '<div class="ac-card" id="ac-ocr-diff-card">' +
+      '  <div class="ac-field arkib-field">' +
+      '    <textarea id="ac-rumi-ta" class="ac-textarea ac-rumi-textarea" placeholder="Deterministic Rumi transliteration appears here automatically (<5ms)…">' + esc(ac.rumiText) + '</textarea>' +
+      '  </div>' +
+      '</section>' +
+      '<section class="ac-section" id="ac-ocr-diff-card">' +
       '  <div class="ac-diff-toolbar">' +
-      '    <div class="ac-seg-group">' +
+      '    <div class="ac-seg-group" role="group" aria-label="Diff View Mode">' +
       '      <button type="button" class="ac-seg-btn' + (ac.ocrDiffMode !== 'unified' ? ' active' : '') + '" data-ac-ocr-dm="side">Side-by-Side Diff</button>' +
       '      <button type="button" class="ac-seg-btn' + (ac.ocrDiffMode === 'unified' ? ' active' : '') + '" data-ac-ocr-dm="unified">Unified Diff</button>' +
       '    </div>' +
       '    <div class="ac-diff-pills" id="ac-ocr-diff-pills"></div>' +
       '  </div>' +
       '  <div id="ac-ocr-diff-view"></div>' +
-      '</div>' +
-      '<div class="ac-card">' +
-      '  <div class="ac-card-head"><span>💾 Save to Archive (Optional)</span></div>' +
-      '  <div style="font-size:.73rem;color:rgb(var(--text-secondary));line-height:1.45">Save your corrected Jawi &amp; Rumi text as an archival record under <b>Admin Portal → Documents</b>, or attach it to an existing document.</div>' +
+      '</section>' +
+      '<section class="ac-section">' +
+      '  <div class="ac-section-head">' +
+      '    <span class="ac-section-label">' + AC_ICONS.archive + '<span>Save to Archive (Optional)</span></span>' +
+      '  </div>' +
+      '  <p class="ac-helper-copy">Save your corrected Jawi &amp; Rumi text as an archival record under <strong>Admin Portal → Documents</strong>, or attach it to an existing document.</p>' +
       '  <div class="ac-form-grid">' +
-      '    <div class="ac-field"><label>Save Under Document</label>' +
-      '      <select id="ac-doc-slug" class="rf-input" style="width:100%">' +
+      '    <div class="ac-field"><label for="ac-doc-slug">Save Under Document</label>' +
+      '      <select id="ac-doc-slug" class="ac-select">' +
       '        <option value="">Save as New Archival Document</option>' +
       docs.map(function (doc) {
         var sel = (d.document_slug && d.document_slug === doc.slug) ? ' selected' : '';
@@ -4714,29 +4789,38 @@
       }).join('') +
       '      </select>' +
       '    </div>' +
-      '    <div class="ac-field"><label>Document Title</label><input id="ac-ocr-title" class="rf-input" style="width:100%" placeholder="e.g. Surat Sultan 1324H" value="' + esc(d.file || '') + '"/></div>' +
+      '    <div class="ac-field"><label for="ac-ocr-title">Document Title</label><input id="ac-ocr-title" class="ac-input" placeholder="e.g. Surat Sultan 1324H" value="' + esc(d.file || '') + '"/></div>' +
       '  </div>' +
-      '  <input id="ac-ocr-notes" class="rf-input" style="width:100%" placeholder="Notes (optional, e.g. page number or condition)…"/>' +
-      '  <details style="margin-top:4px;border-top:1px solid rgb(var(--border-light));padding-top:8px">' +
-      '    <summary style="cursor:pointer;font-size:.75rem;font-weight:600;color:rgb(var(--text-secondary))">📖 Teach a New Jawi Word to Dictionary (Optional)</summary>' +
-      '    <div style="font-size:.72rem;color:rgb(var(--text-secondary));margin:6px 0">If any Jawi word was misread, add its correct Malay (Rumi) spelling here so ArkibVision translates it accurately next time.</div>' +
-      '    <div style="display:flex;gap:8px;align-items:flex-start;flex-wrap:wrap">' +
-      '      <div class="ac-field arkib-field" style="flex:1;min-width:150px"><label class="arkib-label" for="ac-lex-jawi">Jawi Word</label><input id="ac-lex-jawi" class="rf-input arkib-input" dir="rtl" placeholder="ڤرلمباݢأن"/></div>' +
-      '      <div class="ac-field arkib-field" style="flex:1;min-width:150px"><label class="arkib-label" for="ac-lex-rumi">DBP Rumi Word</label><input id="ac-lex-rumi" class="rf-input arkib-input" placeholder="Perlembagaan"/></div>' +
-      '      <button type="button" class="rf-btn" id="ac-lex-add" style="margin-top:24px">+ Add Word</button>' +
+      '  <div class="ac-field"><label for="ac-ocr-notes">Notes</label><input id="ac-ocr-notes" class="ac-input" placeholder="Optional page number, folio, or condition notes…"/></div>' +
+      '  <div class="ac-disclosure" id="ac-disc-lex">' +
+      '    <button type="button" class="ac-disclosure-trigger" aria-expanded="false">' +
+      '      <span class="ac-disclosure-left">' + AC_ICONS.book + '<span>Teach a New Jawi Word to Dictionary</span><span class="ac-disclosure-hint">Optional</span></span>' +
+      AC_ICONS.chevronDown +
+      '    </button>' +
+      '    <div class="ac-disclosure-body">' +
+      '      <p class="ac-helper-copy">If any Jawi word was misread, add its correct Malay (Rumi) spelling here so ArkibVision transliterates it accurately next time.</p>' +
+      '      <div class="ac-form-grid">' +
+      '        <div class="ac-field arkib-field"><label for="ac-lex-jawi">Jawi Word</label><input id="ac-lex-jawi" class="ac-input" dir="rtl" placeholder="ڤرلمباݢأن"/></div>' +
+      '        <div class="ac-field arkib-field"><label for="ac-lex-rumi">DBP Rumi Word</label><input id="ac-lex-rumi" class="ac-input" placeholder="Perlembagaan"/></div>' +
+      '      </div>' +
+      '      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">' +
+      '        <div id="ac-lex-list" class="ac-strip-list"></div>' +
+      '        <button type="button" class="ac-btn ac-btn-secondary ac-btn-sm" id="ac-lex-add">+ Add Word</button>' +
+      '      </div>' +
       '    </div>' +
-      '    <div id="ac-lex-list" style="display:flex;flex-wrap:wrap;gap:6px;font-size:.74rem;margin-top:6px"></div>' +
-      '  </details>' +
-      '</div>';
+      '  </div>' +
+      '</section>';
 
     footer.innerHTML =
-      '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">' +
-      '  <button type="button" class="rf-btn" id="ac-dl-docx" style="padding:5px 10px;font-size:.75rem" title="Download Jawi + Rumi as Word (.docx)">📄 DOCX</button>' +
-      '  <button type="button" class="rf-btn" id="ac-dl-pdf" style="padding:5px 10px;font-size:.75rem" title="Download Rumi + Metadata as PDF (.pdf)">📕 PDF</button>' +
+      '<div class="ac-footer-left">' +
+      '  <button type="button" class="ac-ghost-btn" id="ac-dl-docx" title="Download Jawi + Rumi as Word (.docx)">' + AC_ICONS.fileText + '<span>DOCX</span></button>' +
+      '  <button type="button" class="ac-ghost-btn" id="ac-dl-pdf" title="Download Rumi + Metadata as PDF (.pdf)">' + AC_ICONS.fileText + '<span>PDF</span></button>' +
       '</div>' +
-      '<button type="button" class="rf-btn rf-btn-primary" id="ac-ocr-submit">' +
-      (ac.isAdmin ? '✅ Save Verified Transcription' : '📤 Submit Correction for Approval') +
+      '<button type="button" class="ac-btn ac-btn-primary" id="ac-ocr-submit">' +
+      (ac.isAdmin ? 'Save Verified Transcription' : 'Submit Correction for Approval') +
       '</button>';
+
+    bindDisclosures(body);
 
     // Scan zoom/pan bindings
     var img = document.getElementById('ac-scan-img');
@@ -4832,20 +4916,20 @@
       if (ac.ocrDiffMode === 'unified') {
         viewEl.innerHTML =
           '<div class="ac-diff-pane" style="margin-bottom:10px">' +
-          '<div class="ac-diff-pane-lbl">UNIFIED DIFF · JAWI (RTL)</div>' +
+          '<div class="ac-diff-pane-lbl">Unified Diff · Jawi (RTL)</div>' +
           '<div class="ac-diff-pane-body ac-diff-rtl">' + tokensToHtml(jDiff.unified) + '</div></div>' +
           '<div class="ac-diff-pane">' +
-          '<div class="ac-diff-pane-lbl">UNIFIED DIFF · STANDARD BAHASA MALAYSIA (RUMI)</div>' +
+          '<div class="ac-diff-pane-lbl">Unified Diff · Standard Bahasa Malaysia (Rumi)</div>' +
           '<div class="ac-diff-pane-body">' + tokensToHtml(rDiff.unified) + '</div></div>';
       } else {
         viewEl.innerHTML =
           '<div class="ac-diff-pair" style="margin-bottom:10px">' +
-          '<div class="ac-diff-pane"><div class="ac-diff-pane-lbl">BEFORE · RAW OCR (JAWI RTL)</div><div class="ac-diff-pane-body ac-diff-rtl">' + tokensToHtml(jDiff.before) + '</div></div>' +
-          '<div class="ac-diff-pane"><div class="ac-diff-pane-lbl">AFTER · CORRECTED (JAWI RTL)</div><div class="ac-diff-pane-body ac-diff-rtl">' + tokensToHtml(jDiff.after) + '</div></div>' +
+          '<div class="ac-diff-pane"><div class="ac-diff-pane-lbl">Before · Raw OCR (Jawi RTL)</div><div class="ac-diff-pane-body ac-diff-rtl">' + tokensToHtml(jDiff.before) + '</div></div>' +
+          '<div class="ac-diff-pane"><div class="ac-diff-pane-lbl">After · Corrected (Jawi RTL)</div><div class="ac-diff-pane-body ac-diff-rtl">' + tokensToHtml(jDiff.after) + '</div></div>' +
           '</div>' +
           '<div class="ac-diff-pair">' +
-          '<div class="ac-diff-pane"><div class="ac-diff-pane-lbl">BEFORE · RUMI OUTPUT (DBP)</div><div class="ac-diff-pane-body">' + tokensToHtml(rDiff.before) + '</div></div>' +
-          '<div class="ac-diff-pane"><div class="ac-diff-pane-lbl">AFTER · VERIFIED STANDARD BM (RUMI)</div><div class="ac-diff-pane-body">' + tokensToHtml(rDiff.after) + '</div></div>' +
+          '<div class="ac-diff-pane"><div class="ac-diff-pane-lbl">Before · Rumi Output (DBP)</div><div class="ac-diff-pane-body">' + tokensToHtml(rDiff.before) + '</div></div>' +
+          '<div class="ac-diff-pane"><div class="ac-diff-pane-lbl">After · Verified Standard BM (Rumi)</div><div class="ac-diff-pane-body">' + tokensToHtml(rDiff.after) + '</div></div>' +
           '</div>';
       }
     }
@@ -4896,9 +4980,8 @@
           ac.latestHijriDates = hd;
           if (hb) {
             if (hd.length) {
-              hb.style.display = 'block';
-              hb.style.cssText = 'font-size:.74rem;color:#fbbf24;padding:4px 8px;border-radius:6px;background:rgba(245,158,11,.1)';
-              hb.innerHTML = '📅 Colophon Date: ' + hd.map(function (h) { return esc(h.hijri_date) + ' → ' + esc(h.gregorian_date_masihi); }).join(' · ');
+              hb.style.display = 'flex';
+              hb.innerHTML = AC_ICONS.calendar + '<span>Colophon Date: ' + hd.map(function (h) { return esc(h.hijri_date) + ' → ' + esc(h.gregorian_date_masihi); }).join(' · ') + '</span>';
             } else {
               hb.style.display = 'none';
             }
@@ -4939,7 +5022,7 @@
       if (!listEl) return;
       listEl.innerHTML = ac.lexiconPairs.map(function (p, i) {
         return '<span class="ac-strip-btn">' + esc(p.jawi) + ' → ' + esc(p.rumi) +
-          ' <b style="cursor:pointer;color:#f87171;margin-left:3px" data-ac-lex-rm="' + i + '">×</b></span>';
+          ' <b style="cursor:pointer;color:var(--ac-crit-fg);margin-left:3px" data-ac-lex-rm="' + i + '">×</b></span>';
       }).join('');
       listEl.querySelectorAll('[data-ac-lex-rm]').forEach(function (rm) {
         rm.onclick = function () {
@@ -4998,7 +5081,7 @@
         a.click();
         a.remove();
         setTimeout(function () { URL.revokeObjectURL(url); }, 1500);
-        acToast('✅ Downloaded ' + fmt.toUpperCase() + ' file!', true);
+        acToast('Downloaded ' + fmt.toUpperCase() + ' file.', true);
       } catch (err) {
         acToast('Export error: ' + err.message, false);
       }
@@ -5011,7 +5094,16 @@
       var btn = this;
       var jawiVal = jawiTa.value.trim();
       var rumiVal = rumiTa.value.trim();
-      if (!jawiVal && !rumiVal) { acToast('Enter Jawi or Rumi text first.', false); return; }
+      if (window.ArkibForm) window.ArkibForm.clearFieldError(jawiTa);
+      if (!jawiVal && !rumiVal) {
+        if (window.ArkibForm) {
+          window.ArkibForm.setFieldError(jawiTa, 'Enter Jawi or Rumi text before submitting.');
+          jawiTa.focus();
+        } else {
+          acToast('Enter Jawi or Rumi text first.', false);
+        }
+        return;
+      }
       btn.disabled = true;
       try {
         var r = await acApi('/canvas/api/submit-ocr-edit', {
@@ -5029,9 +5121,9 @@
         });
         if (r.ok && r.data) {
           if (r.data.status === 'saved_by_admin') {
-            acToast('✅ Verified transcription saved (' + (r.data.document_slug || 'archive') + ', +' + (r.data.lexicon_added || 0) + ' lexicon pair(s)).', true);
+            acToast('Verified transcription saved (' + (r.data.document_slug || 'archive') + ', +' + (r.data.lexicon_added || 0) + ' lexicon pair(s)).', true);
           } else {
-            acToast('📤 Submitted for Admin approval: ' + (r.data.request_id || 'REQ'), true);
+            acToast('Submitted for Admin approval: ' + (r.data.request_id || 'REQ'), true);
           }
         } else {
           acToast('Error: ' + (r.data && r.data.reason || 'Submit failed'), false);
@@ -5051,100 +5143,131 @@
     var groups = Array.isArray(d.people_groups) ? d.people_groups : [];
 
     body.innerHTML =
-      '<div class="ac-card">' +
-      '  <div class="ac-card-head">' +
-      '    <span>✂️ Photo Editor &amp; Face Crop</span>' +
-      '    <div style="display:flex;gap:5px;flex-wrap:wrap">' +
-      '      <label class="rf-btn" style="padding:3px 8px;font-size:.72rem;cursor:pointer">📁 Upload<input type="file" id="ac-enr-file" accept="image/*" style="display:none"/></label>' +
-      '      <button type="button" class="rf-btn" id="ac-rot-l" style="padding:3px 8px;font-size:.72rem">↺ 90°</button>' +
-      '      <button type="button" class="rf-btn" id="ac-rot-r" style="padding:3px 8px;font-size:.72rem">↻ 90°</button>' +
-      '      <button type="button" class="rf-btn" id="ac-crop-reset" style="padding:3px 8px;font-size:.72rem">Reset</button>' +
-      '      <button type="button" class="rf-btn rf-btn-primary" id="ac-crop-apply" style="padding:3px 9px;font-size:.72rem">Apply Crop</button>' +
+      '<section class="ac-section">' +
+      '  <div class="ac-section-head">' +
+      '    <span class="ac-section-label">' + AC_ICONS.crop + '<span>Photo Editor &amp; Face Crop</span></span>' +
+      '    <div class="ac-photo-controls">' +
+      '      <label class="ac-btn ac-btn-secondary ac-btn-sm" style="cursor:pointer">' + AC_ICONS.upload + '<span>Upload</span><input type="file" id="ac-enr-file" accept="image/*" style="display:none"/></label>' +
+      '      <button type="button" class="ac-btn ac-btn-secondary ac-btn-sm" id="ac-rot-l" title="Rotate Left 90°">' + AC_ICONS.rotL + '<span>90°</span></button>' +
+      '      <button type="button" class="ac-btn ac-btn-secondary ac-btn-sm" id="ac-rot-r" title="Rotate Right 90°">' + AC_ICONS.rotR + '<span>90°</span></button>' +
+      '      <button type="button" class="ac-btn ac-btn-secondary ac-btn-sm" id="ac-crop-reset">Reset</button>' +
+      '      <button type="button" class="ac-btn ac-btn-secondary ac-btn-sm" id="ac-crop-apply">Apply Crop</button>' +
       '    </div>' +
       '  </div>' +
       '  <div class="ac-canvas-stage" id="ac-canvas-stage">' +
       '    <canvas id="ac-editor-canvas" width="420" height="260"></canvas>' +
-      '    <div id="ac-no-img-hint" style="position:absolute;font-size:.78rem;color:rgb(var(--text-secondary));pointer-events:none">Upload or press Ctrl+V to paste a photo</div>' +
+      '    <div class="ac-dropzone-empty" id="ac-no-img-hint">' +
+      AC_ICONS.imageLg +
+      '      <strong>Upload, drop, or press Ctrl+V to paste a photo</strong>' +
+      '      <span>JPEG, PNG, WEBP · YuNet 5-point aligned for MobileFaceNet 512-D</span>' +
+      '    </div>' +
       '  </div>' +
       '  <div class="ac-slider-row">' +
-      '    <label>Brightness (<span id="ac-bri-v">100%</span>)<input type="range" id="ac-bri" min="50" max="160" value="100"/></label>' +
-      '    <label>Contrast (<span id="ac-con-v">100%</span>)<input type="range" id="ac-con" min="50" max="160" value="100"/></label>' +
+      '    <div class="ac-slider-item">' +
+      '      <div class="ac-slider-head"><span>Brightness</span><span id="ac-bri-v">100%</span></div>' +
+      '      <input type="range" class="ac-slim-range" id="ac-bri" min="50" max="160" value="100"/>' +
+      '    </div>' +
+      '    <div class="ac-slider-item">' +
+      '      <div class="ac-slider-head"><span>Contrast</span><span id="ac-con-v">100%</span></div>' +
+      '      <input type="range" class="ac-slim-range" id="ac-con" min="50" max="160" value="100"/>' +
+      '    </div>' +
       '  </div>' +
-      '  <div id="ac-crop-status" style="font-size:.72rem;color:#34d399;display:none"></div>' +
-      '</div>' +
-      '<div class="ac-card">' +
-      '  <div class="ac-card-head"><span>👤 Identity &amp; Group Folder</span></div>' +
-      '  <div style="display:flex;gap:8px;margin-bottom:4px">' +
-      '    <label style="display:flex;align-items:center;gap:5px;font-size:.78rem;cursor:pointer"><input type="radio" name="ac-enr-mode" value="new" checked/> New Person</label>' +
-      '    <label style="display:flex;align-items:center;gap:5px;font-size:.78rem;cursor:pointer"><input type="radio" name="ac-enr-mode" value="existing"/> Existing Enrolled Person</label>' +
+      '  <div id="ac-crop-status" class="ac-crop-status" style="display:none"></div>' +
+      '</section>' +
+      '<section class="ac-section">' +
+      '  <div class="ac-section-head">' +
+      '    <span class="ac-section-label">' + AC_ICONS.users + '<span>Identity &amp; Group Folder</span></span>' +
+      '  </div>' +
+      '  <div class="ac-radio-row">' +
+      '    <label class="ac-radio-opt ac-selected" id="ac-lbl-new"><input type="radio" name="ac-enr-mode" value="new" checked/> New Person</label>' +
+      '    <label class="ac-radio-opt" id="ac-lbl-exist"><input type="radio" name="ac-enr-mode" value="existing"/> Existing Enrolled Person</label>' +
       '  </div>' +
       '  <div class="ac-form-grid">' +
-      '    <div class="ac-field" id="ac-new-name-wrap"><label>Full Name *</label><input id="ac-enr-name" class="rf-input" style="width:100%" placeholder="e.g. Datuk Seri …" value="' + esc(d.suggested_identity || '') + '"/></div>' +
-      '    <div class="ac-field" id="ac-exist-name-wrap" style="display:none"><label>Select Enrolled Person *</label>' +
-      '      <select id="ac-enr-existing" class="rf-input" style="width:100%">' +
+      '    <div class="ac-field arkib-field" id="ac-new-name-wrap"><label for="ac-enr-name">Full Name <span class="ac-req">*</span></label><input id="ac-enr-name" class="ac-input" placeholder="e.g. Datuk Seri …" value="' + esc(d.suggested_identity || '') + '"/></div>' +
+      '    <div class="ac-field arkib-field" id="ac-exist-name-wrap" style="display:none"><label for="ac-enr-existing">Select Enrolled Person <span class="ac-req">*</span></label>' +
+      '      <select id="ac-enr-existing" class="ac-select">' +
       '        <option value="">— Choose person —</option>' +
       people.map(function (n) { return '<option value="' + esc(n) + '">' + esc(n) + '</option>'; }).join('') +
       '      </select>' +
       '    </div>' +
-      '    <div class="ac-field"><label>Group Folder</label>' +
-      '      <select id="ac-enr-group" class="rf-input" style="width:100%">' +
+      '    <div class="ac-field"><label for="ac-enr-group">Group Folder</label>' +
+      '      <select id="ac-enr-group" class="ac-select">' +
       '        <option value="">Unassigned</option>' +
       groups.map(function (g) { return '<option value="' + esc(g.slug || g.name) + '">' + esc(g.name) + '</option>'; }).join('') +
       '      </select>' +
       '    </div>' +
       '  </div>' +
-      '</div>' +
-      '<div class="ac-card">' +
-      '  <div class="ac-card-head"><span>🌐 Public Details (Visible in Chat)</span></div>' +
-      '  <div class="ac-form-grid">' +
-      '    <div class="ac-field"><label>Description / Role</label><input id="ac-pub-desc" class="rf-input" style="width:100%" placeholder="e.g. Archivist, Official Event"/></div>' +
-      '    <div class="ac-field"><label>Location</label><input id="ac-pub-loc" class="rf-input" style="width:100%" placeholder="e.g. Arkib Negara Malaysia"/></div>' +
-      '    <div class="ac-field"><label>Photograph By</label><input id="ac-pub-photog" class="rf-input" style="width:100%" placeholder="Photographer name"/></div>' +
-      '    <div class="ac-field"><label>Date</label><input id="ac-pub-date" class="rf-input" style="width:100%" placeholder="YYYY-MM-DD"/></div>' +
+      '</section>' +
+      '<section class="ac-section" style="gap:10px">' +
+      '  <div class="ac-disclosure ac-open" id="ac-disc-public">' +
+      '    <button type="button" class="ac-disclosure-trigger" aria-expanded="true">' +
+      '      <span class="ac-disclosure-left">' + AC_ICONS.globe + '<span>Public Details</span><span class="ac-disclosure-hint">Visible in Chat</span></span>' +
+      AC_ICONS.chevronDown +
+      '    </button>' +
+      '    <div class="ac-disclosure-body">' +
+      '      <div class="ac-form-grid">' +
+      '        <div class="ac-field"><label for="ac-pub-desc">Description / Role</label><input id="ac-pub-desc" class="ac-input" placeholder="e.g. Archivist, Official Event"/></div>' +
+      '        <div class="ac-field"><label for="ac-pub-loc">Location</label><input id="ac-pub-loc" class="ac-input" placeholder="e.g. Arkib Negara Malaysia"/></div>' +
+      '        <div class="ac-field"><label for="ac-pub-photog">Photograph By</label><input id="ac-pub-photog" class="ac-input" placeholder="Photographer name"/></div>' +
+      '        <div class="ac-field"><label for="ac-pub-date">Date</label><input id="ac-pub-date" class="ac-input" placeholder="YYYY-MM-DD"/></div>' +
+      '      </div>' +
+      '      <div class="ac-field"><label for="ac-enr-notes">Notes</label><input id="ac-enr-notes" class="ac-input" placeholder="Optional notes…"/></div>' +
+      '    </div>' +
       '  </div>' +
-      '  <div class="ac-field"><label>Notes</label><input id="ac-enr-notes" class="rf-input" style="width:100%" placeholder="Optional notes…"/></div>' +
-      '</div>' +
-      '<div class="ac-private-box">' +
-      '  <div class="ac-private-head"><span>🔒 Private / Restricted Details (Admin Only)</span><span style="font-size:.68rem;font-weight:500">Hidden from Chat</span></div>' +
-      '  <div class="ac-form-grid">' +
-      '    <div class="ac-field"><label>No. KP / NRIC</label><input id="ac-priv-nokp" class="rf-input" style="width:100%" placeholder="e.g. 880101-14-XXXX"/></div>' +
-      '    <div class="ac-field"><label>No. Telefon / Phone</label><input id="ac-priv-phone" class="rf-input" style="width:100%" placeholder="e.g. +6012-XXXXXXX"/></div>' +
-      '    <div class="ac-field"><label>Emel / Email</label><input id="ac-priv-email" class="rf-input" style="width:100%" placeholder="name@domain.my"/></div>' +
-      '    <div class="ac-field"><label>Tarikh Lahir / DOB</label><input id="ac-priv-dob" class="rf-input" style="width:100%" placeholder="YYYY-MM-DD"/></div>' +
+      '  <div class="ac-disclosure" id="ac-disc-private">' +
+      '    <button type="button" class="ac-disclosure-trigger" aria-expanded="false">' +
+      '      <span class="ac-disclosure-left">' + AC_ICONS.lock + '<span>Private Details</span><span class="ac-disclosure-hint">Admin Only · Hidden from Chat</span></span>' +
+      AC_ICONS.chevronDown +
+      '    </button>' +
+      '    <div class="ac-disclosure-body">' +
+      '      <div class="ac-form-grid">' +
+      '        <div class="ac-field"><label for="ac-priv-nokp">No. KP / NRIC</label><input id="ac-priv-nokp" class="ac-input" placeholder="e.g. 880101-14-XXXX"/></div>' +
+      '        <div class="ac-field"><label for="ac-priv-phone">No. Telefon / Phone</label><input id="ac-priv-phone" class="ac-input" placeholder="e.g. +6012-XXXXXXX"/></div>' +
+      '        <div class="ac-field"><label for="ac-priv-email">Emel / Email</label><input id="ac-priv-email" class="ac-input" placeholder="name@domain.my"/></div>' +
+      '        <div class="ac-field"><label for="ac-priv-dob">Tarikh Lahir / DOB</label><input id="ac-priv-dob" class="ac-input" placeholder="YYYY-MM-DD"/></div>' +
+      '      </div>' +
+      '      <div class="ac-field"><label for="ac-priv-addr">Alamat / Address</label><input id="ac-priv-addr" class="ac-input" placeholder="Home address (restricted)"/></div>' +
+      '    </div>' +
       '  </div>' +
-      '  <div class="ac-field"><label>Alamat / Address</label><input id="ac-priv-addr" class="rf-input" style="width:100%" placeholder="Home address (restricted)"/></div>' +
-      '</div>';
+      '</section>';
 
     footer.innerHTML =
-      '<span style="font-size:.74rem;color:rgb(var(--text-secondary))">' +
-      (ac.isAdmin ? 'Admin session — enrolls face vector &amp; profile directly.' : 'Guest mode — submits REQ-* for Admin approval.') +
+      '<span class="ac-footer-note">' +
+      (ac.isAdmin ? 'Admin session · enrolls face vector &amp; profile directly' : 'Guest mode · submits REQ-* for Admin approval') +
       '</span>' +
-      '<button type="button" class="rf-btn rf-btn-primary" id="ac-enr-submit">' +
-      (ac.isAdmin ? '✅ Enroll Now' : '📤 Submit Enrollment for Approval') +
+      '<button type="button" class="ac-btn ac-btn-primary" id="ac-enr-submit">' +
+      (ac.isAdmin ? 'Enroll Now' : 'Submit Enrollment for Approval') +
       '</button>';
+
+    bindDisclosures(body);
 
     // Toggle New vs Existing Person
     body.querySelectorAll('input[name="ac-enr-mode"]').forEach(function (rad) {
       rad.addEventListener('change', function () {
         ac.enrollMode = rad.value;
-        document.getElementById('ac-new-name-wrap').style.display = ac.enrollMode === 'new' ? 'block' : 'none';
-        document.getElementById('ac-exist-name-wrap').style.display = ac.enrollMode === 'existing' ? 'block' : 'none';
+        document.getElementById('ac-new-name-wrap').style.display = ac.enrollMode === 'new' ? 'flex' : 'none';
+        document.getElementById('ac-exist-name-wrap').style.display = ac.enrollMode === 'existing' ? 'flex' : 'none';
+        var ln = document.getElementById('ac-lbl-new');
+        var le = document.getElementById('ac-lbl-exist');
+        if (ln) ln.classList.toggle('ac-selected', ac.enrollMode === 'new');
+        if (le) le.classList.toggle('ac-selected', ac.enrollMode === 'existing');
       });
     });
 
-    // HTML5 Canvas Editor
+    // HTML5 Canvas Editor + Drag-and-Drop Photo Dropzone
+    var stage = document.getElementById('ac-canvas-stage');
     var canvas = document.getElementById('ac-editor-canvas');
     var ctx = canvas.getContext('2d');
-    var hintEl = document.getElementById('ac-no-img-hint');
+    var fileIn = document.getElementById('ac-enr-file');
 
     function drawEditor() {
       var img = ac.enrollImg;
       if (!img) {
         ctx.clearRect(0, 0, canvas.width, canvas.height);
-        if (hintEl) hintEl.style.display = 'block';
+        if (stage) stage.classList.remove('ac-has-image');
         return;
       }
-      if (hintEl) hintEl.style.display = 'none';
+      if (stage) stage.classList.add('ac-has-image');
       var rot = ((ac.rotateDeg % 360) + 360) % 360;
       var swapped = (rot === 90 || rot === 270);
       var srcW = swapped ? img.naturalHeight : img.naturalWidth;
@@ -5170,7 +5293,6 @@
       ctx.restore();
 
       if (!ac.cropRect) {
-        // Pre-seed crop box around YuNet's detected face_box_xywh (with generous 35% margin) when unrotated
         var fb = d.face_box_xywh;
         if (Array.isArray(fb) && fb.length === 4 && rot === 0 && img.naturalWidth > 0) {
           var sx = cw / img.naturalWidth;
@@ -5186,7 +5308,7 @@
         }
       }
 
-      // Dim outside crop rectangle & draw crisp blue handles
+      // Dim outside crop rectangle & draw clean Royal Blue crop border + handle
       var c = ac.cropRect;
       ctx.save();
       ctx.fillStyle = 'rgba(2, 6, 23, 0.52)';
@@ -5194,10 +5316,10 @@
       ctx.fillRect(0, c.y + c.h, cw, ch - (c.y + c.h));
       ctx.fillRect(0, c.y, c.x, c.h);
       ctx.fillRect(c.x + c.w, c.y, cw - (c.x + c.w), c.h);
-      ctx.strokeStyle = '#3b82f6';
+      ctx.strokeStyle = '#2563eb';
       ctx.lineWidth = 2;
       ctx.strokeRect(c.x, c.y, c.w, c.h);
-      ctx.fillStyle = '#60a5fa';
+      ctx.fillStyle = '#2563eb';
       ctx.fillRect(c.x + c.w - 8, c.y + c.h - 8, 10, 10);
       ctx.restore();
     }
@@ -5251,8 +5373,35 @@
       img.src = src;
     }
 
+    function readPhotoFile(f) {
+      if (!f || (f.type && f.type.indexOf('image/') !== 0)) return;
+      var reader = new FileReader();
+      reader.onload = function () { loadEditorImage(reader.result); };
+      reader.readAsDataURL(f);
+    }
+
     if (ac.enrollImgSrc) loadEditorImage(ac.enrollImgSrc);
     else drawEditor();
+
+    // Click empty dropzone to browse + drag-and-drop image support
+    if (stage) {
+      stage.addEventListener('click', function () {
+        if (!ac.enrollImg && fileIn) fileIn.click();
+      });
+      stage.addEventListener('dragover', function (e) {
+        e.preventDefault();
+        stage.classList.add('ac-dragover');
+      });
+      stage.addEventListener('dragleave', function () {
+        stage.classList.remove('ac-dragover');
+      });
+      stage.addEventListener('drop', function (e) {
+        e.preventDefault();
+        stage.classList.remove('ac-dragover');
+        var f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+        if (f) readPhotoFile(f);
+      });
+    }
 
     // Drag / resize crop box on canvas
     function canvasPos(ev) {
@@ -5306,12 +5455,9 @@
     });
     window.addEventListener('mouseup', function () { ac.dragMode = null; });
 
-    document.getElementById('ac-enr-file').addEventListener('change', function (e) {
+    fileIn.addEventListener('change', function (e) {
       var f = e.target.files && e.target.files[0];
-      if (!f) return;
-      var reader = new FileReader();
-      reader.onload = function () { loadEditorImage(reader.result); };
-      reader.readAsDataURL(f);
+      if (f) readPhotoFile(f);
     });
     document.getElementById('ac-rot-l').onclick = function () { ac.rotateDeg -= 90; ac.cropRect = null; drawEditor(); };
     document.getElementById('ac-rot-r').onclick = function () { ac.rotateDeg += 90; ac.cropRect = null; drawEditor(); };
@@ -5336,7 +5482,7 @@
       if (!ac.enrollImg) { acToast('Load or paste a photo first.', false); return; }
       ac.croppedDataUrl = exportCroppedDataUrl();
       var st = document.getElementById('ac-crop-status');
-      if (st) { st.style.display = 'block'; st.textContent = '✅ Crop & adjustments locked for submission.'; }
+      if (st) { st.style.display = 'flex'; st.innerHTML = AC_ICONS.check + '<span>Crop &amp; adjustments locked for submission.</span>'; }
       acToast('Crop applied — ready to submit.', true);
     };
 
@@ -5359,7 +5505,7 @@
       if (!target) {
         var targetEl = isExist ? existingEl : newNameEl;
         if (window.ArkibForm && targetEl) {
-          window.ArkibForm.setFieldError(targetEl, isExist ? 'Please select an enrolled person.' : 'Person name is required.');
+          window.ArkibForm.setFieldError(targetEl, isExist ? 'Please select an enrolled person.' : 'Full name is required before submitting enrollment.');
           targetEl.focus();
         } else {
           acToast('Please enter or select a person name.', false);
@@ -5404,9 +5550,9 @@
         });
         if (r.ok && r.data) {
           if (r.data.is_admin) {
-            acToast('✅ Enrolled directly: ' + (r.data.identity || target), true);
+            acToast('Enrolled directly: ' + (r.data.identity || target), true);
           } else {
-            acToast('📤 Submitted for Admin approval: ' + (r.data.request_id || 'REQ') + ' (' + target + ')', true);
+            acToast('Submitted for Admin approval: ' + (r.data.request_id || 'REQ') + ' (' + target + ')', true);
           }
         } else {
           acToast('Error: ' + (r.data && r.data.reason || 'Enrollment failed'), false);
@@ -5535,7 +5681,7 @@
       return '<span class="ac-st-pill ' + cls + '">' + esc(s || '—') + '</span>';
     }
 
-    function renderTokenStream(tokens, side) {
+    function renderTokenStream(tokens) {
       if (!Array.isArray(tokens) || !tokens.length) return '<span style="opacity:.6">(empty)</span>';
       return tokens.map(function (t) {
         if (t.kind === 'del') return '<span class="ac-tok-del">' + esc(t.text) + '</span>';
@@ -5544,7 +5690,7 @@
       }).join(' ');
     }
 
-    function renderChangedPagesSection(pgObj, headingLabel, forceRtl) {
+    function renderChangedPagesSection(pgObj, headingIcon, headingLabel, forceRtl) {
       if (!pgObj || !Number(pgObj.total_pages || 0)) return '';
       var changed = Array.isArray(pgObj.changed_pages) ? pgObj.changed_pages : [];
       var total = Number(pgObj.total_pages || 0);
@@ -5556,7 +5702,7 @@
       var hijriPill = (d.hijri_date && d.gregorian_date_masihi)
         ? '<span class="ac-st-pill ac-pill-gold">' + esc(d.hijri_date) + ' → ' + esc(d.gregorian_date_masihi) + '</span>'
         : '';
-      var badge = '<span class="ac-st-pill ac-pill-ok">Showing ' + changed.length + ' changed page(s) of ' + total + ' total' + (unchangedCnt > 0 ? ' · ' + unchangedCnt + ' unchanged hidden' : '') + '</span>';
+      var badge = '<span class="ac-st-pill ac-pill-ok">Showing ' + changed.length + ' changed page(s) of ' + total + (unchangedCnt > 0 ? ' · ' + unchangedCnt + ' unchanged hidden' : '') + '</span>';
       var toggleBar =
         '<div class="ac-diff-toolbar">' +
         '  <div class="ac-seg-group">' +
@@ -5567,45 +5713,71 @@
         '</div>';
 
       if (!changed.length) {
-        return '<div class="ac-cmp-card"><div class="ac-cmp-head"><strong>' + esc(headingLabel) + '</strong></div>' + toggleBar +
-          '<div style="font-size:.82rem;color:#34d399">✓ Original and Latest pages are identical — no text differences found.</div></div>';
+        return '<section class="ac-section"><div class="ac-section-head"><span class="ac-section-label">' + headingIcon + '<span>' + esc(headingLabel) + '</span></span></div>' + toggleBar +
+          '<div class="ac-crop-status">' + AC_ICONS.check + '<span>Original and Latest pages are identical — no text differences found.</span></div></section>';
       }
-      return '<div class="ac-cmp-card"><div class="ac-cmp-head"><strong>' + esc(headingLabel) + '</strong></div>' + toggleBar +
+      return '<section class="ac-section"><div class="ac-section-head"><span class="ac-section-label">' + headingIcon + '<span>' + esc(headingLabel) + '</span></span></div>' + toggleBar +
         changed.map(function (pg) {
           var rtlCls = (forceRtl || pg.is_rtl) ? ' ac-diff-rtl' : '';
           var uniTokens = Array.isArray(pg.unified_tokens) && pg.unified_tokens.length
             ? pg.unified_tokens
             : (pg.before_tokens || []).concat(pg.after_tokens || []);
           var contentHtml = isUnified
-            ? '<div class="ac-diff-pane"><div class="ac-diff-pane-lbl">' + (forceRtl || pg.is_rtl ? 'UNIFIED DIFF · JAWI (RTL)' : 'UNIFIED DIFF · STANDARD BAHASA MALAYSIA (RUMI)') + ' · PAGE ' + Number(pg.page || 1) + '</div><div class="ac-diff-pane-body' + rtlCls + '">' + renderTokenStream(uniTokens, 'unified') + '</div></div>'
+            ? '<div class="ac-diff-pane"><div class="ac-diff-pane-lbl">' + (forceRtl || pg.is_rtl ? 'Unified Diff · Jawi (RTL)' : 'Unified Diff · Standard Bahasa Malaysia (Rumi)') + ' · Page ' + Number(pg.page || 1) + '</div><div class="ac-diff-pane-body' + rtlCls + '">' + renderTokenStream(uniTokens) + '</div></div>'
             : '<div class="ac-diff-pair">' +
-              '<div class="ac-diff-pane"><div class="ac-diff-pane-lbl">' + (forceRtl || pg.is_rtl ? 'BEFORE · RAW OCR (JAWI RTL)' : 'BEFORE · ORIGINAL') + ' (PAGE ' + Number(pg.page || 1) + ')</div><div class="ac-diff-pane-body' + rtlCls + '">' + renderTokenStream(pg.before_tokens, 'before') + '</div></div>' +
-              '<div class="ac-diff-pane"><div class="ac-diff-pane-lbl">' + (forceRtl || pg.is_rtl ? 'AFTER · CORRECTED (JAWI RTL)' : 'AFTER · LATEST') + ' (PAGE ' + Number(pg.page || 1) + ')</div><div class="ac-diff-pane-body' + rtlCls + '">' + renderTokenStream(pg.after_tokens, 'after') + '</div></div>' +
+              '<div class="ac-diff-pane"><div class="ac-diff-pane-lbl">' + (forceRtl || pg.is_rtl ? 'Before · Raw OCR (Jawi RTL)' : 'Before · Original') + ' (Page ' + Number(pg.page || 1) + ')</div><div class="ac-diff-pane-body' + rtlCls + '">' + renderTokenStream(pg.before_tokens) + '</div></div>' +
+              '<div class="ac-diff-pane"><div class="ac-diff-pane-lbl">' + (forceRtl || pg.is_rtl ? 'After · Corrected (Jawi RTL)' : 'After · Latest') + ' (Page ' + Number(pg.page || 1) + ')</div><div class="ac-diff-pane-body' + rtlCls + '">' + renderTokenStream(pg.after_tokens) + '</div></div>' +
               '</div>';
           return '<div class="ac-page-diff-block">' +
-            '<div class="ac-page-diff-bar"><span>📄 Page ' + Number(pg.page || 1) + '</span>' + statusPill(pg.status) + '<span style="font-size:.73rem;opacity:.75">' + Number(pg.word_changes || 0) + ' word change(s)</span></div>' +
+            '<div class="ac-page-diff-bar">' + AC_ICONS.fileText + '<span>Page ' + Number(pg.page || 1) + '</span>' + statusPill(pg.status) + '<span class="ac-muted-meta">' + Number(pg.word_changes || 0) + ' word change(s)</span></div>' +
             contentHtml + '</div>';
         }).join('') +
-        '</div>';
+        '</section>';
     }
 
-    // 1. Source Picker / Upload Bar
+    // 1. Source Picker & Custom Dashed Dropzones
     var docOpts = '<option value="">— Select Archived Document (Original vs Latest) —</option>' +
       docs.map(function (doc) {
         var sel = d.document_slug && d.document_slug === doc.slug ? ' selected' : '';
         return '<option value="' + esc(doc.slug) + '"' + sel + '>' + esc(doc.title || doc.slug) + ' (' + Number(doc.revision_count || 0) + ' rev)</option>';
       }).join('');
 
-    var pickerHtml =
-      '<div class="ac-cmp-card">' +
-      '<div class="ac-cmp-head"><strong>⚖️ Select Files or Document to Compare</strong>' + (d.title ? '<span class="ac-st-pill ac-pill-muted">' + esc(d.title) + '</span>' : '') + '</div>' +
-      (docs.length ? '<div class="ac-cmp-row"><select class="rf-select" id="ac-cmp-doc-sel" style="flex:1">' + docOpts + '</select><button type="button" class="rf-btn rf-btn-primary rf-btn-sm" id="ac-cmp-doc-btn">Compare Original vs Latest</button></div>' : '') +
-      '<div class="ac-cmp-upload-grid">' +
-      '<label class="ac-cmp-drop"><span>Before (Original Image / File)</span><input type="file" id="ac-cmp-before-in" accept=".jpg,.jpeg,.png,.webp,.bmp,.pdf,.docx,.txt,.md,.csv,.html,.xml,.json"/></label>' +
-      '<label class="ac-cmp-drop"><span>After (Edited / Latest Image / File)</span><input type="file" id="ac-cmp-after-in" accept=".jpg,.jpeg,.png,.webp,.bmp,.pdf,.docx,.txt,.md,.csv,.html,.xml,.json"/></label>' +
-      '</div>' +
-      '<div style="display:flex;justify-content:flex-end;margin-top:8px"><button type="button" class="rf-btn rf-btn-primary rf-btn-sm" id="ac-cmp-run-btn">⚖️ Compare Uploaded Files</button></div>' +
-      '</div>';
+    var docSectionHtml = docs.length
+      ? '<section class="ac-section">' +
+        '  <div class="ac-section-head">' +
+        '    <span class="ac-section-label">' + AC_ICONS.fileText + '<span>Select Archived Document</span></span>' +
+        (d.title ? '<span class="ac-st-pill ac-pill-muted">' + esc(d.title) + '</span>' : '') +
+        '  </div>' +
+        '  <div class="ac-archive-select-row">' +
+        '    <select class="ac-select" id="ac-cmp-doc-sel" style="flex:1">' + docOpts + '</select>' +
+        '    <button type="button" class="ac-btn ac-btn-secondary ac-btn-tall" id="ac-cmp-doc-btn">Compare Original vs Latest</button>' +
+        '  </div>' +
+        '</section>'
+      : '';
+
+    var beforeLabelText = ac.cmpBeforeFile ? ac.cmpBeforeFile.name : 'Click or drop file here';
+    var afterLabelText = ac.cmpAfterFile ? ac.cmpAfterFile.name : 'Click or drop file here';
+    var uploadSectionHtml =
+      '<section class="ac-section">' +
+      '  <div class="ac-section-head">' +
+      '    <span class="ac-section-label">' + AC_ICONS.upload + '<span>' + (docs.length ? 'Or Upload Files to Compare' : 'Upload Files to Compare') + '</span></span>' +
+      (!docs.length && d.title ? '<span class="ac-st-pill ac-pill-muted">' + esc(d.title) + '</span>' : '') +
+      '  </div>' +
+      '  <div class="ac-cmp-upload-grid">' +
+      '    <label class="ac-cmp-drop' + (ac.cmpBeforeFile ? ' ac-selected' : '') + '" id="ac-drop-before">' +
+      AC_ICONS.uploadLg +
+      '      <span class="ac-drop-title">Before · Original Image / File</span>' +
+      '      <span class="ac-drop-sub" id="ac-drop-before-lbl">' + esc(beforeLabelText) + '</span>' +
+      '      <input type="file" id="ac-cmp-before-in" accept=".jpg,.jpeg,.png,.webp,.bmp,.pdf,.docx,.txt,.md,.csv,.html,.xml,.json" style="display:none"/>' +
+      '    </label>' +
+      '    <label class="ac-cmp-drop' + (ac.cmpAfterFile ? ' ac-selected' : '') + '" id="ac-drop-after">' +
+      AC_ICONS.uploadLg +
+      '      <span class="ac-drop-title">After · Edited / Latest Image / File</span>' +
+      '      <span class="ac-drop-sub" id="ac-drop-after-lbl">' + esc(afterLabelText) + '</span>' +
+      '      <input type="file" id="ac-cmp-after-in" accept=".jpg,.jpeg,.png,.webp,.bmp,.pdf,.docx,.txt,.md,.csv,.html,.xml,.json" style="display:none"/>' +
+      '    </label>' +
+      '  </div>' +
+      '</section>';
 
     // 2. Interactive Image Comparator (Split Slider | Side-by-Side)
     var imageStageHtml = '';
@@ -5616,8 +5788,8 @@
       if (ac.compareView === 'side') {
         stageInner =
           '<div class="ac-diff-pair">' +
-          '<div class="ac-diff-pane"><div class="ac-diff-pane-lbl">' + esc(d.before_label || 'BEFORE · ORIGINAL') + '</div><img class="ac-cmp-img" src="' + esc(bUrl) + '" alt="Before"/></div>' +
-          '<div class="ac-diff-pane"><div class="ac-diff-pane-lbl">' + esc(d.after_label || 'AFTER · LATEST') + '</div><img class="ac-cmp-img" src="' + esc(aUrl) + '" alt="After"/></div>' +
+          '<div class="ac-diff-pane"><div class="ac-diff-pane-lbl">' + esc(d.before_label || 'Before · Original') + '</div><img class="ac-cmp-img" src="' + esc(bUrl) + '" alt="Before"/></div>' +
+          '<div class="ac-diff-pane"><div class="ac-diff-pane-lbl">' + esc(d.after_label || 'After · Latest') + '</div><img class="ac-cmp-img" src="' + esc(aUrl) + '" alt="After"/></div>' +
           '</div>';
       } else {
         stageInner =
@@ -5626,108 +5798,155 @@
           '<div class="ac-curtain-before" id="ac-curtain-before" style="clip-path:inset(0 ' + (100 - ac.compareSliderPct) + '% 0 0)">' +
           '<img class="ac-curtain-img" src="' + esc(bUrl) + '" alt="Before"/>' +
           '</div>' +
-          '<div class="ac-curtain-line" id="ac-curtain-line" style="left:' + ac.compareSliderPct + '%"><span class="ac-curtain-knob">↔</span></div>' +
-          '<span class="ac-corner-tag ac-tag-l">BEFORE</span><span class="ac-corner-tag ac-tag-r">AFTER</span>' +
+          '<div class="ac-curtain-line" id="ac-curtain-line" style="left:' + ac.compareSliderPct + '%"><span class="ac-curtain-knob">' + AC_ICONS.splitHandle + '</span></div>' +
+          '<span class="ac-corner-tag ac-tag-l">Before</span><span class="ac-corner-tag ac-tag-r">After</span>' +
           '</div>' +
-          '<div class="ac-slider-bar"><span>Before</span><input type="range" id="ac-curtain-range" min="0" max="100" value="' + ac.compareSliderPct + '"/><span>After</span></div>';
+          '<div class="ac-slider-bar"><span>Before</span><input type="range" class="ac-slim-range" id="ac-curtain-range" min="0" max="100" value="' + ac.compareSliderPct + '"/><span>After</span></div>';
       }
 
       imageStageHtml =
-        '<div class="ac-cmp-card">' +
-        '<div class="ac-cmp-head"><strong>🖼️ Interactive Image Comparison</strong>' +
+        '<section class="ac-section">' +
+        '<div class="ac-section-head"><span class="ac-section-label">' + AC_ICONS.image + '<span>Interactive Image Comparison</span></span>' +
         '<div class="ac-seg-group">' +
         '<button type="button" class="ac-seg-btn' + (ac.compareView !== 'side' ? ' active' : '') + '" data-ac-cv="slider">Split Slider</button>' +
         '<button type="button" class="ac-seg-btn' + (ac.compareView === 'side' ? ' active' : '') + '" data-ac-cv="side">Side-by-Side</button>' +
-        '</div></div>' + stageInner + '</div>';
+        '</div></div>' + stageInner + '</section>';
     }
 
     // 3. Conservation & Integrity Metrics (Before -> After)
     var consHtml = consRows.length ? (
-      '<div class="ac-cmp-card"><div class="ac-cmp-head"><strong>🛡️ Conservation &amp; Integrity Metrics (Before → After)</strong></div>' +
+      '<section class="ac-section"><div class="ac-section-head"><span class="ac-section-label">' + AC_ICONS.shield + '<span>Conservation &amp; Integrity Metrics (Before → After)</span></span></div>' +
       '<div style="overflow-x:auto"><table class="ac-cmp-table"><thead><tr><th>Metric</th><th>Before</th><th>After</th><th>Delta</th><th>Status</th></tr></thead><tbody>' +
       consRows.map(function (r) {
-        return '<tr><td><b>' + esc(r.metric) + '</b></td><td>' + esc(r.before) + '</td><td>' + esc(r.after) + '</td><td>' + esc(r.delta) + '</td><td>' + statusPill(r.status) + '</td></tr>';
+        return '<tr><td><strong>' + esc(r.metric) + '</strong></td><td>' + esc(r.before) + '</td><td>' + esc(r.after) + '</td><td>' + esc(r.delta) + '</td><td>' + statusPill(r.status) + '</td></tr>';
       }).join('') +
-      '</tbody></table></div></div>'
+      '</tbody></table></div></section>'
     ) : '';
 
     // 4. Document Pages (Original vs Latest — Changed Pages Only)
-    var pagesHtml = renderChangedPagesSection(jawiPages, '📜 Jawi Manuscript Changes (Original vs Latest · Changed Pages Only)', true) +
-      renderChangedPagesSection(pagesInfo, '📄 Document Text Changes (Original vs Latest · Changed Pages Only)', false);
+    var pagesHtml = renderChangedPagesSection(jawiPages, AC_ICONS.book, 'Jawi Manuscript Changes (Original vs Latest)', true) +
+      renderChangedPagesSection(pagesInfo, AC_ICONS.fileText, 'Document Text Changes (Original vs Latest)', false);
 
-    // 5. Intake Metadata Comparison (Before -> After): field, before, after, status
+    // 5. Intake Metadata Comparison (Before -> After)
     var visibleMeta = ac.compareMetaChangedOnly
       ? metaRows.filter(function (m) { return m.status !== 'Unchanged'; })
       : metaRows;
     var metaHtml = metaRows.length ? (
-      '<div class="ac-cmp-card"><div class="ac-cmp-head"><strong>📋 Intake Metadata Comparison (Before → After)</strong>' +
-      '<label style="font-size:.75rem;display:inline-flex;align-items:center;gap:5px;cursor:pointer"><input type="checkbox" id="ac-meta-chg-only"' + (ac.compareMetaChangedOnly ? ' checked' : '') + '/> Changed fields only</label></div>' +
+      '<section class="ac-section"><div class="ac-section-head"><span class="ac-section-label">' + AC_ICONS.clipboard + '<span>Intake Metadata Comparison (Before → After)</span></span>' +
+      '<label class="ac-check-opt"><input type="checkbox" id="ac-meta-chg-only"' + (ac.compareMetaChangedOnly ? ' checked' : '') + '/> Changed fields only</label></div>' +
       '<div style="overflow-x:auto"><table class="ac-cmp-table"><thead><tr><th>Field</th><th>Before</th><th>After</th><th>Status</th></tr></thead><tbody>' +
       (visibleMeta.length ? visibleMeta.map(function (m) {
-        return '<tr><td><b>' + esc(m.label || m.field) + '</b></td><td class="' + (m.status === 'Updated' || m.status === 'Removed' ? 'ac-cell-before' : '') + '">' + esc(m.before) + '</td><td class="' + (m.status === 'Updated' || m.status === 'Added' ? 'ac-cell-after' : '') + '">' + esc(m.after) + '</td><td>' + statusPill(m.status) + '</td></tr>';
+        return '<tr><td><strong>' + esc(m.label || m.field) + '</strong></td><td class="' + (m.status === 'Updated' || m.status === 'Removed' ? 'ac-cell-before' : '') + '">' + esc(m.before) + '</td><td class="' + (m.status === 'Updated' || m.status === 'Added' ? 'ac-cell-after' : '') + '">' + esc(m.after) + '</td><td>' + statusPill(m.status) + '</td></tr>';
       }).join('') : '<tr><td colspan="4" style="text-align:center;opacity:.7">No metadata fields changed.</td></tr>') +
-      '</tbody></table></div></div>'
+      '</tbody></table></div></section>'
     ) : '';
 
     // 6. Format Migration Fidelity
     var fidelityHtml = fidelity ? (
-      '<div class="ac-cmp-card"><div class="ac-cmp-head"><strong>📦 Format Migration Fidelity</strong>' + statusPill(fidelity.verdict || 'PASS') + '</div>' +
+      '<section class="ac-section"><div class="ac-section-head"><span class="ac-section-label">' + AC_ICONS.packageBox + '<span>Format Migration Fidelity</span></span>' + statusPill(fidelity.verdict || 'PASS') + '</div>' +
       '<div class="ac-fid-grid">' +
       '<div class="ac-fid-cell"><span>Format</span><strong>' + esc(fidelity.source_format) + ' → ' + esc(fidelity.target_format) + '</strong></div>' +
       '<div class="ac-fid-cell"><span>File Size</span><strong>' + esc(fidelity.before_size_human) + ' → ' + esc(fidelity.after_size_human) + '</strong></div>' +
       '<div class="ac-fid-cell"><span>Dimensions</span><strong>' + esc(fidelity.before_dimensions) + ' → ' + esc(fidelity.after_dimensions) + ' ' + statusPill(fidelity.dimensions_status) + '</strong></div>' +
       '<div class="ac-fid-cell"><span>Visual Fidelity (aHash)</span><strong>' + (fidelity.visual_similarity_pct != null ? fidelity.visual_similarity_pct + '% · ' : '') + statusPill(fidelity.visual_status) + '</strong></div>' +
       '<div class="ac-fid-cell"><span>Metadata / EXIF Retention</span><strong>' + statusPill(fidelity.metadata_retention) + '</strong></div>' +
-      '<div class="ac-fid-cell"><span>SHA-256 Checksums</span><strong style="font-family:monospace;font-size:.73rem">' + esc((fidelity.before_sha256 || '—').slice(0, 12)) + ' → ' + esc((fidelity.after_sha256 || '—').slice(0, 12)) + '</strong></div>' +
-      '</div></div>'
+      '<div class="ac-fid-cell"><span>SHA-256 Checksums</span><strong style="font-family:var(--ac-font-mono);font-size:.72rem">' + esc((fidelity.before_sha256 || '—').slice(0, 12)) + ' → ' + esc((fidelity.after_sha256 || '—').slice(0, 12)) + '</strong></div>' +
+      '</div></section>'
     ) : '';
 
-    body.innerHTML = pickerHtml + imageStageHtml + consHtml + pagesHtml + metaHtml + fidelityHtml;
-    footer.innerHTML = '<div style="font-size:.76rem;color:rgb(var(--text-secondary))">Interactive Before &amp; After Studio · 100% Pure-Rust local analysis (0 LLM tokens)</div>';
+    body.innerHTML = docSectionHtml + uploadSectionHtml + imageStageHtml + consHtml + pagesHtml + metaHtml + fidelityHtml;
+    footer.innerHTML =
+      '<span class="ac-footer-note">100% Pure-Rust local analysis · 0 LLM tokens</span>' +
+      '<button type="button" class="ac-btn ac-btn-primary" id="ac-cmp-run-btn">Compare Uploaded Files</button>';
+
+    // Bind custom dropzones (click + drag-and-drop)
+    function bindDropCard(cardId, inputId, lblId, slotKey) {
+      var card = document.getElementById(cardId);
+      var input = document.getElementById(inputId);
+      var lbl = document.getElementById(lblId);
+      if (!card || !input) return;
+      function applyFile(f) {
+        if (!f) return;
+        ac[slotKey] = f;
+        card.classList.add('ac-selected');
+        if (lbl) lbl.textContent = f.name;
+      }
+      input.addEventListener('change', function () {
+        if (input.files && input.files[0]) applyFile(input.files[0]);
+      });
+      card.addEventListener('dragover', function (e) {
+        e.preventDefault();
+        card.classList.add('ac-dragover');
+      });
+      card.addEventListener('dragleave', function () {
+        card.classList.remove('ac-dragover');
+      });
+      card.addEventListener('drop', function (e) {
+        e.preventDefault();
+        card.classList.remove('ac-dragover');
+        var f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+        if (f) applyFile(f);
+      });
+    }
+    bindDropCard('ac-drop-before', 'ac-cmp-before-in', 'ac-drop-before-lbl', 'cmpBeforeFile');
+    bindDropCard('ac-drop-after', 'ac-cmp-after-in', 'ac-drop-after-lbl', 'cmpAfterFile');
+
+    async function runDocumentComparison(triggerBtn, idleLabel) {
+      var sel = document.getElementById('ac-cmp-doc-sel');
+      var slug = sel && sel.value;
+      if (!slug) { acToast('Select an archived document first.', false); return; }
+      if (triggerBtn) { triggerBtn.disabled = true; triggerBtn.textContent = 'Comparing…'; }
+      var r = await acApi('/canvas/api/compare-document/' + encodeURIComponent(slug));
+      if (triggerBtn) { triggerBtn.disabled = false; triggerBtn.textContent = idleLabel; }
+      if (r.ok && r.data) {
+        r.data.documents = docs;
+        ac.data = r.data;
+        renderCompareCanvas(body, footer);
+      } else {
+        acToast((r.data && r.data.reason) || 'Comparison failed', false);
+      }
+    }
 
     // Bind Compare Document button
     var docBtn = document.getElementById('ac-cmp-doc-btn');
     if (docBtn) {
-      docBtn.onclick = async function () {
-        var sel = document.getElementById('ac-cmp-doc-sel');
-        var slug = sel && sel.value;
-        if (!slug) { toast('Select a document first', false); return; }
-        docBtn.disabled = true;
-        docBtn.textContent = '⏳ Comparing…';
-        var r = await acApi('/canvas/api/compare-document/' + encodeURIComponent(slug));
-        docBtn.disabled = false;
-        docBtn.textContent = 'Compare Original vs Latest';
-        if (r.ok && r.data) {
-          r.data.documents = docs;
-          ac.data = r.data;
-          renderCompareCanvas(body, footer);
-        } else toast((r.data && r.data.reason) || 'Comparison failed', false);
-      };
+      docBtn.onclick = function () { runDocumentComparison(docBtn, 'Compare Original vs Latest'); };
     }
 
-    // Bind Compare Two Uploaded Files button
+    // Bind Sticky Footer Primary CTA (Compare Two Uploaded Files; falls back to selected document if no files chosen)
     var runBtn = document.getElementById('ac-cmp-run-btn');
     if (runBtn) {
       runBtn.onclick = async function () {
         var bIn = document.getElementById('ac-cmp-before-in');
         var aIn = document.getElementById('ac-cmp-after-in');
-        var bf = bIn && bIn.files && bIn.files[0];
-        var af = aIn && aIn.files && aIn.files[0];
-        if (!bf || !af) { toast('Choose both a Before file and an After file', false); return; }
+        var bf = ac.cmpBeforeFile || (bIn && bIn.files && bIn.files[0]);
+        var af = ac.cmpAfterFile || (aIn && aIn.files && aIn.files[0]);
+        if (!bf && !af) {
+          var sel = document.getElementById('ac-cmp-doc-sel');
+          if (sel && sel.value) {
+            await runDocumentComparison(runBtn, 'Compare Uploaded Files');
+            return;
+          }
+          acToast('Choose both a Before file and an After file, or select an archived document.', false);
+          return;
+        }
+        if (!bf || !af) { acToast('Choose both a Before file and an After file.', false); return; }
         runBtn.disabled = true;
-        runBtn.textContent = '⏳ Analyzing…';
+        runBtn.textContent = 'Analyzing…';
         var fd = new FormData();
         fd.append('before_file', bf);
         fd.append('after_file', af);
         var r = await acApi('/canvas/api/compare-analyze', { method: 'POST', body: fd });
         runBtn.disabled = false;
-        runBtn.textContent = '⚖️ Compare Uploaded Files';
+        runBtn.textContent = 'Compare Uploaded Files';
         if (r.ok && r.data) {
           r.data.documents = docs;
           ac.data = r.data;
           renderCompareCanvas(body, footer);
-          toast('Before → After analysis complete');
-        } else toast((r.data && r.data.reason) || 'Comparison failed', false);
+          acToast('Before → After analysis complete.', true);
+        } else {
+          acToast((r.data && r.data.reason) || 'Comparison failed', false);
+        }
       };
     }
 
@@ -5803,10 +6022,10 @@
           ? 'Edit Jawi & Rumi side-by-side · Export DOCX / PDF'
           : 'Crop photo, set group folder & enroll to archive';
       var iconSvg = isCmp
-        ? '<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="3" x2="12" y2="21"/><rect x="3" y="5" width="7" height="14" rx="1"/><rect x="14" y="5" width="7" height="14" rx="1"/></svg>'
+        ? acSvg('<rect x="3" y="4" width="18" height="16" rx="2"/><line x1="12" y1="4" x2="12" y2="20"/>', 16)
         : isOcr
-          ? '<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>'
-          : '<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M15 8h2"/><path d="M15 12h2"/><path d="M7 16c.5-1.5 2-2 4-2s3.5.5 4 2"/></svg>';
+          ? acSvg('<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/>', 16)
+          : acSvg('<path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>', 16);
       a.innerHTML =
         '<span class="ac-cc-left">' +
         '  <span class="ac-cc-icon">' + iconSvg + '</span>' +
@@ -5815,7 +6034,7 @@
         '    <span class="ac-cc-sub">' + sub + '</span>' +
         '  </span>' +
         '</span>' +
-        '<span class="ac-cc-open">Open ↗</span>';
+        '<span class="ac-cc-open"><span>Open</span>' + AC_ICONS.arrowUpRight + '</span>';
     });
   }
 
@@ -5842,7 +6061,7 @@
     _lastTrackedPrompt = txt;
     _lastTrackedAt = now;
     try {
-      fetch(API_BASE + '/canvas/api/track-chat-query', {
+      fetch(API_ORIGIN + '/canvas/api/track-chat-query', {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
