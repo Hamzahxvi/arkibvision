@@ -587,9 +587,31 @@ async fn guest_redirect_to_librechat(State(state): State<AdminState>) -> Redirec
     Redirect::temporary(&format!("{}/#arkib-guest", state.service.cfg.librechat_url))
 }
 
+/// Remove `visibility == "private"` entries from each profile's `other_details`
+/// so unauthenticated Guest Portal requests only ever receive Public Data.
+fn strip_private_profile_details_for_guest(val: &mut Value) {
+    if let Some(arr) = val.as_array_mut() {
+        for item in arr {
+            if let Some(obj) = item.as_object_mut()
+                && let Some(details) = obj.get_mut("other_details").and_then(Value::as_object_mut)
+            {
+                details.retain(|_, entry| {
+                    entry
+                        .as_object()
+                        .and_then(|m| m.get("visibility"))
+                        .and_then(Value::as_str)
+                        .map(|v| !v.eq_ignore_ascii_case("private"))
+                        .unwrap_or(true)
+                });
+            }
+        }
+    }
+}
+
 async fn guest_api_profiles(State(state): State<AdminState>) -> Json<Value> {
     let Json(mut val) = admin_api_profiles(State(state)).await;
     rewrite_admin_urls_for_guest(&mut val);
+    strip_private_profile_details_for_guest(&mut val);
     Json(val)
 }
 

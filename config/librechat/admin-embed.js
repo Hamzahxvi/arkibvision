@@ -242,11 +242,176 @@
     isMissingDescription: isMissingDescription
   };
 
-  function openViewer(src) {
+  function personViewerItems(p) {
+    if (!p || !Array.isArray(p.images)) return [];
+    return p.images.map(function (im) {
+      return {
+        src: apiUrl(im.url),
+        title: p.identity || 'Person Photo',
+        subtitle: p.group || 'Unassigned',
+        filename: im.filename || '',
+        description: im.description || im.title || '',
+        photograph_by: im.photograph_by || '',
+        location: im.location || '',
+        date: im.date || '',
+        time: im.time || ''
+      };
+    });
+  }
+
+  function locationViewerItems(l) {
+    if (!l || !Array.isArray(l.images)) return [];
+    var extra = [];
+    if (l.category) extra.push({ label: 'Category', value: l.category });
+    if (l.parent_institution) extra.push({ label: 'Institution', value: l.parent_institution });
+    var bldg = [l.building_or_wing, l.floor_or_room].filter(Boolean).join(' · ');
+    if (bldg) extra.push({ label: 'Building / Room', value: bldg });
+    if (l.address) extra.push({ label: 'Address', value: l.address });
+    if (l.coordinates) extra.push({ label: 'Coordinates', value: l.coordinates });
+    return l.images.map(function (im) {
+      return {
+        src: apiUrl(im.admin_url),
+        title: l.name || 'Location Photo',
+        subtitle: l.group || 'Unassigned',
+        filename: im.filename || '',
+        description: im.description || l.description || l.historical_significance || '',
+        fields: extra
+      };
+    });
+  }
+
+  function documentViewerItems(d) {
+    if (!d || !Array.isArray(d.files)) return [];
+    var yr = d.year || (docYearNum(d) ? String(docYearNum(d)) : '');
+    var extra = [];
+    if (d.category) extra.push({ label: 'Category', value: d.category });
+    if (yr) extra.push({ label: 'Year / Date', value: yr });
+    if (d.author_or_source) extra.push({ label: 'Author / Source', value: d.author_or_source });
+    if (d.script_type) extra.push({ label: 'Script / Language', value: d.script_type });
+    if (d.group) extra.push({ label: 'Group Folder', value: d.group });
+    return d.files.filter(function (f) { return f.is_image; }).map(function (f) {
+      return {
+        src: apiUrl(f.admin_url),
+        title: d.title || d.slug || 'Document Image',
+        subtitle: d.category || d.group || 'Archival Document',
+        filename: f.filename || '',
+        description: d.summary || '',
+        fields: extra
+      };
+    });
+  }
+
+  function bindViewTriggers(container, attr, onOpen) {
+    container.querySelectorAll('[' + attr + ']').forEach(function (el) {
+      var slug = el.getAttribute(attr);
+      el.onclick = function (e) {
+        e.stopPropagation();
+        onOpen(slug);
+      };
+      if (el.getAttribute('role') === 'button') {
+        el.onkeydown = function (e) {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            onOpen(slug);
+          }
+        };
+      }
+    });
+  }
+
+  function openViewer(src, meta) {
+    var gallery = (meta && Array.isArray(meta.gallery) && meta.gallery.length)
+      ? meta.gallery
+      : [Object.assign({ src: src }, meta || {})];
+    var idx = (meta && typeof meta.index === 'number' && meta.index >= 0 && meta.index < gallery.length) ? meta.index : 0;
+
     var v = document.createElement('div');
     v.className = 'rf-viewer';
-    v.innerHTML = '<img src="' + esc(src) + '" alt="Preview"/>';
-    v.addEventListener('click', function () { v.remove(); });
+    v.setAttribute('role', 'dialog');
+    v.setAttribute('aria-modal', 'true');
+
+    var prevSvg = rfSvg('<polyline points="15 18 9 12 15 6"/>', 16);
+    var nextSvg = rfSvg('<polyline points="9 18 15 12 9 6"/>', 16);
+
+    function closeViewer() {
+      document.removeEventListener('keydown', onKey);
+      v.remove();
+    }
+
+    function onKey(e) {
+      if (e.key === 'Escape') { closeViewer(); }
+      else if (gallery.length > 1 && e.key === 'ArrowLeft') {
+        idx = (idx - 1 + gallery.length) % gallery.length;
+        draw();
+      } else if (gallery.length > 1 && e.key === 'ArrowRight') {
+        idx = (idx + 1) % gallery.length;
+        draw();
+      }
+    }
+
+    function draw() {
+      var item = gallery[idx] || { src: src };
+      var imgUrl = item.src || src;
+      var fname = item.filename || '';
+      if (!fname && imgUrl && imgUrl.indexOf('data:') !== 0 && imgUrl.indexOf('blob:') !== 0) {
+        try { fname = decodeURIComponent(String(imgUrl).split('?')[0].split('/').pop() || ''); } catch (_) {}
+      }
+      var rows = [];
+      if (item.photograph_by) rows.push({ label: 'Photograph By', value: item.photograph_by });
+      if (item.location) rows.push({ label: 'Location', value: item.location });
+      if (item.date) rows.push({ label: 'Date', value: item.date });
+      if (item.time) rows.push({ label: 'Time', value: item.time });
+      if (Array.isArray(item.fields)) {
+        item.fields.forEach(function (f) {
+          if (f && f.label && f.value) rows.push({ label: f.label, value: f.value });
+        });
+      }
+      if (fname) rows.push({ label: 'Filename', value: fname, mono: true });
+
+      var subParts = [];
+      if (item.subtitle) subParts.push(item.subtitle);
+      if (gallery.length > 1) subParts.push('Photo ' + (idx + 1) + ' of ' + gallery.length);
+
+      var hasDesc = Boolean(item.description && String(item.description).trim());
+      v.innerHTML =
+        '<div class="rf-viewer-dialog">' +
+        '<div class="rf-viewer-stage">' +
+        (gallery.length > 1 ? '<button type="button" class="rf-viewer-nav rf-viewer-prev" id="rf-vw-prev" title="Previous image (Left Arrow)" aria-label="Previous image">' + prevSvg + '</button>' : '') +
+        '<img src="' + esc(imgUrl) + '" alt="' + esc(item.title || fname || 'Image preview') + '"/>' +
+        (gallery.length > 1 ? '<button type="button" class="rf-viewer-nav rf-viewer-next" id="rf-vw-next" title="Next image (Right Arrow)" aria-label="Next image">' + nextSvg + '</button>' : '') +
+        '</div>' +
+        '<aside class="rf-viewer-side">' +
+        '<div class="rf-viewer-head">' +
+        '<div><h3 class="rf-viewer-title">' + esc(item.title || 'Image Details') + '</h3>' +
+        (subParts.length ? '<div class="rf-viewer-sub">' + esc(subParts.join(' · ')) + '</div>' : '') + '</div>' +
+        '<button type="button" class="rf-viewer-close" id="rf-vw-close" title="Close (Esc)" aria-label="Close image viewer">' + RF_ICONS.close + '</button>' +
+        '</div>' +
+        '<div class="rf-viewer-body">' +
+        (hasDesc ? '<div class="rf-viewer-desc-box"><span class="rf-viewer-lbl">Description</span><p class="rf-viewer-desc">' + esc(item.description) + '</p></div>' : '') +
+        (rows.length
+          ? '<div class="rf-viewer-meta-list">' + rows.map(function (r) {
+              return '<div class="rf-viewer-meta-row"><span class="rf-viewer-lbl">' + esc(r.label) + '</span><div class="rf-viewer-val' + (r.mono ? ' mono' : '') + '">' + esc(r.value) + '</div></div>';
+            }).join('') + '</div>'
+          : (!hasDesc ? '<div class="rf-viewer-empty">No additional details recorded for this image.</div>' : '')) +
+        '</div>' +
+        '<div class="rf-viewer-foot">' +
+        '<a class="rf-viewer-link" href="' + esc(imgUrl) + '" target="_blank" rel="noopener">' + RF_ICONS.externalLink + '<span>Open Full Size</span></a>' +
+        '<button type="button" class="rf-btn rf-btn-sm" id="rf-vw-done">Close</button>' +
+        '</div>' +
+        '</aside>' +
+        '</div>';
+
+      v.querySelector('#rf-vw-close').onclick = closeViewer;
+      v.querySelector('#rf-vw-done').onclick = closeViewer;
+      var pBtn = v.querySelector('#rf-vw-prev');
+      if (pBtn) pBtn.onclick = function (e) { e.stopPropagation(); idx = (idx - 1 + gallery.length) % gallery.length; draw(); };
+      var nBtn = v.querySelector('#rf-vw-next');
+      if (nBtn) nBtn.onclick = function (e) { e.stopPropagation(); idx = (idx + 1) % gallery.length; draw(); };
+    }
+
+    v.addEventListener('click', function (e) { if (e.target === v) closeViewer(); });
+    document.addEventListener('keydown', onKey);
+    draw();
     document.body.appendChild(v);
   }
 
@@ -1012,10 +1177,40 @@
     var guestMode = isGuest();
     if (guestMode) trackGuestView('profile', p.slug, p.identity, p.group || '');
     var imgs = Array.isArray(p.images) ? p.images : [];
+    var viewerItems = personViewerItems(p);
+
+    var pubEntries = [];
+    var privEntries = [];
+    if (p.other_details && typeof p.other_details === 'object') {
+      Object.keys(p.other_details).forEach(function (k) {
+        var v = p.other_details[k];
+        var val = v && typeof v === 'object' ? (v.value || '') : String(v || '');
+        var vis = v && typeof v === 'object' ? String(v.visibility || 'public').toLowerCase() : 'public';
+        if (!String(val).trim()) return;
+        if (vis === 'private') privEntries.push([k, val]);
+        else pubEntries.push([k, val]);
+      });
+    }
+
+    var publicDataHtml =
+      '<h3 class="rf-guest-sec-head">' + RF_ICONS.globe + '<span>Public Data</span></h3>' +
+      (pubEntries.length
+        ? '<div class="rf-guest-kv-grid">' + pubEntries.map(function (pair) {
+            return '<div class="rf-guest-kv"><span>' + esc(pair[0]) + '</span><strong>' + esc(pair[1]) + '</strong></div>';
+          }).join('') + '</div>'
+        : '<div class="rf-empty" style="padding:14px">No additional public data recorded.</div>');
+
+    var privateDataHtml = (!guestMode && privEntries.length)
+      ? '<h3 class="rf-guest-sec-head">' + RF_ICONS.lock + '<span>Private Data (Admin Only)</span></h3>' +
+        '<div class="rf-guest-kv-grid">' + privEntries.map(function (pair) {
+          return '<div class="rf-guest-kv"><span>' + esc(pair[0]) + '</span><strong>' + esc(pair[1]) + '</strong></div>';
+        }).join('') + '</div>'
+      : '';
+
     var wrap = document.createElement('div');
     wrap.className = 'rf-modal-backdrop';
     wrap.innerHTML =
-      '<div class="rf-modal" style="width:min(680px,100%)">' +
+      '<div class="rf-modal" style="width:min(700px,100%)">' +
       '<div class="rf-modal-head"><div><span class="rf-pill ' + (guestMode ? 'rf-pill-guest' : '') + '" style="margin-bottom:6px;display:inline-flex">' + RF_ICONS.eye + '<span>' + (guestMode ? 'Read-Only Profile' : 'Profile Details') + '</span></span><h2>' + esc(p.identity) + '</h2></div>' +
       '<div style="display:flex;gap:8px">' +
       (guestMode ? '' : '<button type="button" class="rf-btn rf-btn-primary rf-btn-sm" id="rf-gp-edit">' + EDIT_SVG + '<span>Edit</span></button>') +
@@ -1026,12 +1221,15 @@
       (p.address ? '<div class="rf-guest-kv rf-guest-kv-full"><span>Address / Affiliation</span><strong>' + esc(p.address) + '</strong></div>' : '') +
       '<div class="rf-guest-kv rf-guest-kv-full"><span>Notes &amp; Biography</span><p style="margin:4px 0 0;white-space:pre-wrap;line-height:1.55">' + esc(p.notes || p.description || 'No additional notes recorded.') + '</p></div>' +
       '</div>' +
-      '<h3 style="margin:16px 0 10px;font-size:.92rem">Reference Photos (' + imgs.length + ')</h3>' +
+      publicDataHtml +
+      privateDataHtml +
+      '<h3 class="rf-guest-sec-head">' + RF_ICONS.image + '<span>Reference Photos (' + imgs.length + ')</span></h3>' +
       (imgs.length
-        ? '<div class="rf-guest-gallery">' + imgs.map(function (im) {
-            return '<figure class="rf-guest-photo" data-rf-zoom="' + esc(apiUrl(im.url)) + '">' +
-              '<img src="' + esc(apiUrl(im.url)) + '" alt="' + esc(im.title || p.identity) + '"/>' +
-              (im.title || im.description ? '<figcaption>' + esc(im.title || im.description) + '</figcaption>' : '') +
+        ? '<div class="rf-guest-gallery">' + imgs.map(function (im, idx) {
+            var cap = im.title || im.description || im.location || im.filename || '';
+            return '<figure class="rf-guest-photo" data-rf-zoom-idx="' + idx + '" title="Click to inspect photo and details">' +
+              '<img src="' + esc(apiUrl(im.url)) + '" alt="' + esc(cap || p.identity) + '"/>' +
+              (cap ? '<figcaption>' + esc(cap) + '</figcaption>' : '') +
               '</figure>';
           }).join('') + '</div>'
         : '<div class="rf-empty">No reference photos available.</div>') +
@@ -1041,8 +1239,11 @@
     wrap.querySelector('#rf-gp-close').onclick = function () { wrap.remove(); };
     var gpEdit = wrap.querySelector('#rf-gp-edit');
     if (gpEdit) gpEdit.onclick = function () { wrap.remove(); openPersonModal(p); };
-    wrap.querySelectorAll('[data-rf-zoom]').forEach(function (el) {
-      el.onclick = function () { openViewer(el.getAttribute('data-rf-zoom')); };
+    wrap.querySelectorAll('[data-rf-zoom-idx]').forEach(function (el) {
+      el.onclick = function () {
+        var i = Number(el.getAttribute('data-rf-zoom-idx')) || 0;
+        openViewer(viewerItems[i].src, { gallery: viewerItems, index: i });
+      };
     });
   }
 
@@ -1063,7 +1264,18 @@
       var gs = personGroupSlug(p);
       if (state.selectedGroup === 'unassigned' && gs) return false;
       if (state.selectedGroup !== 'all' && state.selectedGroup !== 'unassigned' && gs !== state.selectedGroup) return false;
-      return !q || (p.identity + ' ' + (p.group || '') + ' ' + (p.address || '') + ' ' + (p.notes || '') + ' ' + (p.description || '')).toLowerCase().indexOf(q) !== -1;
+      if (!q) return true;
+      var pubSearch = '';
+      if (p.other_details && typeof p.other_details === 'object') {
+        Object.keys(p.other_details).forEach(function (k) {
+          var v = p.other_details[k];
+          var vis = v && typeof v === 'object' ? String(v.visibility || 'public').toLowerCase() : 'public';
+          if (guestMode && vis === 'private') return;
+          var val = v && typeof v === 'object' ? (v.value || '') : String(v || '');
+          pubSearch += ' ' + k + ' ' + val;
+        });
+      }
+      return (p.identity + ' ' + (p.group || '') + ' ' + (p.address || '') + ' ' + (p.notes || '') + ' ' + (p.description || '') + pubSearch).toLowerCase().indexOf(q) !== -1;
     });
 
     var folderDropdownHtml =
@@ -1103,7 +1315,7 @@
       '<div class="rf-grid">' +
       (list.length ? list.map(function (p) {
         var img = p.images && p.images[0]
-          ? '<img class="rf-thumb" data-rf-zoom="' + esc(apiUrl(p.images[0].url)) + '" style="cursor:pointer" src="' + esc(apiUrl(p.images[0].url)) + '" alt="' + esc(p.identity) + '"/>'
+          ? '<img class="rf-thumb" data-rf-zoom-p="' + esc(p.slug) + '" style="cursor:pointer" title="Click to inspect photo and details" src="' + esc(apiUrl(p.images[0].url)) + '" alt="' + esc(p.identity) + '"/>'
           : '<div class="rf-thumb">' + RF_ICONS.userLg + '</div>';
         var curGs = personGroupSlug(p);
         var revCnt = Number(p.revision_count || 0);
@@ -1117,7 +1329,7 @@
             '<div class="rf-card-footer-right"><button type="button" class="rf-btn rf-card-menu-btn" data-rf-menu-p="' + esc(p.slug) + '" title="Actions (View, Edit, Delete)" aria-label="Person actions">' + DOTS_SVG + '</button></div>' +
             '</div>';
         return '<article class="rf-card">' + img + '<div class="rf-card-body">' +
-          '<h3 title="' + esc(p.identity) + '">' + esc(p.identity) + '</h3>' +
+          '<h3 class="rf-card-title-link" data-rf-view-p="' + esc(p.slug) + '" role="button" tabindex="0" title="View details: ' + esc(p.identity) + '">' + esc(p.identity) + '</h3>' +
           '<p class="rf-desc">' + esc(p.notes || p.address || p.description || 'No notes') + '</p>' +
           '<div class="rf-meta"><span>' + Number(p.vector_count || 0) + ' vector(s) · ' + (p.images ? p.images.length : 0) + ' photo(s)</span>' +
           (!guestMode && revCnt > 0 ? '<span class="rf-badge">' + revCnt + ' revision' + (revCnt === 1 ? '' : 's') + '</span>' : '') + '</div>' +
@@ -1129,14 +1341,16 @@
     if (addGrpBtn) addGrpBtn.onclick = function () { openGroupModal('people', null); };
     var addPplBtn = document.getElementById('rf-add-person-btn');
     if (addPplBtn) addPplBtn.onclick = function () { openPersonModal(null); };
-    body.querySelectorAll('[data-rf-zoom]').forEach(function (imgEl) {
-      imgEl.onclick = function () { openViewer(imgEl.getAttribute('data-rf-zoom')); };
-    });
-    body.querySelectorAll('[data-rf-view-p]').forEach(function (b) {
-      b.onclick = function () {
-        var p = state.profiles.find(function (x) { return x.slug === b.getAttribute('data-rf-view-p'); });
-        if (p) openGuestPersonModal(p);
+    body.querySelectorAll('[data-rf-zoom-p]').forEach(function (imgEl) {
+      imgEl.onclick = function () {
+        var p = state.profiles.find(function (x) { return x.slug === imgEl.getAttribute('data-rf-zoom-p'); });
+        var items = personViewerItems(p);
+        if (items.length) openViewer(items[0].src, { gallery: items, index: 0 });
       };
+    });
+    bindViewTriggers(body, 'data-rf-view-p', function (slug) {
+      var p = state.profiles.find(function (x) { return x.slug === slug; });
+      if (p) openGuestPersonModal(p);
     });
     document.getElementById('rf-ppl-grp-sel').onchange = function (e) {
       state.selectedGroup = e.target.value;
@@ -1486,7 +1700,18 @@
           }
 
           document.getElementById('rf-pm-ai-btn').onclick = fetchAiPhotoDesc;
-          document.getElementById('rf-pm-zoom').onclick = function () { openViewer(apiUrl(im.url)); };
+          document.getElementById('rf-pm-zoom').onclick = function () {
+            openViewer(apiUrl(im.url), {
+              title: cur.identity || 'Person Photo',
+              subtitle: cur.group || 'Unassigned',
+              filename: im.filename || '',
+              description: (document.getElementById('rf-pm-desc') || {}).value || im.description || '',
+              photograph_by: (document.getElementById('rf-pm-by') || {}).value || im.photograph_by || '',
+              location: (document.getElementById('rf-pm-loc') || {}).value || im.location || '',
+              date: (document.getElementById('rf-pm-date') || {}).value || im.date || '',
+              time: (document.getElementById('rf-pm-time') || {}).value || im.time || ''
+            });
+          };
           document.getElementById('rf-pm-save').onclick = async function () {
             var r = await api('/admin/api/profiles/' + encodeURIComponent(cur.slug) + '/images/' + encodeURIComponent(fn), {
               method: 'PATCH',
@@ -1624,6 +1849,7 @@
     var guestMode = isGuest();
     if (guestMode) trackGuestView('location', l.slug, l.name, l.category || l.group || '');
     var imgs = Array.isArray(l.images) ? l.images : [];
+    var viewerItems = locationViewerItems(l);
     var wrap = document.createElement('div');
     wrap.className = 'rf-modal-backdrop';
     wrap.innerHTML =
@@ -1642,10 +1868,10 @@
       '<div class="rf-guest-kv rf-guest-kv-full"><span>Description</span><p style="margin:4px 0 0;white-space:pre-wrap;line-height:1.55">' + esc(l.description || 'No description recorded.') + '</p></div>' +
       (l.historical_significance ? '<div class="rf-guest-kv rf-guest-kv-full"><span>Historical Significance</span><p style="margin:4px 0 0;white-space:pre-wrap;line-height:1.55">' + esc(l.historical_significance) + '</p></div>' : '') +
       '</div>' +
-      '<h3 style="margin:16px 0 10px;font-size:.92rem">Reference Photos (' + imgs.length + ')</h3>' +
+      '<h3 class="rf-guest-sec-head">' + RF_ICONS.image + '<span>Reference Photos (' + imgs.length + ')</span></h3>' +
       (imgs.length
-        ? '<div class="rf-guest-gallery">' + imgs.map(function (im) {
-            return '<figure class="rf-guest-photo" data-rf-zoom="' + esc(apiUrl(im.admin_url)) + '">' +
+        ? '<div class="rf-guest-gallery">' + imgs.map(function (im, idx) {
+            return '<figure class="rf-guest-photo" data-rf-zoom-idx="' + idx + '" title="Click to inspect photo and details">' +
               '<img src="' + esc(apiUrl(im.admin_url)) + '" alt="' + esc(im.filename || l.name) + '"/>' +
               '<figcaption>' + esc(im.filename || '') + '</figcaption>' +
               '</figure>';
@@ -1657,8 +1883,11 @@
     wrap.querySelector('#rf-gl-close').onclick = function () { wrap.remove(); };
     var glEdit = wrap.querySelector('#rf-gl-edit');
     if (glEdit) glEdit.onclick = function () { wrap.remove(); openLocationModal(l); };
-    wrap.querySelectorAll('[data-rf-zoom]').forEach(function (el) {
-      el.onclick = function () { openViewer(el.getAttribute('data-rf-zoom')); };
+    wrap.querySelectorAll('[data-rf-zoom-idx]').forEach(function (el) {
+      el.onclick = function () {
+        var i = Number(el.getAttribute('data-rf-zoom-idx')) || 0;
+        openViewer(viewerItems[i].src, { gallery: viewerItems, index: i });
+      };
     });
   }
 
@@ -1721,7 +1950,7 @@
       '<div class="rf-grid">' +
       (list.length ? list.map(function (l) {
         var thumb = l.images && l.images[0]
-          ? '<img class="rf-thumb" data-rf-zoom="' + esc(apiUrl(l.images[0].admin_url)) + '" style="cursor:pointer" src="' + esc(apiUrl(l.images[0].admin_url)) + '" alt="' + esc(l.name) + '"/>'
+          ? '<img class="rf-thumb" data-rf-zoom-l="' + esc(l.slug) + '" style="cursor:pointer" title="Click to inspect photo and details" src="' + esc(apiUrl(l.images[0].admin_url)) + '" alt="' + esc(l.name) + '"/>'
           : '<div class="rf-thumb">' + RF_ICONS.mapPinLg + '</div>';
         var sub = [l.building_or_wing, l.floor_or_room].filter(Boolean).join(' · ') || l.parent_institution || l.category || 'Archival Location';
         var curGs = locGroupSlug(l);
@@ -1736,7 +1965,7 @@
             '<div class="rf-card-footer-right"><button type="button" class="rf-btn rf-card-menu-btn" data-rf-menu-l="' + esc(l.slug) + '" title="Actions (View, Edit, Delete)" aria-label="Location actions">' + DOTS_SVG + '</button></div>' +
             '</div>';
         return '<article class="rf-card">' + thumb + '<div class="rf-card-body">' +
-          '<h3 title="' + esc(l.name) + '">' + esc(l.name) + '</h3>' +
+          '<h3 class="rf-card-title-link" data-rf-view-l="' + esc(l.slug) + '" role="button" tabindex="0" title="View details: ' + esc(l.name) + '">' + esc(l.name) + '</h3>' +
           '<div class="rf-sub" title="' + esc(sub) + '">' + esc(sub) + '</div>' +
           '<p class="rf-desc">' + esc(l.description || l.historical_significance || 'No description yet.') + '</p>' +
           '<div class="rf-meta"><span>' + (l.image_count || 0) + ' photo(s)' + (l.coordinates ? ' · ' + esc(l.coordinates) : '') + '</span>' +
@@ -1749,14 +1978,16 @@
     if (addLgrpBtn) addLgrpBtn.onclick = function () { openGroupModal('location', null); };
     var addLocBtn = document.getElementById('rf-add-loc-btn');
     if (addLocBtn) addLocBtn.onclick = function () { openLocationModal(null); };
-    body.querySelectorAll('[data-rf-zoom]').forEach(function (imgEl) {
-      imgEl.onclick = function () { openViewer(imgEl.getAttribute('data-rf-zoom')); };
-    });
-    body.querySelectorAll('[data-rf-view-l]').forEach(function (b) {
-      b.onclick = function () {
-        var l = state.locations.find(function (x) { return x.slug === b.getAttribute('data-rf-view-l'); });
-        if (l) openGuestLocationModal(l);
+    body.querySelectorAll('[data-rf-zoom-l]').forEach(function (imgEl) {
+      imgEl.onclick = function () {
+        var l = state.locations.find(function (x) { return x.slug === imgEl.getAttribute('data-rf-zoom-l'); });
+        var items = locationViewerItems(l);
+        if (items.length) openViewer(items[0].src, { gallery: items, index: 0 });
       };
+    });
+    bindViewTriggers(body, 'data-rf-view-l', function (slug) {
+      var l = state.locations.find(function (x) { return x.slug === slug; });
+      if (l) openGuestLocationModal(l);
     });
     document.getElementById('rf-loc-grp-sel').onchange = function (e) {
       state.selectedLocGroup = e.target.value;
@@ -1896,9 +2127,11 @@
       gal.innerHTML = imgs.length ? imgs.map(function (im) {
         return '<div class="rf-tile"><img src="' + esc(apiUrl(im.admin_url)) + '" data-fn="' + esc(im.filename) + '" data-zoom="' + esc(apiUrl(im.admin_url)) + '"/><button type="button" class="rf-tile-del" data-del="' + esc(im.filename) + '" title="Delete photo">' + TRASH_SVG + '</button></div>';
       }).join('') : '<div style="font-size:.78rem;color:rgb(var(--text-secondary));padding:10px">No reference photos yet.</div>';
-      gal.querySelectorAll('[data-zoom]').forEach(function (img) {
+      gal.querySelectorAll('[data-zoom]').forEach(function (img, idx) {
         img.onclick = async function () {
-          openViewer(img.getAttribute('data-zoom'));
+          var items = locationViewerItems(cur);
+          if (items.length) openViewer(items[idx] ? items[idx].src : img.getAttribute('data-zoom'), { gallery: items, index: Math.min(idx, items.length - 1) });
+          else openViewer(img.getAttribute('data-zoom'), { title: cur.name || 'Location Photo', filename: img.getAttribute('data-fn') || '' });
           var descTa = document.getElementById('rf-l-desc');
           var slot = document.getElementById('rf-l-desc-ai-slot');
           var fn = img.getAttribute('data-fn');
@@ -2052,21 +2285,25 @@
       '<a class="rf-btn rf-btn-sm" href="' + esc(apiUrl(expBase + encodeURIComponent(d.slug) + '/export/docx')) + '" download="' + esc(d.slug) + '.docx">' + RF_ICONS.download + '<span>Download DOCX</span></a>' +
       '<a class="rf-btn rf-btn-sm" href="' + esc(apiUrl(expBase + encodeURIComponent(d.slug) + '/export/pdf')) + '" download="' + esc(d.slug) + '.pdf">' + RF_ICONS.download + '<span>Download PDF</span></a>' +
       '</div>' +
-      '<h3 style="margin:14px 0 10px;font-size:.92rem">Attached Files (' + files.length + ')</h3>' +
+      '<h3 class="rf-guest-sec-head">' + RF_ICONS.fileText + '<span>Attached Files (' + files.length + ')</span></h3>' +
       (files.length
-        ? '<div class="rf-guest-gallery">' + files.map(function (f) {
-            if (f.is_image) {
-              return '<figure class="rf-guest-photo" data-rf-zoom="' + esc(apiUrl(f.admin_url)) + '">' +
-                '<img src="' + esc(apiUrl(f.admin_url)) + '" alt="' + esc(f.filename) + '"/>' +
-                '<figcaption>' + esc(f.filename) + '</figcaption>' +
-                '</figure>';
-            }
-            return '<div class="rf-guest-file-tile">' +
-              '<div style="color:var(--ap-text-muted)">' + RF_ICONS.fileTextLg + '</div>' +
-              '<div style="font-size:.82rem;font-weight:600;word-break:break-word">' + esc(f.filename) + '</div>' +
-              '<a class="rf-btn rf-btn-sm" href="' + esc(apiUrl(f.admin_url)) + '" target="_blank" rel="noopener">' + RF_ICONS.externalLink + '<span>Open File</span></a>' +
-              '</div>';
-          }).join('') + '</div>'
+        ? '<div class="rf-guest-gallery">' + (function () {
+            var imgIdx = 0;
+            return files.map(function (f) {
+              if (f.is_image) {
+                var curIdx = imgIdx++;
+                return '<figure class="rf-guest-photo" data-rf-zoom-idx="' + curIdx + '" title="Click to inspect image and details">' +
+                  '<img src="' + esc(apiUrl(f.admin_url)) + '" alt="' + esc(f.filename) + '"/>' +
+                  '<figcaption>' + esc(f.filename) + '</figcaption>' +
+                  '</figure>';
+              }
+              return '<div class="rf-guest-file-tile">' +
+                '<div style="color:var(--ap-text-muted)">' + RF_ICONS.fileTextLg + '</div>' +
+                '<div style="font-size:.82rem;font-weight:600;word-break:break-word">' + esc(f.filename) + '</div>' +
+                '<a class="rf-btn rf-btn-sm" href="' + esc(apiUrl(f.admin_url)) + '" target="_blank" rel="noopener">' + RF_ICONS.externalLink + '<span>Open File</span></a>' +
+                '</div>';
+            }).join('');
+          })() + '</div>'
         : '<div class="rf-empty">No files attached to this document.</div>') +
       '</div>';
     document.body.appendChild(wrap);
@@ -2074,8 +2311,12 @@
     wrap.querySelector('#rf-gd-close').onclick = function () { wrap.remove(); };
     var gdEdit = wrap.querySelector('#rf-gd-edit');
     if (gdEdit) gdEdit.onclick = function () { wrap.remove(); openDocumentModal(d); };
-    wrap.querySelectorAll('[data-rf-zoom]').forEach(function (el) {
-      el.onclick = function () { openViewer(el.getAttribute('data-rf-zoom')); };
+    var docViewerItems = documentViewerItems(d);
+    wrap.querySelectorAll('[data-rf-zoom-idx]').forEach(function (el) {
+      el.onclick = function () {
+        var i = Number(el.getAttribute('data-rf-zoom-idx')) || 0;
+        if (docViewerItems[i]) openViewer(docViewerItems[i].src, { gallery: docViewerItems, index: i });
+      };
     });
   }
 
@@ -2242,7 +2483,7 @@
         var curGs = docGroupSlug(d);
         var firstImg = (d.files || []).find(function (f) { return f.is_image; });
         var thumbHtml = firstImg
-          ? '<img class="rf-thumb" data-rf-zoom="' + esc(apiUrl(firstImg.admin_url)) + '" style="cursor:pointer" src="' + esc(apiUrl(firstImg.admin_url)) + '" alt="' + esc(d.title) + '"/>'
+          ? '<img class="rf-thumb" data-rf-zoom-d="' + esc(d.slug) + '" style="cursor:pointer" title="Click to inspect image and details" src="' + esc(apiUrl(firstImg.admin_url)) + '" alt="' + esc(d.title) + '"/>'
           : '<div class="rf-thumb">' + RF_ICONS.fileTextLg + '</div>';
         var footerHtml = guestMode
           ? '<div class="rf-card-footer">' +
@@ -2256,7 +2497,7 @@
             '<div class="rf-card-footer-right"><button type="button" class="rf-btn rf-card-menu-btn" data-rf-menu-d="' + esc(d.slug) + '" title="Actions (View, Edit, Export, Delete)" aria-label="Document actions">' + DOTS_SVG + '</button></div>' +
             '</div>';
         return '<article class="rf-card">' + thumbHtml + '<div class="rf-card-body">' +
-          '<h3 title="' + esc(d.title) + '">' + esc(d.title) + '</h3>' +
+          '<h3 class="rf-card-title-link" data-rf-view-d="' + esc(d.slug) + '" role="button" tabindex="0" title="View details: ' + esc(d.title) + '">' + esc(d.title) + '</h3>' +
           '<div class="rf-sub" title="' + esc(sub) + '">' + esc(sub) + '</div>' +
           (d.jawi_text ? '<p class="rf-desc rf-jawi-card-snippet" dir="rtl" title="Preserved Original Jawi Text">' + esc(d.jawi_text) + '</p>' : '') +
           '<p class="rf-desc">' + esc(d.summary || d.extracted_text || 'No summary yet.') + '</p>' +
@@ -2275,14 +2516,16 @@
     if (addDgrpBtn) addDgrpBtn.onclick = function () { openGroupModal('document', null); };
     var addDocBtn = document.getElementById('rf-add-doc-btn');
     if (addDocBtn) addDocBtn.onclick = function () { openDocumentModal(null); };
-    body.querySelectorAll('[data-rf-zoom]').forEach(function (imgEl) {
-      imgEl.onclick = function () { openViewer(imgEl.getAttribute('data-rf-zoom')); };
-    });
-    body.querySelectorAll('[data-rf-view-d]').forEach(function (b) {
-      b.onclick = function () {
-        var d = state.documents.find(function (x) { return x.slug === b.getAttribute('data-rf-view-d'); });
-        if (d) openGuestDocumentModal(d);
+    body.querySelectorAll('[data-rf-zoom-d]').forEach(function (imgEl) {
+      imgEl.onclick = function () {
+        var d = state.documents.find(function (x) { return x.slug === imgEl.getAttribute('data-rf-zoom-d'); });
+        var items = documentViewerItems(d);
+        if (items.length) openViewer(items[0].src, { gallery: items, index: 0 });
       };
+    });
+    bindViewTriggers(body, 'data-rf-view-d', function (slug) {
+      var d = state.documents.find(function (x) { return x.slug === slug; });
+      if (d) openGuestDocumentModal(d);
     });
 
     document.getElementById('rf-doc-grp-sel').onchange = function (e) {
@@ -3815,10 +4058,14 @@
           '<div class="rf-lab-img-frame"><img src="' + esc(state.labEnhancedUrl) + '" id="rf-lab-after-img" alt="Enhanced image"/></div>' +
           '</div>' +
           '</div></div>';
+        var labGallery = [
+          { src: state.labPreviewUrl, title: 'Before · Original', subtitle: 'Enhancement Lab', filename: state.labFileName || '', fields: meta.before_dimensions ? [{ label: 'Dimensions', value: meta.before_dimensions }] : [] },
+          { src: state.labEnhancedUrl, title: 'After · Enhanced', subtitle: 'Mode: ' + (meta.mode || state.labMode || 'auto'), filename: state.labFileName || '', fields: meta.after_dimensions ? [{ label: 'Dimensions', value: meta.after_dimensions }] : [] }
+        ];
         var bImg = document.getElementById('rf-lab-before-img');
-        if (bImg) bImg.onclick = function () { openViewer(state.labPreviewUrl); };
+        if (bImg) bImg.onclick = function () { openViewer(state.labPreviewUrl, { gallery: labGallery, index: 0 }); };
         var aImg = document.getElementById('rf-lab-after-img');
-        if (aImg) aImg.onclick = function () { openViewer(state.labEnhancedUrl); };
+        if (aImg) aImg.onclick = function () { openViewer(state.labEnhancedUrl, { gallery: labGallery, index: 1 }); };
       } else {
         stageEl.innerHTML =
           '<div class="rf-lab-single-wrap">' +
@@ -3827,7 +4074,7 @@
           '<div class="rf-lab-img-frame"><img src="' + esc(state.labPreviewUrl) + '" id="rf-lab-orig-img" alt="Uploaded image preview"/></div>' +
           '</div></div>';
         var oImg = document.getElementById('rf-lab-orig-img');
-        if (oImg) oImg.onclick = function () { openViewer(state.labPreviewUrl); };
+        if (oImg) oImg.onclick = function () { openViewer(state.labPreviewUrl, { title: 'Uploaded Original', subtitle: 'Enhancement Lab', filename: state.labFileName || '' }); };
       }
     }
     renderLabStage();
@@ -4224,7 +4471,7 @@
     if (clrBtn) clrBtn.onclick = clearTestFaceFile;
 
     var prevImg = document.getElementById('rf-tf-img');
-    if (prevImg) prevImg.onclick = function (e) { e.stopPropagation(); openViewer(state.testPreview); };
+    if (prevImg) prevImg.onclick = function (e) { e.stopPropagation(); openViewer(state.testPreview, { title: 'Test Face Recognition Photo', filename: (state.testFile && state.testFile.name) || '' }); };
 
     var drop = document.getElementById('rf-tf-drop');
     drop.onclick = function () { if (!state.testPreview) fileInput.click(); };
