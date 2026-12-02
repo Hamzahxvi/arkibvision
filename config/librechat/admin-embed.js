@@ -6498,6 +6498,10 @@
   var CHEV_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>';
   var CRUMB_SEP_SVG = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>';
   var CHECK_SM_SVG = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>';
+  var BOLT_SVG = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>';
+  var FILE_SM_SVG = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>';
+  var EYE_SM_SVG = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>';
+  var DL_SM_SVG = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>';
 
   function escHtml(s) {
     return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -7410,6 +7414,7 @@
       headBtn.onclick = function (e) {
         e.preventDefault();
         e.stopPropagation();
+        stateObj.userToggled = true;
         stateObj.collapsed = !stateObj.collapsed;
         renderFlowCard(card, info, stateObj);
       };
@@ -7431,7 +7436,8 @@
       st = {
         id: String(flowIdCounter),
         card: card,
-        collapsed: false,
+        collapsed: info.phase !== 'running',
+        userToggled: false,
         animStep: 1,
         startedAt: info.phase === 'running' ? Date.now() : 0,
         completedSec: 0,
@@ -7455,6 +7461,7 @@
     st.info = info;
 
     if (info.phase === 'running') {
+      if (!st.userToggled) st.collapsed = false;
       if (!st.startedAt) st.startedAt = Date.now();
       if (!st.timer) {
         var maxSteps = buildCombinedFlow(toolKeys).steps.length;
@@ -7474,6 +7481,7 @@
       if (st.startedAt && !st.completedSec) {
         st.completedSec = Math.max(0.1, (Date.now() - st.startedAt) / 1000);
         recordObservedDuration(toolKeys[toolKeys.length - 1], st.completedSec);
+        if (!st.userToggled) st.collapsed = true;
       }
       if (st.timer) {
         clearInterval(st.timer);
@@ -7578,6 +7586,233 @@
 
     // 6. Sync live Estimated Reply Duration bar above the chat composer for ALL replies
     syncReplyEtaBar(root);
+
+    // 7. Sync A2UI Turn Status + Estimate Time headers & File Attachment rows on all .agent-turn blocks
+    syncAgentTurnHeaders(root);
+    syncA2UIFileAttachments(root);
+  }
+
+  // ─── A2UI Turn Status + Estimate Time Header on Every AI Reply ────────────
+  var turnMetaMap = new WeakMap();
+
+  var TURN_TITLES = {
+    arkib_enhance_image: ['Restoring archival image…', 'Restored archival image'],
+    arkib_decode_jawi: ['Decoding Jawi manuscript…', 'Decoded Jawi manuscript'],
+    arkib_ocr_document: ['Transcribing archival document…', 'Transcribed archival document'],
+    arkib_decode_ancient_script: ['Analyzing classical script…', 'Analyzed classical script'],
+    arkib_identify_faces: ['Verifying face identity…', 'Verified face identity'],
+    arkib_detect_faces: ['Detecting faces in photo…', 'Detected faces in photo'],
+    arkib_search_identity: ['Retrieving identity profile…', 'Retrieved identity profile'],
+    arkib_list_identities: ['Loading identity directory…', 'Loaded identity directory'],
+    arkib_analyze_image: ['Analyzing archival image…', 'Analyzed archival image'],
+    arkib_assess_conservation: ['Assessing image condition…', 'Assessed image condition'],
+    arkib_detect_authenticity: ['Inspecting image authenticity…', 'Completed authenticity inspection'],
+    arkib_compare_before_after: ['Comparing archival versions…', 'Prepared before & after comparison'],
+    arkib_search_documents: ['Searching archival documents…', 'Retrieved archival documents'],
+    arkib_summarize_document: ['Drafting document summary…', 'Prepared archival summary'],
+    arkib_search_locations: ['Searching heritage locations…', 'Retrieved location details'],
+    arkib_system_health: ['Checking archive system health…', 'Prepared system health report'],
+    arkib_verify_integrity: ['Verifying archive checksums…', 'Verified archive integrity']
+  };
+
+  function getTurnToolInfo(turnEl) {
+    var bound = turnEl.querySelector('[data-arkib-flow-bound]');
+    var st = bound && flowStateMap.get(bound);
+    if (st && st.info && st.info.toolKeys && st.info.toolKeys.length) {
+      return { key: st.info.toolKeys[st.info.toolKeys.length - 1], flowState: st };
+    }
+    return { key: etaState.etaKey || '__chat_text__', flowState: null };
+  }
+
+  function syncAgentTurnHeaders(root) {
+    var turns = Array.prototype.slice.call(root.querySelectorAll('.agent-turn')).filter(function (el) {
+      return !el.closest('#rf-admin-stage') && !el.closest('#ac-drawer');
+    });
+    if (!turns.length) return;
+    var lastTurn = turns[turns.length - 1];
+
+    turns.forEach(function (turnEl) {
+      var md = turnEl.querySelector('.markdown.prose.message-content');
+      var hasFlow = !!turnEl.querySelector('[data-arkib-flow-card]');
+      var isStreaming = !!(md && (md.classList.contains('result-streaming') || md.classList.contains('submitting')));
+      var isRunning = isStreaming || !!turnEl.querySelector('.arkib-flow-card.is-running') || (turnEl === lastTurn && etaState.generating);
+      var hasContent = !!(md && (md.textContent || '').trim().length > 0);
+      if (!hasFlow && !hasContent && !isRunning) return;
+
+      var meta = turnMetaMap.get(turnEl);
+      if (!meta) {
+        var hdr = document.createElement('div');
+        hdr.className = 'a2ui-turn-status';
+        hdr.setAttribute('data-a2ui-turn-status', '1');
+        meta = {
+          el: hdr,
+          startedAt: isRunning ? (etaState.startedAt || Date.now()) : 0,
+          finalSec: 0,
+          toolKey: '__chat_text__',
+          lastSig: ''
+        };
+        turnMetaMap.set(turnEl, meta);
+      }
+
+      // Mount right before the first flow card or message content inside the turn
+      var anchor = turnEl.querySelector('[data-arkib-flow-card]') || md || turnEl.firstElementChild;
+      if (anchor && anchor.parentNode && (meta.el.parentNode !== anchor.parentNode || meta.el.nextSibling !== anchor)) {
+        anchor.parentNode.insertBefore(meta.el, anchor);
+      }
+
+      var tInfo = getTurnToolInfo(turnEl);
+      if (tInfo.flowState) {
+        meta.toolKey = tInfo.key;
+      } else if (isRunning) {
+        meta.toolKey = etaState.etaKey || '__chat_text__';
+      }
+
+      if (isRunning) {
+        if (!meta.startedAt) meta.startedAt = etaState.startedAt || Date.now();
+      } else if (meta.startedAt && !meta.finalSec) {
+        meta.finalSec = Math.max(0.2, (Date.now() - meta.startedAt) / 1000);
+      }
+
+      var pair = TURN_TITLES[meta.toolKey] || ['Preparing archival response…', 'Prepared archival response'];
+      var label = isRunning ? pair[0] : pair[1];
+      var rightLabel = '';
+
+      if (isRunning) {
+        var elSec = Math.max(0, (Date.now() - meta.startedAt) / 1000);
+        var eta = getEstimatedInfo(meta.toolKey);
+        var elFloor = Math.floor(elSec);
+        rightLabel = elFloor > eta.max
+          ? (elFloor + 's · Finalizing…')
+          : (elFloor + 's · ' + formatEtaRange(eta));
+      } else if (meta.finalSec > 0) {
+        rightLabel = meta.finalSec < 10 ? (meta.finalSec.toFixed(1) + 's') : (Math.round(meta.finalSec) + 's');
+      } else if (tInfo.flowState && tInfo.flowState.info && tInfo.flowState.info.duration) {
+        rightLabel = tInfo.flowState.info.duration;
+      } else {
+        rightLabel = 'Completed';
+      }
+
+      var isCollapsed = !!(tInfo.flowState && tInfo.flowState.collapsed);
+      var sig = label + '|' + rightLabel + '|' + isRunning + '|' + isCollapsed + '|' + (!!tInfo.flowState);
+      if (meta.lastSig !== sig) {
+        meta.lastSig = sig;
+        meta.el.className = 'a2ui-turn-status' + (isRunning ? ' is-running' : '') + (isCollapsed ? ' is-collapsed' : '');
+        meta.el.innerHTML =
+          '<span class="a2ui-turn-status-left">' +
+          '<span class="a2ui-turn-bolt">' + BOLT_SVG + '</span>' +
+          '<span>' + escHtml(label) + '</span>' +
+          '</span>' +
+          '<span class="a2ui-turn-status-right">' +
+          '<span>' + escHtml(rightLabel) + '</span>' +
+          (tInfo.flowState ? '<span class="a2ui-turn-chev">' + CHEV_SVG + '</span>' : '') +
+          '</span>';
+        meta.el.onclick = function () {
+          if (tInfo.flowState) {
+            tInfo.flowState.userToggled = true;
+            tInfo.flowState.collapsed = !tInfo.flowState.collapsed;
+            renderFlowCard(tInfo.flowState.card, tInfo.flowState.info, tInfo.flowState);
+            syncAgentTurnHeaders(root);
+          }
+        };
+      }
+    });
+  }
+
+  // ─── A2UI File / Enhanced Image Attachment Rows (Preview + Download) ──────
+  function syncA2UIFileAttachments(root) {
+    root.querySelectorAll('.agent-turn').forEach(function (turnEl) {
+      if (turnEl.closest('#rf-admin-stage') || turnEl.closest('#ac-drawer')) return;
+      var md = turnEl.querySelector('.markdown.prose.message-content');
+      if (!md || md.classList.contains('result-streaming') || md.classList.contains('submitting')) return;
+
+      var items = [];
+      var seenUrls = {};
+      md.querySelectorAll('img[src]').forEach(function (img) {
+        var src = img.getAttribute('src') || '';
+        if (!src || seenUrls[src]) return;
+        if (!/(enhanced|conservation|profile-images|location-images|document-files|8005)/i.test(src)) return;
+        seenUrls[src] = true;
+        var cleanName = '';
+        try { cleanName = decodeURIComponent(src.split('?')[0].split('/').pop() || ''); } catch (_) {}
+        var isEnh = /enhanced|conservation/i.test(src);
+        items.push({
+          url: src,
+          name: isEnh ? ('Enhanced Archival Image' + (cleanName ? ' — ' + cleanName : '')) : (img.alt || cleanName || 'Archival Image'),
+          ext: (cleanName.split('.').pop() || 'PNG').toUpperCase().slice(0, 4),
+          isImage: true
+        });
+      });
+
+      md.querySelectorAll('a[href]').forEach(function (a) {
+        var href = a.getAttribute('href') || '';
+        if (!href || seenUrls[href]) return;
+        if (!/(\/export\/(?:pdf|docx)|\.(?:pdf|docx)(?:\?|$))/i.test(href)) return;
+        seenUrls[href] = true;
+        var isPdf = /pdf/i.test(href);
+        var cleanName = (a.textContent || '').trim() || (href.split('?')[0].split('/').pop() || (isPdf ? 'Archival_Report.pdf' : 'Archival_Report.docx'));
+        items.push({
+          url: href,
+          name: cleanName,
+          ext: isPdf ? 'PDF' : 'DOCX',
+          isImage: false
+        });
+      });
+
+      if (!items.length) return;
+      var sig = items.map(function (x) { return x.url; }).join('|');
+      var listEl = turnEl.querySelector('[data-a2ui-files="1"]');
+      if (listEl && listEl.getAttribute('data-a2ui-files-sig') === sig) return;
+
+      if (!listEl) {
+        listEl = document.createElement('div');
+        listEl.className = 'a2ui-file-list';
+        listEl.setAttribute('data-a2ui-files', '1');
+        if (md.nextSibling) md.parentNode.insertBefore(listEl, md.nextSibling);
+        else md.parentNode.appendChild(listEl);
+      }
+      listEl.setAttribute('data-a2ui-files-sig', sig);
+      listEl.innerHTML = items.map(function (it, idx) {
+        return '<div class="a2ui-file-row">' +
+          '<div class="a2ui-file-left">' +
+          '<span class="a2ui-file-ico">' + FILE_SM_SVG + '</span>' +
+          '<span class="a2ui-file-name" title="' + escHtml(it.name) + '">' + escHtml(it.name) + '</span>' +
+          '<span class="a2ui-file-type">' + escHtml(it.ext) + '</span>' +
+          '</div>' +
+          '<div class="a2ui-file-actions">' +
+          (it.isImage || it.ext === 'PDF'
+            ? '<button type="button" class="a2ui-file-btn" data-a2ui-prev="' + idx + '">' + EYE_SM_SVG + '<span>Preview</span></button>'
+            : '') +
+          '<a class="a2ui-file-btn" href="' + escHtml(it.url) + '" download target="_blank" rel="noopener">' + DL_SM_SVG + '<span>Download</span></a>' +
+          '</div></div>';
+      }).join('');
+
+      listEl.querySelectorAll('[data-a2ui-prev]').forEach(function (btn) {
+        btn.onclick = function () {
+          var it = items[Number(btn.getAttribute('data-a2ui-prev'))];
+          if (!it) return;
+          if (it.isImage) {
+            var v = document.createElement('div');
+            v.className = 'rf-viewer';
+            v.innerHTML =
+              '<div class="rf-viewer-dialog">' +
+              '<div class="rf-viewer-stage"><img src="' + escHtml(it.url) + '" alt="' + escHtml(it.name) + '"/></div>' +
+              '<aside class="rf-viewer-side">' +
+              '<div class="rf-viewer-head"><div><h3 class="rf-viewer-title">' + escHtml(it.name) + '</h3><div class="rf-viewer-sub">Archival Output · ' + escHtml(it.ext) + '</div></div>' +
+              '<button type="button" class="rf-viewer-close" id="a2ui-vw-x" aria-label="Close">×</button></div>' +
+              '<div class="rf-viewer-body"><div class="rf-viewer-desc-box"><span class="rf-viewer-lbl">Source</span><p class="rf-viewer-desc">Generated by ArkibVision archival pipeline.</p></div></div>' +
+              '<div class="rf-viewer-foot"><a class="rf-viewer-link" href="' + escHtml(it.url) + '" download target="_blank" rel="noopener">Download ' + escHtml(it.ext) + '</a><button type="button" class="rf-btn rf-btn-sm" id="a2ui-vw-c">Close</button></div>' +
+              '</aside></div>';
+            var closeFn = function () { v.remove(); };
+            v.onclick = function (e) { if (e.target === v) closeFn(); };
+            v.querySelector('#a2ui-vw-x').onclick = closeFn;
+            v.querySelector('#a2ui-vw-c').onclick = closeFn;
+            document.body.appendChild(v);
+          } else {
+            window.open(it.url, '_blank', 'noopener');
+          }
+        };
+      });
+    });
   }
 
   // ─── Global Live Estimated Reply Duration Bar (All Chat Replies) ──────────
@@ -7686,6 +7921,8 @@
             return;
           }
           renderEtaBar('running', (Date.now() - etaState.startedAt) / 1000);
+          var rt = document.getElementById('root');
+          if (rt) syncAgentTurnHeaders(rt);
         }, 450);
       }
     } else if (!isGen && etaState.generating) {
