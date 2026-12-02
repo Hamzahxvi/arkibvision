@@ -6489,16 +6489,23 @@
   }
 })();
 
-// ─── LibreChat Chat Pipeline Processing Steps Flow Enhancer ──────────────────
+// ─── LibreChat Chat Pipeline Flow, Breadcrumbs, Humanizer & A2UI Surfaces ────
 (function () {
   if (window.__arkibPipelineFlowInit) return;
   window.__arkibPipelineFlowInit = true;
 
   var SPARK_SVG = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l2.2 6.8L21 12l-6.8 2.2L12 21l-2.2-6.8L3 12l6.8-2.2L12 3z"/></svg>';
   var CHEV_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>';
+  var CRUMB_SEP_SVG = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>';
+  var CHECK_SM_SVG = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>';
+
+  function escHtml(s) {
+    return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
 
   var PIPELINES = {
     arkib_identify_faces: {
+      breadcrumb: ['Archive', 'Biometrics', 'Identity Verification'],
       steps: [
         'Loading uploaded image',
         'Detecting faces and facial landmarks',
@@ -6509,6 +6516,7 @@
       failed: 'Unable to complete identity recognition'
     },
     arkib_detect_faces: {
+      breadcrumb: ['Archive', 'Biometrics', 'Face Detection'],
       steps: [
         'Loading uploaded image',
         'Scanning image for human faces',
@@ -6518,6 +6526,7 @@
       failed: 'Unable to detect faces in image'
     },
     arkib_search_identity: {
+      breadcrumb: ['Archive', 'People Directory', 'Profile Lookup'],
       steps: [
         'Understanding identity search request',
         'Searching enrolled archive profiles',
@@ -6527,6 +6536,7 @@
       failed: 'Unable to retrieve identity profile'
     },
     arkib_list_identities: {
+      breadcrumb: ['Archive', 'People Directory', 'Enrolled List'],
       steps: [
         'Connecting to archive identity directory',
         'Loading enrolled people and group folders',
@@ -6536,6 +6546,7 @@
       failed: 'Unable to load identity directory'
     },
     arkib_analyze_image: {
+      breadcrumb: ['Archive', 'Visual Analysis', 'Scene & Context'],
       steps: [
         'Loading uploaded archival image',
         'Inspecting visual content, people, and landmarks',
@@ -6545,6 +6556,7 @@
       failed: 'Unable to analyze uploaded image'
     },
     arkib_decode_jawi: {
+      breadcrumb: ['Archive', 'Manuscripts & OCR', 'Jawi Transliteration'],
       steps: [
         'Reading original Jawi script text',
         'Normalizing Arabic and Jawi letterforms',
@@ -6556,6 +6568,7 @@
       failed: 'Unable to decode Jawi text'
     },
     arkib_ocr_document: {
+      breadcrumb: ['Archive', 'Manuscripts & OCR', 'Document Transcription'],
       steps: [
         'Inspecting uploaded document scan',
         'Extracting original text and script layout',
@@ -6566,6 +6579,7 @@
       failed: 'Unable to read uploaded document'
     },
     arkib_decode_ancient_script: {
+      breadcrumb: ['Archive', 'Manuscripts & OCR', 'Classical Script'],
       steps: [
         'Inspecting historical script characters',
         'Identifying classical script family and era markers',
@@ -6575,6 +6589,7 @@
       failed: 'Unable to decode classical script'
     },
     arkib_search_documents: {
+      breadcrumb: ['Archive', 'Documents', 'Catalog Search'],
       steps: [
         'Parsing archival document search criteria',
         'Searching digitized manuscripts, records, and transcriptions',
@@ -6584,6 +6599,7 @@
       failed: 'Unable to search archival documents'
     },
     arkib_summarize_document: {
+      breadcrumb: ['Archive', 'Documents', 'Executive Summary'],
       steps: [
         'Reading archived document transcription',
         'Extracting main themes, key names, and historical dates',
@@ -6593,6 +6609,7 @@
       failed: 'Unable to summarize document'
     },
     arkib_search_locations: {
+      breadcrumb: ['Archive', 'Locations', 'Heritage Lookup'],
       steps: [
         'Parsing location and landmark query',
         'Searching archival halls, buildings, and heritage sites',
@@ -6602,6 +6619,7 @@
       failed: 'Unable to retrieve location records'
     },
     arkib_enhance_image: {
+      breadcrumb: ['Archive', 'Image Restoration', 'Enhancement & Upscaling'],
       steps: [
         'Inspecting original scan resolution and clarity',
         'Reducing noise, yellowing, and fading artifacts',
@@ -6612,6 +6630,7 @@
       failed: 'Unable to enhance archival image'
     },
     arkib_assess_conservation: {
+      breadcrumb: ['Archive', 'Conservation', 'Condition Assessment'],
       steps: [
         'Inspecting archival scan illumination and paper surface',
         'Detecting fading, stains, tears, and aging signs',
@@ -6622,6 +6641,7 @@
       failed: 'Unable to complete conservation assessment'
     },
     arkib_detect_authenticity: {
+      breadcrumb: ['Archive', 'Forensics', 'Authenticity Check'],
       steps: [
         'Inspecting image metadata and encoding structure',
         'Analyzing compression consistency and noise patterns',
@@ -6631,6 +6651,7 @@
       failed: 'Unable to complete authenticity check'
     },
     arkib_compare_before_after: {
+      breadcrumb: ['Archive', 'Preservation', 'Before & After Diff'],
       steps: [
         'Loading original and updated archival versions',
         'Comparing file checksums and visual similarity',
@@ -6640,6 +6661,7 @@
       failed: 'Unable to compare archival versions'
     },
     arkib_request_enrollment: {
+      breadcrumb: ['Archive', 'Governance', 'Enrollment Submission'],
       steps: [
         'Validating submitted identity details and face photo',
         'Checking for duplicate or conflicting archive profiles',
@@ -6649,6 +6671,7 @@
       failed: 'Unable to submit enrollment request'
     },
     arkib_request_update_metadata: {
+      breadcrumb: ['Archive', 'Governance', 'Metadata Update'],
       steps: [
         'Validating proposed profile metadata updates',
         'Recording requested changes in approval queue'
@@ -6657,6 +6680,7 @@
       failed: 'Unable to submit metadata update'
     },
     arkib_enroll_named_identity: {
+      breadcrumb: ['Archive', 'Biometrics', 'Direct Enrollment'],
       steps: [
         'Validating face photo and identity details',
         'Extracting facial biometric vectors',
@@ -6666,6 +6690,7 @@
       failed: 'Unable to enroll identity'
     },
     arkib_enroll_or_learn: {
+      breadcrumb: ['Archive', 'Biometrics', 'Profile Training'],
       steps: [
         'Validating face photo and identity details',
         'Extracting facial biometric vectors',
@@ -6675,6 +6700,7 @@
       failed: 'Unable to update biometric profile'
     },
     arkib_rename_identity: {
+      breadcrumb: ['Archive', 'People Directory', 'Rename Record'],
       steps: [
         'Locating enrolled identity record',
         'Updating identity name across profiles and folders',
@@ -6684,6 +6710,7 @@
       failed: 'Unable to rename identity'
     },
     arkib_delete_identity: {
+      breadcrumb: ['Archive', 'People Directory', 'Remove Record'],
       steps: [
         'Locating enrolled identity record',
         'Removing profile vectors and recording audit revision'
@@ -6692,6 +6719,7 @@
       failed: 'Unable to remove identity'
     },
     arkib_list_pending_requests: {
+      breadcrumb: ['Archive', 'Governance', 'Approval Queue'],
       steps: [
         'Checking governance approval queue',
         'Loading pending enrollment and metadata requests'
@@ -6700,6 +6728,7 @@
       failed: 'Unable to load pending requests'
     },
     arkib_review_pending_request: {
+      breadcrumb: ['Archive', 'Governance', 'Review Decision'],
       steps: [
         'Loading staged submission details',
         'Applying administrator review decision',
@@ -6709,6 +6738,7 @@
       failed: 'Unable to process review decision'
     },
     arkib_system_health: {
+      breadcrumb: ['Archive', 'System', 'Health Telemetry'],
       steps: [
         'Checking local archive services and vision models',
         'Measuring memory, disk capacity, and response speed',
@@ -6718,6 +6748,7 @@
       failed: 'Unable to retrieve system health'
     },
     arkib_verify_integrity: {
+      breadcrumb: ['Archive', 'System', 'Integrity Check'],
       steps: [
         'Scanning registered archival files and checksums',
         'Verifying file hashes against stored baseline',
@@ -6727,6 +6758,42 @@
       failed: 'Unable to verify archive integrity'
     }
   };
+
+  // ─── Internal Variable / Constant → Human-Readable Dictionary ─────────────
+  var HUMAN_TOKEN_MAP = {
+    ai_upscale_4x: 'AI Super-Resolution (4×)',
+    ai_upscale_2x: 'AI Super-Resolution (2×)',
+    ai_upscale_anime: 'AI Illustration Upscale (4×)',
+    upscale_4x: 'AI Super-Resolution (4×)',
+    upscale_2x: 'AI Super-Resolution (2×)',
+    deyellow_restore: 'De-Yellow & Color Restoration',
+    denoise_sharpen: 'Denoise & Sharpen',
+    jawi_ink_contrast: 'Jawi Ink Contrast Boost',
+    ocr_clean: 'OCR Document Cleanup',
+    auto_archival_restore: 'Auto Archival Restoration',
+    sharpness_index: 'Sharpness',
+    dynamic_range: 'Dynamic Range',
+    quality_score: 'Image Quality',
+    readability_score: 'Readability',
+    contrast_score: 'Contrast',
+    blur_score: 'Blur Level',
+    noise_level: 'Noise Level',
+    fraud_risk: 'Authenticity Risk',
+    authenticity_score: 'Authenticity Score',
+    damage_level: 'Damage Severity',
+    conservation_priority: 'Conservation Priority',
+    NOT_IN_DATABASE: 'Not Found in Archive',
+    NO_FACE_DETECTED: 'No Face Detected',
+    VERIFIED_INTACT: 'Verified Intact',
+    CRITICAL_OVERLOAD: 'Critical System Load',
+    HUMAN_VERIFIED: 'Human Verified',
+    PENDING_APPROVAL: 'Pending Approval'
+  };
+
+  var TOKEN_KEYS_REGEX = new RegExp(
+    '\\b(' + Object.keys(HUMAN_TOKEN_MAP).join('|') + '|(?:arkib|rojakface)_[a-z0-9_]+)\\b',
+    'g'
+  );
 
   function humanizeToolLabel(rawName) {
     var clean = String(rawName || '')
@@ -6742,10 +6809,22 @@
     }).join(' ');
   }
 
+  function replaceInternalTokens(rawText) {
+    if (!rawText) return rawText;
+    return String(rawText).replace(TOKEN_KEYS_REGEX, function (match) {
+      if (HUMAN_TOKEN_MAP[match]) return HUMAN_TOKEN_MAP[match];
+      var lc = match.toLowerCase();
+      if (HUMAN_TOKEN_MAP[lc]) return HUMAN_TOKEN_MAP[lc];
+      if (/^(arkib|rojakface)_/i.test(match)) return humanizeToolLabel(match);
+      return match;
+    });
+  }
+
   function getPipelineForTool(toolKey) {
     if (PIPELINES[toolKey]) return PIPELINES[toolKey];
     var label = humanizeToolLabel(toolKey);
     return {
+      breadcrumb: ['Archive', 'Workflow', label],
       steps: [
         'Preparing request for ' + label.toLowerCase(),
         'Processing archive records and context',
@@ -6793,8 +6872,10 @@
     var seenStep = {};
     var lastDone = 'Processing complete';
     var lastFailed = 'Unable to complete request';
+    var breadcrumb = ['Archive', 'Processing'];
     toolKeys.forEach(function (k) {
       var p = getPipelineForTool(k);
+      if (p.breadcrumb && p.breadcrumb.length) breadcrumb = p.breadcrumb;
       p.steps.forEach(function (st) {
         if (!seenStep[st]) {
           seenStep[st] = true;
@@ -6804,11 +6885,370 @@
       lastDone = p.done;
       lastFailed = p.failed;
     });
-    return { steps: steps, done: lastDone, failed: lastFailed };
+    return { breadcrumb: breadcrumb, steps: steps, done: lastDone, failed: lastFailed };
+  }
+
+  function renderBreadcrumbHtml(crumbs) {
+    if (!Array.isArray(crumbs) || !crumbs.length) return '';
+    return '<nav class="arkib-flow-crumbs" aria-label="Workflow breadcrumb">' +
+      crumbs.map(function (c, i) {
+        var isLast = i === crumbs.length - 1;
+        return '<span class="arkib-flow-crumb' + (isLast ? ' is-current' : '') + '">' + escHtml(c) + '</span>' +
+          (isLast ? '' : '<span class="arkib-flow-crumb-sep">' + CRUMB_SEP_SVG + '</span>');
+      }).join('') +
+      '</nav>';
+  }
+
+  // ─── A2UI (Agent-to-User Interface) Declarative Surface Engine ────────────
+  // Follows https://github.com/a2ui-project/a2ui Basic Catalog:
+  // Card, Breadcrumbs, ChoicePicker (single -> Radio, multiple -> Checkbox),
+  // CheckBox modifier, Button (primary / default) + live chat action dispatch.
+  function dispatchPromptToLibreChat(promptText) {
+    var clean = String(promptText || '').trim();
+    if (!clean) return false;
+    var ta = document.getElementById('prompt-textarea') ||
+      document.querySelector('form textarea:not(#rf-admin-stage textarea):not(#ac-drawer textarea)');
+    if (!ta) return false;
+
+    if (ta.tagName === 'TEXTAREA' || ta.tagName === 'INPUT') {
+      var setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value');
+      if (setter && setter.set) setter.set.call(ta, clean);
+      else ta.value = clean;
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+      ta.dispatchEvent(new Event('change', { bubbles: true }));
+    } else if (ta.isContentEditable) {
+      ta.textContent = clean;
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    ta.focus();
+
+    setTimeout(function () {
+      var form = ta.closest && ta.closest('form');
+      var sendBtn = (form && form.querySelector('button[data-testid="send-button"]:not(:disabled), button[type="submit"]:not(:disabled)')) ||
+        document.querySelector('button[data-testid="send-button"]:not(:disabled)');
+      if (sendBtn) {
+        sendBtn.click();
+      } else {
+        ta.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
+      }
+    }, 80);
+    return true;
+  }
+
+  function buildA2UISpecForTools(toolKeys) {
+    if (!Array.isArray(toolKeys) || !toolKeys.length) return null;
+    var primary = toolKeys[toolKeys.length - 1];
+
+    if (primary === 'arkib_enhance_image') {
+      return {
+        surfaceId: 'enhance-followup',
+        breadcrumb: ['Archive', 'Image Restoration', 'Select Technique'],
+        title: 'Choose Another Restoration Technique',
+        subtitle: 'Select one enhancement mode below to refine this image further.',
+        badge: 'Single Choice',
+        choicePicker: {
+          selectionMode: 'single',
+          defaultValue: 'ai_4x',
+          options: [
+            {
+              id: 'ai_4x',
+              label: 'AI Super-Resolution (4×)',
+              description: 'Maximize sharpness and enlarge resolution up to 4× for blurry scans',
+              prompt: 'Enhance the last uploaded image using AI Super-Resolution (4×) for maximum sharpness and detail.'
+            },
+            {
+              id: 'deyellow',
+              label: 'De-Yellow & Color Restoration',
+              description: 'Remove aged yellowing, stains, and restore balanced archival tones',
+              prompt: 'Restore the last uploaded image by removing yellowing and rebalancing natural archival colors.'
+            },
+            {
+              id: 'jawi_ink',
+              label: 'Jawi Ink Contrast Boost',
+              description: 'Crisp up faded ink strokes for easier Jawi and manuscript reading',
+              prompt: 'Enhance the last uploaded image to boost faded manuscript ink contrast for clearer reading.'
+            },
+            {
+              id: 'denoise',
+              label: 'Denoise & Soft Sharpen',
+              description: 'Clean grain and noise while preserving natural archival texture',
+              prompt: 'Clean grain and softly sharpen the last uploaded image while keeping its original texture.'
+            }
+          ]
+        },
+        modifier: {
+          label: 'Include before and after quality comparison summary',
+          checked: true,
+          appendPrompt: ' Please include a clear before and after quality comparison summary in plain language.'
+        },
+        primaryButton: 'Apply Restoration'
+      };
+    }
+
+    if (primary === 'arkib_assess_conservation' || primary === 'arkib_analyze_image' || primary === 'arkib_detect_authenticity') {
+      return {
+        surfaceId: 'inspect-followup',
+        breadcrumb: ['Archive', 'Inspection', 'Follow-Up Actions'],
+        title: 'Recommended Archival Follow-Up',
+        subtitle: 'Tick one or more checks to run on this uploaded image.',
+        badge: 'Multi-Select',
+        choicePicker: {
+          selectionMode: 'multiple',
+          defaultValues: ['enhance'],
+          options: [
+            {
+              id: 'enhance',
+              label: 'Enhance & restore image clarity',
+              description: 'Automatically sharpen, denoise, and improve readability',
+              prompt: 'enhance and restore the uploaded image clarity'
+            },
+            {
+              id: 'auth',
+              label: 'Verify authenticity & tampering indicators',
+              description: 'Inspect compression consistency, metadata, and editing traces',
+              prompt: 'check the uploaded image for authenticity and tampering indicators'
+            },
+            {
+              id: 'ocr',
+              label: 'Extract text & Jawi transcription',
+              description: 'Read document text, preserve Jawi script, and decode to Standard BM',
+              prompt: 'extract text and transcribe any Jawi or document content from the image'
+            },
+            {
+              id: 'faces',
+              label: 'Identify faces against archive directory',
+              description: 'Match detected people against enrolled archive identities',
+              prompt: 'identify any faces in the image against the enrolled archive directory'
+            }
+          ]
+        },
+        primaryButton: 'Run Selected Steps'
+      };
+    }
+
+    if (primary === 'arkib_decode_jawi' || primary === 'arkib_ocr_document' || primary === 'arkib_decode_ancient_script') {
+      return {
+        surfaceId: 'doc-followup',
+        breadcrumb: ['Archive', 'Manuscripts & OCR', 'Next Steps'],
+        title: 'Document Follow-Up Actions',
+        subtitle: 'Select any additional analysis you would like for this transcription.',
+        badge: 'Multi-Select',
+        choicePicker: {
+          selectionMode: 'multiple',
+          defaultValues: ['summary'],
+          options: [
+            {
+              id: 'summary',
+              label: 'Generate concise archival summary',
+              description: 'Draft a short structured summary suitable for catalog registration',
+              prompt: 'draft a concise archival summary for this transcription'
+            },
+            {
+              id: 'translate_en',
+              label: 'Translate into English',
+              description: 'Provide a clear English translation alongside the Standard BM text',
+              prompt: 'translate the transcription into clear English'
+            },
+            {
+              id: 'entities',
+              label: 'List key names, dates, and historical places',
+              description: 'Extract structured entities and Hijri/Masihi dates for indexing',
+              prompt: 'list the key people, dates, and historical places mentioned in this text'
+            }
+          ]
+        },
+        primaryButton: 'Run Selected Actions'
+      };
+    }
+
+    if (primary === 'arkib_identify_faces') {
+      return {
+        surfaceId: 'face-followup',
+        breadcrumb: ['Archive', 'Biometrics', 'Next Action'],
+        title: 'Identity Follow-Up Action',
+        subtitle: 'Choose what you would like to do next with this photo.',
+        badge: 'Single Choice',
+        choicePicker: {
+          selectionMode: 'single',
+          defaultValue: 'auth',
+          options: [
+            {
+              id: 'auth',
+              label: 'Check photo authenticity & quality',
+              description: 'Verify whether the portrait is genuine and inspect scan sharpness',
+              prompt: 'Check the authenticity and image quality of the last uploaded portrait photo.'
+            },
+            {
+              id: 'enhance',
+              label: 'Enhance & sharpen portrait clarity',
+              description: 'Improve facial detail and resolution for archival preservation',
+              prompt: 'Enhance and sharpen the last uploaded portrait photo for clearer archival preservation.'
+            },
+            {
+              id: 'enroll',
+              label: 'Prepare enrollment request for approval',
+              description: 'Ask me for the person name and folder so I can submit for admin review',
+              prompt: 'I would like to submit this person for archive enrollment approval. Please ask me for the required name and details.'
+            }
+          ]
+        },
+        primaryButton: 'Continue'
+      };
+    }
+
+    return null;
+  }
+
+  function renderA2UISurface(container, spec) {
+    if (!container || !spec || !spec.choicePicker) return;
+    var picker = spec.choicePicker;
+    var isSingle = picker.selectionMode === 'single';
+    var groupName = 'a2ui_' + (spec.surfaceId || 's') + '_' + Math.random().toString(36).slice(2, 8);
+    var selected = {};
+    if (isSingle) {
+      if (picker.defaultValue) selected[picker.defaultValue] = true;
+      else if (picker.options && picker.options[0]) selected[picker.options[0].id] = true;
+    } else {
+      (picker.defaultValues || []).forEach(function (id) { selected[id] = true; });
+    }
+    var modifierChecked = spec.modifier ? !!spec.modifier.checked : false;
+    var submittedText = '';
+
+    function draw() {
+      var chosenIds = Object.keys(selected).filter(function (k) { return selected[k]; });
+      var crumbsHtml = renderBreadcrumbHtml(spec.breadcrumb);
+      var optsHtml = (picker.options || []).map(function (opt) {
+        var isSel = !!selected[opt.id];
+        var inputType = isSingle ? 'radio' : 'checkbox';
+        return '<label class="a2ui-choice-item' + (isSel ? ' is-selected' : '') + '">' +
+          '<input type="' + inputType + '" name="' + escHtml(groupName) + '" value="' + escHtml(opt.id) + '"' + (isSel ? ' checked' : '') + '/>' +
+          '<span class="a2ui-choice-copy">' +
+          '<span class="a2ui-choice-label">' + escHtml(opt.label) + '</span>' +
+          (opt.description ? '<span class="a2ui-choice-desc">' + escHtml(opt.description) + '</span>' : '') +
+          '</span></label>';
+      }).join('');
+
+      var modHtml = spec.modifier
+        ? '<label class="a2ui-modifier-row"><input type="checkbox" data-a2ui-mod="1"' + (modifierChecked ? ' checked' : '') + '/><span>' + escHtml(spec.modifier.label) + '</span></label>'
+        : '';
+
+      var btnLabel = spec.primaryButton || 'Continue';
+      if (!isSingle && chosenIds.length > 0) {
+        btnLabel = btnLabel + ' (' + chosenIds.length + ')';
+      }
+
+      container.innerHTML =
+        '<div class="a2ui-card">' +
+        crumbsHtml +
+        '<div class="a2ui-card-head">' +
+        '<div><h4 class="a2ui-title">' + escHtml(spec.title || 'Next Steps') + '</h4>' +
+        (spec.subtitle ? '<p class="a2ui-sub">' + escHtml(spec.subtitle) + '</p>' : '') + '</div>' +
+        (spec.badge ? '<span class="a2ui-badge">' + escHtml(spec.badge) + '</span>' : '') +
+        '</div>' +
+        '<div class="a2ui-choice-list">' + optsHtml + '</div>' +
+        modHtml +
+        '<div class="a2ui-divider"></div>' +
+        '<div class="a2ui-actions">' +
+        (submittedText ? '<span class="a2ui-sent-note">' + CHECK_SM_SVG + '<span>' + escHtml(submittedText) + '</span></span>' : '') +
+        '<button type="button" class="a2ui-btn a2ui-btn-primary" data-a2ui-submit="1"' + (chosenIds.length === 0 ? ' disabled' : '') + '>' + escHtml(btnLabel) + '</button>' +
+        '</div></div>';
+
+      container.querySelectorAll('.a2ui-choice-item input').forEach(function (inp) {
+        inp.onchange = function () {
+          if (isSingle) {
+            selected = {};
+            selected[inp.value] = true;
+          } else {
+            selected[inp.value] = inp.checked;
+          }
+          submittedText = '';
+          draw();
+        };
+      });
+      var modEl = container.querySelector('[data-a2ui-mod]');
+      if (modEl) {
+        modEl.onchange = function () { modifierChecked = modEl.checked; };
+      }
+      var subBtn = container.querySelector('[data-a2ui-submit]');
+      if (subBtn) {
+        subBtn.onclick = function () {
+          var chosenOpts = (picker.options || []).filter(function (o) { return selected[o.id]; });
+          if (!chosenOpts.length) return;
+          var finalPrompt = '';
+          if (isSingle) {
+            finalPrompt = chosenOpts[0].prompt || chosenOpts[0].label;
+          } else if (chosenOpts.length === 1) {
+            finalPrompt = 'Please ' + (chosenOpts[0].prompt || chosenOpts[0].label) + '.';
+          } else {
+            finalPrompt = 'Please perform these steps in order: ' + chosenOpts.map(function (o, i) {
+              return (i + 1) + ') ' + (o.prompt || o.label);
+            }).join('; ') + '.';
+          }
+          if (spec.modifier && modifierChecked && spec.modifier.appendPrompt) {
+            finalPrompt += spec.modifier.appendPrompt;
+          }
+          if (dispatchPromptToLibreChat(finalPrompt)) {
+            submittedText = 'Sent to assistant';
+            draw();
+          }
+        };
+      }
+    }
+
+    draw();
+  }
+
+  // ─── Live Chatbox Variable Humanizer (React-Safe) ─────────────────────────
+  function humanizeChatBubbles(root) {
+    var codeEls = root.querySelectorAll('.markdown code, .prose code, [class*="message"] code');
+    codeEls.forEach(function (el) {
+      if (el.closest('#rf-admin-stage') || el.closest('#ac-drawer') || el.closest('pre')) return;
+      var txt = el.textContent || '';
+      if (!txt || txt.length > 64) return;
+      var replaced = replaceInternalTokens(txt);
+      if (replaced !== txt) {
+        el.textContent = replaced;
+      }
+    });
+
+    var containers = root.querySelectorAll('.markdown p, .markdown li, .prose p, .prose li');
+    containers.forEach(function (el) {
+      if (el.closest('#rf-admin-stage') || el.closest('#ac-drawer') || el.closest('.a2ui-surface') || el.closest('.arkib-flow-card')) return;
+      var walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, null);
+      var node;
+      while ((node = walker.nextNode())) {
+        if (node.parentElement && node.parentElement.closest('pre')) continue;
+        var val = node.nodeValue || '';
+        if (!val || val.indexOf('_') === -1 && !/\b(NOT_IN_DATABASE|NO_FACE_DETECTED|VERIFIED_INTACT|CRITICAL_OVERLOAD)\b/.test(val)) continue;
+        var next = replaceInternalTokens(val);
+        if (next !== val) {
+          node.nodeValue = next;
+        }
+      }
+    });
+
+    // Also render any explicit fenced ```a2ui JSON blocks emitted by the agent
+    root.querySelectorAll('pre code.language-a2ui:not([data-a2ui-parsed="1"])').forEach(function (codeEl) {
+      if (codeEl.closest('#rf-admin-stage') || codeEl.closest('#ac-drawer')) return;
+      var pre = codeEl.closest('pre');
+      if (!pre || !pre.parentNode) return;
+      try {
+        var parsedSpec = JSON.parse(codeEl.textContent || '{}');
+        if (parsedSpec && parsedSpec.choicePicker) {
+          codeEl.setAttribute('data-a2ui-parsed', '1');
+          pre.classList.add('arkib-raw-tool-hidden');
+          var host = document.createElement('div');
+          host.className = 'a2ui-surface';
+          pre.parentNode.insertBefore(host, pre);
+          renderA2UISurface(host, parsedSpec);
+        }
+      } catch (_) {}
+    });
   }
 
   var flowStateMap = new WeakMap();
   var flowIdCounter = 0;
+  var a2uiBoundMap = new WeakMap();
 
   function renderFlowCard(card, info, stateObj) {
     var flow = buildCombinedFlow(info.toolKeys);
@@ -6838,17 +7278,17 @@
 
     var durHtml = phase === 'running'
       ? '<span class="arkib-flow-dur">Working…</span>'
-      : (info.duration ? '<span class="arkib-flow-dur">' + info.duration.replace(/[<>&]/g, '') + '</span>' : '');
+      : (info.duration ? '<span class="arkib-flow-dur">' + escHtml(info.duration) + '</span>' : '');
 
     var stepsHtml = allLines.map(function (line, idx) {
       var isLast = idx === activeIdx;
       var cls = 'arkib-flow-step';
       if (isLast) cls += (phase === 'failed' ? ' is-failed' : ' is-active');
-      var safe = String(line).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-      return '<div class="' + cls + '">' + safe + '</div>';
+      return '<div class="' + cls + '">' + escHtml(line) + '</div>';
     }).join('');
 
     card.innerHTML =
+      renderBreadcrumbHtml(flow.breadcrumb) +
       '<button type="button" class="arkib-flow-head" aria-expanded="' + (!collapsed) + '">' +
       '<span class="arkib-flow-head-left">' +
       '<span class="arkib-flow-spark">' + SPARK_SVG + '</span>' +
@@ -6932,6 +7372,43 @@
     }
   }
 
+  function syncLatestA2UISurface(root, latestCompleted) {
+    // Only show interactive A2UI follow-up surface on the latest completed assistant turn
+    root.querySelectorAll('[data-a2ui-auto="1"]').forEach(function (el) {
+      if (!latestCompleted || el.getAttribute('data-a2ui-owner') !== latestCompleted.id) {
+        el.remove();
+      }
+    });
+    if (!latestCompleted) return;
+
+    var spec = buildA2UISpecForTools(latestCompleted.toolKeys);
+    if (!spec) return;
+
+    var targetEl = latestCompleted.el;
+    var msgContainer = targetEl.closest('[data-testid="message-item"], .agent-turn, .message-render') || targetEl.parentElement;
+    if (!msgContainer) return;
+
+    // Wait until assistant markdown text has rendered in the turn before appending follow-up card
+    var mdBody = msgContainer.querySelector('.markdown, .prose');
+    var anchorParent = (mdBody && mdBody.parentNode) ? mdBody.parentNode : targetEl.parentNode;
+    if (!anchorParent) return;
+
+    var existing = anchorParent.querySelector('[data-a2ui-auto="1"][data-a2ui-owner="' + latestCompleted.id + '"]');
+    if (existing) return;
+
+    var host = document.createElement('div');
+    host.className = 'a2ui-surface';
+    host.setAttribute('data-a2ui-auto', '1');
+    host.setAttribute('data-a2ui-owner', latestCompleted.id);
+    if (mdBody && mdBody.nextSibling) {
+      anchorParent.insertBefore(host, mdBody.nextSibling);
+    } else {
+      anchorParent.appendChild(host);
+    }
+    a2uiBoundMap.set(targetEl, host);
+    renderA2UISurface(host, spec);
+  }
+
   function scanPipelineFlows() {
     var root = document.getElementById('root');
     if (!root) return;
@@ -6944,6 +7421,8 @@
       }
     });
 
+    var latestCompleted = null;
+
     // 2. Enhance grouped multi-tool folds ([data-fold-root])
     var handledCalls = new WeakSet();
     root.querySelectorAll('[data-fold-root]').forEach(function (foldEl) {
@@ -6954,6 +7433,10 @@
       var keys = extractToolKeysFromText(combinedText);
       if (keys.length) {
         syncTargetElement(foldEl, keys, combinedText);
+        var st = flowStateMap.get(foldEl);
+        if (st && st.info && st.info.phase === 'done') {
+          latestCompleted = { id: st.id, el: foldEl, toolKeys: keys };
+        }
       }
     });
 
@@ -6965,8 +7448,18 @@
       var keys = extractToolKeysFromText(txt);
       if (keys.length) {
         syncTargetElement(callEl, keys, txt);
+        var st = flowStateMap.get(callEl);
+        if (st && st.info && st.info.phase === 'done') {
+          latestCompleted = { id: st.id, el: callEl, toolKeys: keys };
+        }
       }
     });
+
+    // 4. Humanize any leaked internal variables/constants inside assistant chat prose
+    humanizeChatBubbles(root);
+
+    // 5. Attach interactive A2UI follow-up surface (Radio / Checkbox) to latest completed turn
+    syncLatestA2UISurface(root, latestCompleted);
   }
 
   var rafPending = false;
