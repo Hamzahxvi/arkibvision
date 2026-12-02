@@ -6811,13 +6811,103 @@
 
   function replaceInternalTokens(rawText) {
     if (!rawText) return rawText;
-    return String(rawText).replace(TOKEN_KEYS_REGEX, function (match) {
-      if (HUMAN_TOKEN_MAP[match]) return HUMAN_TOKEN_MAP[match];
-      var lc = match.toLowerCase();
-      if (HUMAN_TOKEN_MAP[lc]) return HUMAN_TOKEN_MAP[lc];
-      if (/^(arkib|rojakface)_/i.test(match)) return humanizeToolLabel(match);
-      return match;
-    });
+    return String(rawText)
+      .replace(TOKEN_KEYS_REGEX, function (match) {
+        if (HUMAN_TOKEN_MAP[match]) return HUMAN_TOKEN_MAP[match];
+        var lc = match.toLowerCase();
+        if (HUMAN_TOKEN_MAP[lc]) return HUMAN_TOKEN_MAP[lc];
+        if (/^(arkib|rojakface)_/i.test(match)) return humanizeToolLabel(match);
+        return match;
+      })
+      .replace(/\((FAIR|GOOD|POOR|EXCELLENT|MODERATE)\)/g, function (_, w) {
+        return '(' + w.charAt(0) + w.slice(1).toLowerCase() + ')';
+      });
+  }
+
+  // ─── Self-Calibrating Estimated Reply Duration Engine ─────────────────────
+  var ETA_STORAGE_KEY = 'arkib_reply_eta_v1';
+  var CLOCK_SM_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>';
+
+  var ETA_DEFAULTS = {
+    arkib_search_identity: { min: 2, max: 6, label: 'Retrieving identity profile…' },
+    arkib_list_identities: { min: 2, max: 5, label: 'Loading identity directory…' },
+    arkib_search_documents: { min: 2, max: 6, label: 'Searching archival documents…' },
+    arkib_search_locations: { min: 2, max: 5, label: 'Searching archival locations…' },
+    arkib_list_pending_requests: { min: 2, max: 5, label: 'Loading approval queue…' },
+    arkib_system_health: { min: 2, max: 5, label: 'Checking system health…' },
+    arkib_decode_jawi: { min: 3, max: 8, label: 'Decoding Jawi script…' },
+    arkib_identify_faces: { min: 4, max: 10, label: 'Verifying face identity…' },
+    arkib_detect_faces: { min: 4, max: 9, label: 'Detecting faces…' },
+    arkib_verify_integrity: { min: 4, max: 10, label: 'Verifying archive checksums…' },
+    arkib_compare_before_after: { min: 5, max: 12, label: 'Comparing before and after…' },
+    arkib_analyze_image: { min: 7, max: 16, label: 'Analyzing archival image…' },
+    arkib_ocr_document: { min: 8, max: 18, label: 'Transcribing document scan…' },
+    arkib_decode_ancient_script: { min: 8, max: 18, label: 'Analyzing classical script…' },
+    arkib_assess_conservation: { min: 7, max: 16, label: 'Assessing image condition…' },
+    arkib_detect_authenticity: { min: 6, max: 14, label: 'Checking image authenticity…' },
+    arkib_summarize_document: { min: 6, max: 14, label: 'Drafting archival summary…' },
+    arkib_enhance_image: { min: 10, max: 24, label: 'Enhancing & restoring image…' },
+    __chat_image__: { min: 7, max: 16, label: 'Analyzing uploaded image…' },
+    __chat_text__: { min: 3, max: 8, label: 'Drafting archival reply…' }
+  };
+
+  function loadEtaStats() {
+    try {
+      var raw = localStorage.getItem(ETA_STORAGE_KEY);
+      var obj = raw ? JSON.parse(raw) : {};
+      return (obj && typeof obj === 'object') ? obj : {};
+    } catch (_) { return {}; }
+  }
+
+  function recordObservedDuration(key, secs) {
+    if (!key || !Number.isFinite(secs) || secs < 0.3 || secs > 180) return;
+    try {
+      var stats = loadEtaStats();
+      var prev = stats[key];
+      var avg = prev && Number.isFinite(prev.avg) ? (prev.avg * 0.65 + secs * 0.35) : secs;
+      stats[key] = { avg: Math.round(avg * 10) / 10, n: (prev && prev.n ? prev.n : 0) + 1 };
+      localStorage.setItem(ETA_STORAGE_KEY, JSON.stringify(stats));
+    } catch (_) {}
+  }
+
+  function getEstimatedInfo(key) {
+    var base = ETA_DEFAULTS[key] || ETA_DEFAULTS.__chat_text__;
+    var stats = loadEtaStats();
+    var learned = stats[key];
+    if (learned && Number.isFinite(learned.avg) && learned.n >= 1) {
+      var lo = Math.max(1, Math.floor(learned.avg * 0.75));
+      var hi = Math.max(lo + 2, Math.ceil(learned.avg * 1.3));
+      return { min: lo, max: hi, label: base.label };
+    }
+    return base;
+  }
+
+  function formatEtaRange(info) {
+    if (!info) return 'Est. ~3–8s';
+    if (info.min === info.max) return 'Est. ~' + info.max + 's';
+    return 'Est. ~' + info.min + '–' + info.max + 's';
+  }
+
+  function calcEtaProgress(elapsedSec, maxSec) {
+    var m = Math.max(2, Number(maxSec || 8));
+    if (elapsedSec <= m) {
+      return Math.max(6, Math.min(88, Math.round((elapsedSec / m) * 84)));
+    }
+    var extra = elapsedSec - m;
+    return Math.min(95, 88 + Math.round((1 - Math.exp(-extra / m)) * 7));
+  }
+
+  function inferEtaKeyFromPrompt(promptText, hasAttachment) {
+    var t = String(promptText || '').toLowerCase();
+    if (/\b(upscale|enhance|restore|de-?yellow|sharpen|denoise|perbaiki|jelaskan gambar|tingkatkan kualiti)\b/.test(t)) return 'arkib_enhance_image';
+    if (/\b(jawi|rumi|transliterat|manuskrip)\b/.test(t) || /[\u0600-\u06FF]/.test(t)) return 'arkib_decode_jawi';
+    if (/\b(ocr|transcrib|baca dokumen|extract text)\b/.test(t)) return 'arkib_ocr_document';
+    if (/\b(authenticity|authentic|fake|tamper|forgery|tul[ei]n|manipulasi)\b/.test(t)) return 'arkib_detect_authenticity';
+    if (/\b(conservation|damage|condition|kerosakan|pemuliharaan)\b/.test(t)) return 'arkib_assess_conservation';
+    if (/\b(who is|siapa|identify|face|wajah)\b/.test(t)) return hasAttachment ? 'arkib_identify_faces' : 'arkib_search_identity';
+    if (/\b(summarize|summary|ringkas|rumus)\b/.test(t)) return 'arkib_summarize_document';
+    if (/\b(health|integrity|checksum|status sistem)\b/.test(t)) return 'arkib_system_health';
+    return hasAttachment ? '__chat_image__' : '__chat_text__';
   }
 
   function getPipelineForTool(toolKey) {
@@ -7276,9 +7366,24 @@
       (phase === 'running' ? ' is-running' : '') +
       (collapsed ? ' is-collapsed' : '');
 
-    var durHtml = phase === 'running'
-      ? '<span class="arkib-flow-dur">Working…</span>'
-      : (info.duration ? '<span class="arkib-flow-dur">' + escHtml(info.duration) + '</span>' : '');
+    var primaryKey = info.toolKeys[info.toolKeys.length - 1] || '__chat_text__';
+    var etaInfo = getEstimatedInfo(primaryKey);
+    var elapsedSec = stateObj.startedAt ? Math.max(0, (Date.now() - stateObj.startedAt) / 1000) : 0;
+
+    var durHtml = '';
+    var progHtml = '';
+    if (phase === 'running') {
+      var elRounded = Math.floor(elapsedSec);
+      var etaText = elRounded > etaInfo.max
+        ? (elRounded + 's · Finalizing…')
+        : (elRounded + 's · ' + formatEtaRange(etaInfo));
+      durHtml = '<span class="arkib-flow-dur">' + escHtml(etaText) + '</span>';
+      progHtml = '<div class="arkib-flow-progress"><div class="arkib-flow-progress-fill" style="width:' + calcEtaProgress(elapsedSec, etaInfo.max) + '%"></div></div>';
+    } else if (info.duration) {
+      durHtml = '<span class="arkib-flow-dur">Done · ' + escHtml(info.duration) + '</span>';
+    } else if (stateObj.completedSec) {
+      durHtml = '<span class="arkib-flow-dur">Done · ' + stateObj.completedSec.toFixed(1) + 's</span>';
+    }
 
     var stepsHtml = allLines.map(function (line, idx) {
       var isLast = idx === activeIdx;
@@ -7297,7 +7402,8 @@
       '</span>' +
       durHtml +
       '</button>' +
-      '<div class="arkib-flow-steps">' + stepsHtml + '</div>';
+      '<div class="arkib-flow-steps">' + stepsHtml + '</div>' +
+      progHtml;
 
     var headBtn = card.querySelector('.arkib-flow-head');
     if (headBtn) {
@@ -7327,6 +7433,8 @@
         card: card,
         collapsed: false,
         animStep: 1,
+        startedAt: info.phase === 'running' ? Date.now() : 0,
+        completedSec: 0,
         timer: null,
         lastSig: '',
         info: info
@@ -7347,6 +7455,7 @@
     st.info = info;
 
     if (info.phase === 'running') {
+      if (!st.startedAt) st.startedAt = Date.now();
       if (!st.timer) {
         var maxSteps = buildCombinedFlow(toolKeys).steps.length;
         st.timer = setInterval(function () {
@@ -7357,13 +7466,19 @@
           }
           if (st.animStep < maxSteps) {
             st.animStep += 1;
-            renderFlowCard(st.card, st.info, st);
           }
-        }, 550);
+          renderFlowCard(st.card, st.info, st);
+        }, 650);
       }
-    } else if (st.timer) {
-      clearInterval(st.timer);
-      st.timer = null;
+    } else {
+      if (st.startedAt && !st.completedSec) {
+        st.completedSec = Math.max(0.1, (Date.now() - st.startedAt) / 1000);
+        recordObservedDuration(toolKeys[toolKeys.length - 1], st.completedSec);
+      }
+      if (st.timer) {
+        clearInterval(st.timer);
+        st.timer = null;
+      }
     }
 
     if (st.lastSig !== sig) {
@@ -7460,6 +7575,129 @@
 
     // 5. Attach interactive A2UI follow-up surface (Radio / Checkbox) to latest completed turn
     syncLatestA2UISurface(root, latestCompleted);
+
+    // 6. Sync live Estimated Reply Duration bar above the chat composer for ALL replies
+    syncReplyEtaBar(root);
+  }
+
+  // ─── Global Live Estimated Reply Duration Bar (All Chat Replies) ──────────
+  var etaState = {
+    generating: false,
+    startedAt: 0,
+    etaKey: '__chat_text__',
+    lastPrompt: '',
+    lastHasFile: false,
+    tickTimer: null,
+    hideTimer: null,
+    barEl: null
+  };
+
+  function captureComposerIntent() {
+    var ta = document.getElementById('prompt-textarea');
+    var form = ta && ta.closest && ta.closest('form');
+    if (ta) etaState.lastPrompt = ta.value || ta.textContent || '';
+    etaState.lastHasFile = !!(form && form.querySelector('img, [data-testid*="file"], [aria-label*="Remove" i]'));
+    etaState.etaKey = inferEtaKeyFromPrompt(etaState.lastPrompt, etaState.lastHasFile);
+  }
+
+  document.addEventListener('keydown', function (ev) {
+    if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) {
+      if (ev.target && ev.target.id === 'prompt-textarea') captureComposerIntent();
+    }
+  }, true);
+  document.addEventListener('click', function (ev) {
+    var btn = ev.target && ev.target.closest && ev.target.closest('button[data-testid="send-button"]');
+    if (btn && !btn.closest('#rf-admin-stage') && !btn.closest('#ac-drawer')) captureComposerIntent();
+  }, true);
+
+  function ensureEtaBar(root) {
+    var ta = document.getElementById('prompt-textarea');
+    var form = ta && ta.closest && ta.closest('form');
+    if (!form || !form.parentNode) return null;
+    if (!etaState.barEl || !document.body.contains(etaState.barEl)) {
+      var bar = document.createElement('div');
+      bar.className = 'arkib-eta-bar';
+      bar.setAttribute('data-arkib-eta-bar', '1');
+      bar.style.display = 'none';
+      form.parentNode.insertBefore(bar, form);
+      etaState.barEl = bar;
+    } else if (etaState.barEl.parentNode !== form.parentNode || etaState.barEl.nextSibling !== form) {
+      form.parentNode.insertBefore(etaState.barEl, form);
+    }
+    return etaState.barEl;
+  }
+
+  function renderEtaBar(mode, elapsedSec) {
+    var bar = ensureEtaBar(document.getElementById('root'));
+    if (!bar) return;
+    if (mode === 'hidden') {
+      bar.style.display = 'none';
+      return;
+    }
+    bar.style.display = 'flex';
+    if (mode === 'done') {
+      bar.className = 'arkib-eta-bar is-done';
+      bar.innerHTML =
+        '<span class="arkib-eta-left"><span class="arkib-eta-ico">' + CHECK_SM_SVG + '</span><span>Reply ready</span></span>' +
+        '<span class="arkib-eta-right">Completed in ' + elapsedSec.toFixed(1) + 's</span>' +
+        '<div class="arkib-eta-track"><div class="arkib-eta-fill" style="width:100%"></div></div>';
+      return;
+    }
+    var info = getEstimatedInfo(etaState.etaKey);
+    var elRounded = Math.floor(elapsedSec);
+    var rightTxt = elRounded > info.max
+      ? (elRounded + 's elapsed · Finalizing reply…')
+      : (elRounded + 's elapsed · ' + formatEtaRange(info));
+    var pct = calcEtaProgress(elapsedSec, info.max);
+    bar.className = 'arkib-eta-bar is-running';
+    bar.innerHTML =
+      '<span class="arkib-eta-left"><span class="arkib-eta-ico">' + CLOCK_SM_SVG + '</span><span>' + escHtml(info.label) + '</span></span>' +
+      '<span class="arkib-eta-right">' + escHtml(rightTxt) + '</span>' +
+      '<div class="arkib-eta-track"><div class="arkib-eta-fill" style="width:' + pct + '%"></div></div>';
+  }
+
+  function syncReplyEtaBar(root) {
+    var stopBtn = root.querySelector('button[data-testid="composer-stop-button"], button[aria-label="Stop generating"]');
+    var isGen = !!stopBtn;
+
+    // Refine etaKey live if a specific ArkibVision tool is actively running
+    if (isGen) {
+      var activeRunningCard = root.querySelector('.arkib-flow-card.is-running');
+      if (activeRunningCard) {
+        var cid = activeRunningCard.getAttribute('data-arkib-flow-card');
+        var bound = root.querySelector('[data-arkib-flow-bound="' + cid + '"]');
+        var st = bound && flowStateMap.get(bound);
+        if (st && st.info && st.info.toolKeys && st.info.toolKeys.length) {
+          etaState.etaKey = st.info.toolKeys[st.info.toolKeys.length - 1];
+        }
+      }
+    }
+
+    if (isGen && !etaState.generating) {
+      etaState.generating = true;
+      etaState.startedAt = Date.now();
+      if (etaState.hideTimer) { clearTimeout(etaState.hideTimer); etaState.hideTimer = null; }
+      renderEtaBar('running', 0);
+      if (!etaState.tickTimer) {
+        etaState.tickTimer = setInterval(function () {
+          if (!etaState.generating) {
+            clearInterval(etaState.tickTimer);
+            etaState.tickTimer = null;
+            return;
+          }
+          renderEtaBar('running', (Date.now() - etaState.startedAt) / 1000);
+        }, 450);
+      }
+    } else if (!isGen && etaState.generating) {
+      etaState.generating = false;
+      if (etaState.tickTimer) { clearInterval(etaState.tickTimer); etaState.tickTimer = null; }
+      var totalSec = Math.max(0.2, (Date.now() - etaState.startedAt) / 1000);
+      recordObservedDuration(etaState.etaKey, totalSec);
+      renderEtaBar('done', totalSec);
+      etaState.hideTimer = setTimeout(function () {
+        if (!etaState.generating) renderEtaBar('hidden', 0);
+      }, 4000);
+    }
   }
 
   var rafPending = false;

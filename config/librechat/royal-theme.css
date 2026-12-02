@@ -4867,3 +4867,152 @@ html:not(.dark) .a2ui-btn:hover:not(:disabled) {
 html:not(.dark) .a2ui-sent-note {
   color: #047857;
 }
+
+/* ─── Live Estimated Reply Duration Bar & Flow Progress ───────────────────── */
+.arkib-flow-progress {
+  height: 2px;
+  margin-top: 10px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.14);
+  overflow: hidden;
+}
+.arkib-flow-progress-fill {
+  height: 100%;
+  background: #2563eb;
+  border-radius: 999px;
+  transition: width 380ms ease;
+}
+.arkib-eta-bar {
+  position: relative;
+  margin: 0 auto 8px;
+  width: 100%;
+  max-width: 48rem;
+  padding: 8px 14px 10px;
+  border-radius: 9px;
+  background: #0f172a;
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  overflow: hidden;
+  font-family: var(--theme-font-family, var(--default-font-family, Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif));
+  font-size: 0.8rem;
+  color: #cbd5e1;
+  transition: opacity 220ms ease, border-color 180ms ease;
+}
+html:not(.dark) .arkib-eta-bar {
+  background: #f8fafc;
+  border-color: rgba(15, 23, 42, 0.13);
+  color: #334155;
+}
+.arkib-eta-bar.is-done {
+  border-color: rgba(16, 185, 129, 0.30);
+}
+.arkib-eta-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-weight: 500;
+}
+.arkib-eta-ico {
+  display: inline-flex;
+  align-items: center;
+  color: #60a5fa;
+  flex-shrink: 0;
+}
+.arkib-eta-bar.is-running .arkib-eta-ico {
+  animation: arkibFlowPulse 1.4s ease-in-out infinite;
+}
+.arkib-eta-bar.is-done .arkib-eta-ico {
+  color: #34d399;
+}
+html:not(.dark) .arkib-eta-bar.is-done .arkib-eta-ico {
+  color: #059669;
+}
+.arkib-eta-right {
+  font-size: 0.76rem;
+  color: #94a3b8;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+html:not(.dark) .arkib-eta-right {
+  color: #64748b;
+}
+.arkib-eta-track {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: rgba(148, 163, 184, 0.12);
+}
+.arkib-eta-fill {
+  height: 100%;
+  background: #2563eb;
+  transition: width 400ms ease, background 200ms ease;
+}
+.arkib-eta-bar.is-done .arkib-eta-fill {
+  background: #10b981;
+}
+
+/* ─── Polished Executive Typography for LibreChat Assistant Replies ────────── */
+#root .markdown:not(#rf-admin-stage *):not(#ac-drawer *),
+#root .prose:not(#rf-admin-stage *):not(#ac-drawer *) {
+  line-height: 1.64;
+  letter-spacing: -0.004em;
+}
+#root .markdown h2:not(#rf-admin-stage *):not(#ac-drawer *),
+#root .markdown h3:not(#rf-admin-stage *):not(#ac-drawer *),
+#root .prose h2:not(#rf-admin-stage *):not(#ac-drawer *),
+#root .prose h3:not(#rf-admin-stage *):not(#ac-drawer *) {
+  margin-top: 1.05em;
+  margin-bottom: 0.45em;
+  font-weight: 600;
+  letter-spacing: -0.012em;
+}
+#root .markdown ul:not(#rf-admin-stage *):not(#ac-drawer *),
+#root .markdown ol:not(#rf-admin-stage *):not(#ac-drawer *) {
+  margin-top: 0.4em;
+  margin-bottom: 0.75em;
+}
+#root .markdown li:not(#rf-admin-stage *):not(#ac-drawer *) {
+  margin-top: 0.28em;
+  margin-bottom: 0.28em;
+}
+#root .markdown table:not(#rf-admin-stage *):not(#ac-drawer *) {
+  border-collapse: collapse;
+  width: 100%;
+  margin: 0.75em 0;
+  font-size: 0.86rem;
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  border-radius: 8px;
+  overflow: hidden;
+}
+#root .markdown th:not(#rf-admin-stage *):not(#ac-drawer *) {
+  background: rgba(148, 163, 184, 0.08);
+  font-weight: 600;
+  text-align: left;
+  padding: 8px 11px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.18);
+}
+#root .markdown td:not(#rf-admin-stage *):not(#ac-drawer *) {
+  padding: 7px 11px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.11);
+}
+#root .markdown img:not(#rf-admin-stage *):not(#ac-drawer *) {
+  border-radius: 10px;
+  border: 1px solid rgba(148, 163, 184, 0.18);
+}
+html:not(.dark) #root .markdown table:not(#rf-admin-stage *):not(#ac-drawer *) {
+  border-color: rgba(15, 23, 42, 0.12);
+}
+html:not(.dark) #root .markdown th:not(#rf-admin-stage *):not(#ac-drawer *) {
+  background: rgba(15, 23, 42, 0.04);
+  border-bottom-color: rgba(15, 23, 42, 0.12);
+}
+html:not(.dark) #root .markdown td:not(#rf-admin-stage *):not(#ac-drawer *) {
+  border-bottom-color: rgba(15, 23, 42, 0.08);
+}
