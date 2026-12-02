@@ -6488,3 +6488,502 @@
     }
   }
 })();
+
+// ─── LibreChat Chat Pipeline Processing Steps Flow Enhancer ──────────────────
+(function () {
+  if (window.__arkibPipelineFlowInit) return;
+  window.__arkibPipelineFlowInit = true;
+
+  var SPARK_SVG = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l2.2 6.8L21 12l-6.8 2.2L12 21l-2.2-6.8L3 12l6.8-2.2L12 3z"/></svg>';
+  var CHEV_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>';
+
+  var PIPELINES = {
+    arkib_identify_faces: {
+      steps: [
+        'Loading uploaded image',
+        'Detecting faces and facial landmarks',
+        'Extracting biometric face embeddings',
+        'Matching against enrolled archive identities'
+      ],
+      done: 'Identity recognition complete',
+      failed: 'Unable to complete identity recognition'
+    },
+    arkib_detect_faces: {
+      steps: [
+        'Loading uploaded image',
+        'Scanning image for human faces',
+        'Locating face boundaries and alignment points'
+      ],
+      done: 'Face detection complete',
+      failed: 'Unable to detect faces in image'
+    },
+    arkib_search_identity: {
+      steps: [
+        'Understanding identity search request',
+        'Searching enrolled archive profiles',
+        'Retrieving public profile details and reference photos'
+      ],
+      done: 'Identity profile retrieved',
+      failed: 'Unable to retrieve identity profile'
+    },
+    arkib_list_identities: {
+      steps: [
+        'Connecting to archive identity directory',
+        'Loading enrolled people and group folders',
+        'Compiling profile summaries and photo counts'
+      ],
+      done: 'Enrolled identity directory ready',
+      failed: 'Unable to load identity directory'
+    },
+    arkib_analyze_image: {
+      steps: [
+        'Loading uploaded archival image',
+        'Inspecting visual content, people, and landmarks',
+        'Cross-checking against archive visual records'
+      ],
+      done: 'Visual image analysis complete',
+      failed: 'Unable to analyze uploaded image'
+    },
+    arkib_decode_jawi: {
+      steps: [
+        'Reading original Jawi script text',
+        'Normalizing Arabic and Jawi letterforms',
+        'Matching terms against Dewan Bahasa dan Pustaka lexicon',
+        'Transliterating Jawi into Standard Bahasa Malaysia (Rumi)',
+        'Converting Hijri colophon dates to Masihi calendar'
+      ],
+      done: 'Jawi transcription and Rumi translation ready',
+      failed: 'Unable to decode Jawi text'
+    },
+    arkib_ocr_document: {
+      steps: [
+        'Inspecting uploaded document scan',
+        'Extracting original text and script layout',
+        'Preserving Jawi script and decoding into Standard Bahasa Malaysia',
+        'Identifying key dates, names, and archival topics'
+      ],
+      done: 'Document transcription and metadata ready',
+      failed: 'Unable to read uploaded document'
+    },
+    arkib_decode_ancient_script: {
+      steps: [
+        'Inspecting historical script characters',
+        'Identifying classical script family and era markers',
+        'Transcribing and translating into readable text'
+      ],
+      done: 'Ancient script analysis complete',
+      failed: 'Unable to decode classical script'
+    },
+    arkib_search_documents: {
+      steps: [
+        'Parsing archival document search criteria',
+        'Searching digitized manuscripts, records, and transcriptions',
+        'Ranking matching records by relevance and era'
+      ],
+      done: 'Matching archival documents retrieved',
+      failed: 'Unable to search archival documents'
+    },
+    arkib_summarize_document: {
+      steps: [
+        'Reading archived document transcription',
+        'Extracting main themes, key names, and historical dates',
+        'Drafting concise archival summary'
+      ],
+      done: 'Archival document summary ready',
+      failed: 'Unable to summarize document'
+    },
+    arkib_search_locations: {
+      steps: [
+        'Parsing location and landmark query',
+        'Searching archival halls, buildings, and heritage sites',
+        'Retrieving location descriptions and reference photos'
+      ],
+      done: 'Archival location details retrieved',
+      failed: 'Unable to retrieve location records'
+    },
+    arkib_enhance_image: {
+      steps: [
+        'Inspecting original scan resolution and clarity',
+        'Reducing noise, yellowing, and fading artifacts',
+        'Enhancing archival ink contrast and image sharpness',
+        'Measuring before and after readability improvement'
+      ],
+      done: 'Enhanced archival image ready',
+      failed: 'Unable to enhance archival image'
+    },
+    arkib_assess_conservation: {
+      steps: [
+        'Inspecting archival scan illumination and paper surface',
+        'Detecting fading, stains, tears, and aging signs',
+        'Scoring physical condition and preservation priority',
+        'Preparing recommended conservation actions'
+      ],
+      done: 'Conservation condition assessment complete',
+      failed: 'Unable to complete conservation assessment'
+    },
+    arkib_detect_authenticity: {
+      steps: [
+        'Inspecting image metadata and encoding structure',
+        'Analyzing compression consistency and noise patterns',
+        'Evaluating tampering and authenticity indicators'
+      ],
+      done: 'Authenticity inspection complete',
+      failed: 'Unable to complete authenticity check'
+    },
+    arkib_compare_before_after: {
+      steps: [
+        'Loading original and updated archival versions',
+        'Comparing file checksums and visual similarity',
+        'Detecting text, metadata, and visual differences'
+      ],
+      done: 'Before and after comparison ready',
+      failed: 'Unable to compare archival versions'
+    },
+    arkib_request_enrollment: {
+      steps: [
+        'Validating submitted identity details and face photo',
+        'Checking for duplicate or conflicting archive profiles',
+        'Staging enrollment request for administrator approval'
+      ],
+      done: 'Enrollment request submitted for review',
+      failed: 'Unable to submit enrollment request'
+    },
+    arkib_request_update_metadata: {
+      steps: [
+        'Validating proposed profile metadata updates',
+        'Recording requested changes in approval queue'
+      ],
+      done: 'Metadata update request submitted for review',
+      failed: 'Unable to submit metadata update'
+    },
+    arkib_enroll_named_identity: {
+      steps: [
+        'Validating face photo and identity details',
+        'Extracting facial biometric vectors',
+        'Saving profile and reference photo to archive'
+      ],
+      done: 'Identity enrolled into archive',
+      failed: 'Unable to enroll identity'
+    },
+    arkib_enroll_or_learn: {
+      steps: [
+        'Validating face photo and identity details',
+        'Extracting facial biometric vectors',
+        'Updating archive identity database'
+      ],
+      done: 'Archive biometric profile updated',
+      failed: 'Unable to update biometric profile'
+    },
+    arkib_rename_identity: {
+      steps: [
+        'Locating enrolled identity record',
+        'Updating identity name across profiles and folders',
+        'Recording audit revision entry'
+      ],
+      done: 'Identity renamed successfully',
+      failed: 'Unable to rename identity'
+    },
+    arkib_delete_identity: {
+      steps: [
+        'Locating enrolled identity record',
+        'Removing profile vectors and recording audit revision'
+      ],
+      done: 'Identity removed from archive',
+      failed: 'Unable to remove identity'
+    },
+    arkib_list_pending_requests: {
+      steps: [
+        'Checking governance approval queue',
+        'Loading pending enrollment and metadata requests'
+      ],
+      done: 'Pending approval queue retrieved',
+      failed: 'Unable to load pending requests'
+    },
+    arkib_review_pending_request: {
+      steps: [
+        'Loading staged submission details',
+        'Applying administrator review decision',
+        'Updating archive index and audit log'
+      ],
+      done: 'Review decision recorded',
+      failed: 'Unable to process review decision'
+    },
+    arkib_system_health: {
+      steps: [
+        'Checking local archive services and vision models',
+        'Measuring memory, disk capacity, and response speed',
+        'Evaluating overall system health status'
+      ],
+      done: 'System health report ready',
+      failed: 'Unable to retrieve system health'
+    },
+    arkib_verify_integrity: {
+      steps: [
+        'Scanning registered archival files and checksums',
+        'Verifying file hashes against stored baseline',
+        'Checking for missing or externally modified records'
+      ],
+      done: 'Archive integrity verification complete',
+      failed: 'Unable to verify archive integrity'
+    }
+  };
+
+  function humanizeToolLabel(rawName) {
+    var clean = String(rawName || '')
+      .replace(/^(arkib|rojakface|mcp)_+/i, '')
+      .replace(/[_\-]+/g, ' ')
+      .trim();
+    if (!clean) return 'Archive task';
+    var acronyms = { ocr: 'OCR', pdf: 'PDF', docx: 'DOCX', sql: 'SQL', ai: 'AI', id: 'ID', api: 'API', jawi: 'Jawi', rumi: 'Rumi', url: 'URL' };
+    return clean.split(/\s+/).map(function (w, idx) {
+      var lc = w.toLowerCase();
+      if (acronyms[lc]) return acronyms[lc];
+      return idx === 0 ? (lc.charAt(0).toUpperCase() + lc.slice(1)) : lc;
+    }).join(' ');
+  }
+
+  function getPipelineForTool(toolKey) {
+    if (PIPELINES[toolKey]) return PIPELINES[toolKey];
+    var label = humanizeToolLabel(toolKey);
+    return {
+      steps: [
+        'Preparing request for ' + label.toLowerCase(),
+        'Processing archive records and context',
+        'Verifying results for response'
+      ],
+      done: label + ' complete',
+      failed: 'Unable to complete ' + label.toLowerCase()
+    };
+  }
+
+  function extractToolKeysFromText(text) {
+    var found = [];
+    var seen = {};
+    var str = String(text || '');
+    var re = /\b((?:arkib|rojakface)_[a-z0-9_]+)\b/gi;
+    var m;
+    while ((m = re.exec(str)) !== null) {
+      var k = m[1].toLowerCase();
+      if (!seen[k]) { seen[k] = true; found.push(k); }
+    }
+    if (!found.length) {
+      var generic = str.match(/\b(?:Ran|Running|Preparing|Calling|Failed)\s+([a-z][a-z0-9_-]{2,})/i);
+      if (generic && generic[1] && generic[1].indexOf('_') !== -1) {
+        var gk = generic[1].toLowerCase();
+        if (!seen[gk]) found.push(gk);
+      }
+    }
+    return found;
+  }
+
+  function detectPhaseAndDuration(text) {
+    var str = String(text || '');
+    var phase = 'done';
+    if (/\bFailed\b/i.test(str)) phase = 'failed';
+    else if (/\bCancelled\b/i.test(str)) phase = 'cancelled';
+    else if (/\b(Running|Preparing|Calling|Checking)\b/i.test(str) && !/\bRan\b/i.test(str)) phase = 'running';
+
+    var durMatch = str.match(/\b(\d+(?:\.\d+)?\s*(?:ms|s|m))\b/);
+    var dur = durMatch ? durMatch[1] : '';
+    return { phase: phase, duration: dur };
+  }
+
+  function buildCombinedFlow(toolKeys) {
+    var steps = [];
+    var seenStep = {};
+    var lastDone = 'Processing complete';
+    var lastFailed = 'Unable to complete request';
+    toolKeys.forEach(function (k) {
+      var p = getPipelineForTool(k);
+      p.steps.forEach(function (st) {
+        if (!seenStep[st]) {
+          seenStep[st] = true;
+          steps.push(st);
+        }
+      });
+      lastDone = p.done;
+      lastFailed = p.failed;
+    });
+    return { steps: steps, done: lastDone, failed: lastFailed };
+  }
+
+  var flowStateMap = new WeakMap();
+  var flowIdCounter = 0;
+
+  function renderFlowCard(card, info, stateObj) {
+    var flow = buildCombinedFlow(info.toolKeys);
+    var phase = info.phase;
+    var allLines = flow.steps.slice();
+    var activeIdx = allLines.length;
+
+    if (phase === 'running') {
+      var visibleCount = Math.max(1, Math.min(allLines.length, stateObj.animStep));
+      allLines = allLines.slice(0, visibleCount);
+      activeIdx = allLines.length - 1;
+    } else if (phase === 'failed') {
+      allLines.push(flow.failed);
+      activeIdx = allLines.length - 1;
+    } else if (phase === 'cancelled') {
+      allLines.push('Processing cancelled');
+      activeIdx = allLines.length - 1;
+    } else {
+      allLines.push(flow.done);
+      activeIdx = allLines.length - 1;
+    }
+
+    var collapsed = !!stateObj.collapsed;
+    card.className = 'arkib-flow-card' +
+      (phase === 'running' ? ' is-running' : '') +
+      (collapsed ? ' is-collapsed' : '');
+
+    var durHtml = phase === 'running'
+      ? '<span class="arkib-flow-dur">Working…</span>'
+      : (info.duration ? '<span class="arkib-flow-dur">' + info.duration.replace(/[<>&]/g, '') + '</span>' : '');
+
+    var stepsHtml = allLines.map(function (line, idx) {
+      var isLast = idx === activeIdx;
+      var cls = 'arkib-flow-step';
+      if (isLast) cls += (phase === 'failed' ? ' is-failed' : ' is-active');
+      var safe = String(line).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      return '<div class="' + cls + '">' + safe + '</div>';
+    }).join('');
+
+    card.innerHTML =
+      '<button type="button" class="arkib-flow-head" aria-expanded="' + (!collapsed) + '">' +
+      '<span class="arkib-flow-head-left">' +
+      '<span class="arkib-flow-spark">' + SPARK_SVG + '</span>' +
+      '<span>Processing steps</span>' +
+      '<span class="arkib-flow-chev">' + CHEV_SVG + '</span>' +
+      '</span>' +
+      durHtml +
+      '</button>' +
+      '<div class="arkib-flow-steps">' + stepsHtml + '</div>';
+
+    var headBtn = card.querySelector('.arkib-flow-head');
+    if (headBtn) {
+      headBtn.onclick = function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        stateObj.collapsed = !stateObj.collapsed;
+        renderFlowCard(card, info, stateObj);
+      };
+    }
+  }
+
+  function syncTargetElement(targetEl, toolKeys, rawText) {
+    if (!targetEl || !targetEl.parentNode) return;
+    if (!toolKeys.length) return;
+    var parsed = detectPhaseAndDuration(rawText);
+    var info = { toolKeys: toolKeys, phase: parsed.phase, duration: parsed.duration };
+    var sig = toolKeys.join(',') + '|' + info.phase + '|' + info.duration;
+
+    var st = flowStateMap.get(targetEl);
+    if (!st) {
+      flowIdCounter += 1;
+      var card = document.createElement('div');
+      card.setAttribute('data-arkib-flow-card', String(flowIdCounter));
+      st = {
+        id: String(flowIdCounter),
+        card: card,
+        collapsed: false,
+        animStep: 1,
+        timer: null,
+        lastSig: '',
+        info: info
+      };
+      flowStateMap.set(targetEl, st);
+      targetEl.classList.add('arkib-raw-tool-hidden');
+      targetEl.setAttribute('data-arkib-flow-bound', st.id);
+      targetEl.parentNode.insertBefore(card, targetEl);
+    } else {
+      if (!targetEl.classList.contains('arkib-raw-tool-hidden')) {
+        targetEl.classList.add('arkib-raw-tool-hidden');
+      }
+      if (st.card.parentNode !== targetEl.parentNode || st.card.nextSibling !== targetEl) {
+        targetEl.parentNode.insertBefore(st.card, targetEl);
+      }
+    }
+
+    st.info = info;
+
+    if (info.phase === 'running') {
+      if (!st.timer) {
+        var maxSteps = buildCombinedFlow(toolKeys).steps.length;
+        st.timer = setInterval(function () {
+          if (!document.body.contains(targetEl) || st.info.phase !== 'running') {
+            clearInterval(st.timer);
+            st.timer = null;
+            return;
+          }
+          if (st.animStep < maxSteps) {
+            st.animStep += 1;
+            renderFlowCard(st.card, st.info, st);
+          }
+        }, 550);
+      }
+    } else if (st.timer) {
+      clearInterval(st.timer);
+      st.timer = null;
+    }
+
+    if (st.lastSig !== sig) {
+      st.lastSig = sig;
+      renderFlowCard(st.card, info, st);
+    }
+  }
+
+  function scanPipelineFlows() {
+    var root = document.getElementById('root');
+    if (!root) return;
+
+    // 1. Clean up orphaned flow cards whose bound React target was unmounted
+    root.querySelectorAll('[data-arkib-flow-card]').forEach(function (card) {
+      var id = card.getAttribute('data-arkib-flow-card');
+      if (!root.querySelector('[data-arkib-flow-bound="' + id + '"]')) {
+        card.remove();
+      }
+    });
+
+    // 2. Enhance grouped multi-tool folds ([data-fold-root])
+    var handledCalls = new WeakSet();
+    root.querySelectorAll('[data-fold-root]').forEach(function (foldEl) {
+      if (foldEl.closest('#rf-admin-stage') || foldEl.closest('#ac-drawer')) return;
+      var childCalls = foldEl.querySelectorAll('[data-testid="tool-call"]');
+      var combinedText = foldEl.textContent || '';
+      childCalls.forEach(function (c) { handledCalls.add(c); });
+      var keys = extractToolKeysFromText(combinedText);
+      if (keys.length) {
+        syncTargetElement(foldEl, keys, combinedText);
+      }
+    });
+
+    // 3. Enhance standalone tool calls ([data-testid="tool-call"])
+    root.querySelectorAll('[data-testid="tool-call"]').forEach(function (callEl) {
+      if (handledCalls.has(callEl)) return;
+      if (callEl.closest('#rf-admin-stage') || callEl.closest('#ac-drawer') || callEl.closest('[data-fold-root]')) return;
+      var txt = callEl.textContent || '';
+      var keys = extractToolKeysFromText(txt);
+      if (keys.length) {
+        syncTargetElement(callEl, keys, txt);
+      }
+    });
+  }
+
+  var rafPending = false;
+  function scheduleScan() {
+    if (rafPending) return;
+    rafPending = true;
+    requestAnimationFrame(function () {
+      rafPending = false;
+      scanPipelineFlows();
+    });
+  }
+
+  var flowObs = new MutationObserver(scheduleScan);
+  flowObs.observe(document.documentElement, { childList: true, subtree: true, characterData: true });
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', scheduleScan);
+  } else {
+    scheduleScan();
+  }
+})();
