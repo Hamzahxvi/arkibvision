@@ -6170,6 +6170,66 @@
       '</section>';
 
     // 2. Interactive Image Comparator (Split Slider | Side-by-Side)
+    function parseDimsPair(str) {
+      var m = String(str || '').match(/(\d+)\s*[x×]\s*(\d+)/i);
+      return m ? [parseInt(m[1], 10), parseInt(m[2], 10)] : null;
+    }
+
+    function formatCompareLabel(rawLabel, isBefore, dataObj) {
+      var raw = String(rawLabel || '').trim();
+      var fid = (dataObj && dataObj.format_fidelity) || {};
+      var bDims = parseDimsPair(fid.before_dimensions);
+      var aDims = parseDimsPair(fid.after_dimensions);
+      var dimsStr = isBefore
+        ? (bDims ? bDims[0] + '×' + bDims[1] : '')
+        : (aDims ? aDims[0] + '×' + aDims[1] : '');
+
+      var lower = raw.toLowerCase();
+      var stripped = raw
+        .replace(/^(Original|Latest|Before|After)\s*[·:\-–]\s*/i, '')
+        .replace(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}__+/i, '')
+        .replace(/^clipboard_\d+_/i, '')
+        .replace(/_enhanced_[0-9a-f]{4,12}/gi, '')
+        .replace(/\.[a-z0-9]{2,5}$/i, '')
+        .replace(/[_\-]+/g, ' ')
+        .trim();
+
+      var isGenericName = !stripped || /^(image|img|photo|upload|file|clipboard|scan|temp|output|\d+)$/i.test(stripped);
+      var isEnhancedFile = /enhanced|upscale|deyellow|denoise|jawi_ink|restore/i.test(lower);
+
+      var scaleLabel = '';
+      if (/upscale[_\s-]*4x|4x/i.test(lower)) scaleLabel = 'AI Super-Resolution (4×)';
+      else if (/upscale[_\s-]*2x|2x/i.test(lower)) scaleLabel = 'AI Super-Resolution (2×)';
+      else if (/deyellow/i.test(lower)) scaleLabel = 'De-Yellow & Color Restoration';
+      else if (/jawi[_\s-]*ink/i.test(lower)) scaleLabel = 'Jawi Ink Contrast Boost';
+      else if (/denoise/i.test(lower)) scaleLabel = 'Denoise & Sharpen';
+      else if (!isBefore && bDims && aDims && bDims[0] > 0) {
+        var ratio = aDims[0] / bDims[0];
+        if (ratio >= 3.5) scaleLabel = 'AI Super-Resolution (4×)';
+        else if (ratio >= 1.75) scaleLabel = 'AI Super-Resolution (2×)';
+      } else if (isBefore && isEnhancedFile && bDims && aDims && bDims[0] > 0) {
+        var invRatio = aDims[0] / bDims[0];
+        if (invRatio >= 1.75 && invRatio <= 2.3) scaleLabel = 'AI Super-Resolution (2×)';
+      }
+
+      if (scaleLabel) {
+        return dimsStr ? (scaleLabel + ' · ' + dimsStr) : scaleLabel;
+      }
+      if (isBefore) {
+        if (isEnhancedFile) return 'Enhanced Version A' + (dimsStr ? ' · ' + dimsStr : '');
+        if (!isGenericName) return 'Original · ' + stripped;
+        return 'Original Image' + (dimsStr ? ' · ' + dimsStr : '');
+      }
+      if (isEnhancedFile) {
+        return 'Enhanced Archival Image' + (dimsStr ? ' · ' + dimsStr : '');
+      }
+      if (!isGenericName) return 'Latest · ' + stripped;
+      return 'Latest Version' + (dimsStr ? ' · ' + dimsStr : '');
+    }
+
+    var beforeFriendly = formatCompareLabel(d.before_label, true, d);
+    var afterFriendly = formatCompareLabel(d.after_label, false, d);
+
     var imageStageHtml = '';
     if (hasImages) {
       var bUrl = apiUrl(d.before_image_url);
@@ -6178,20 +6238,20 @@
       if (ac.compareView === 'side') {
         stageInner =
           '<div class="ac-diff-pair">' +
-          '<div class="ac-diff-pane"><div class="ac-diff-pane-lbl">' + esc(d.before_label || 'Before · Original') + '</div><img class="ac-cmp-img" src="' + esc(bUrl) + '" alt="Before"/></div>' +
-          '<div class="ac-diff-pane"><div class="ac-diff-pane-lbl">' + esc(d.after_label || 'After · Latest') + '</div><img class="ac-cmp-img" src="' + esc(aUrl) + '" alt="After"/></div>' +
+          '<div class="ac-diff-pane"><div class="ac-diff-pane-lbl" title="' + esc(beforeFriendly) + '">' + esc(beforeFriendly) + '</div><img class="ac-cmp-img" src="' + esc(bUrl) + '" alt="' + esc(beforeFriendly) + '"/></div>' +
+          '<div class="ac-diff-pane"><div class="ac-diff-pane-lbl" title="' + esc(afterFriendly) + '">' + esc(afterFriendly) + '</div><img class="ac-cmp-img" src="' + esc(aUrl) + '" alt="' + esc(afterFriendly) + '"/></div>' +
           '</div>';
       } else {
         stageInner =
           '<div class="ac-curtain-stage" id="ac-curtain-stage">' +
-          '<img class="ac-curtain-img" src="' + esc(aUrl) + '" alt="After"/>' +
+          '<img class="ac-curtain-img" src="' + esc(aUrl) + '" alt="' + esc(afterFriendly) + '"/>' +
           '<div class="ac-curtain-before" id="ac-curtain-before" style="clip-path:inset(0 ' + (100 - ac.compareSliderPct) + '% 0 0)">' +
-          '<img class="ac-curtain-img" src="' + esc(bUrl) + '" alt="Before"/>' +
+          '<img class="ac-curtain-img" src="' + esc(bUrl) + '" alt="' + esc(beforeFriendly) + '"/>' +
           '</div>' +
           '<div class="ac-curtain-line" id="ac-curtain-line" style="left:' + ac.compareSliderPct + '%"><span class="ac-curtain-knob">' + AC_ICONS.splitHandle + '</span></div>' +
-          '<span class="ac-corner-tag ac-tag-l">Before</span><span class="ac-corner-tag ac-tag-r">After</span>' +
+          '<span class="ac-corner-tag ac-tag-l">' + esc(beforeFriendly.split(' · ')[0]) + '</span><span class="ac-corner-tag ac-tag-r">' + esc(afterFriendly.split(' · ')[0]) + '</span>' +
           '</div>' +
-          '<div class="ac-slider-bar"><span>Before</span><input type="range" class="ac-slim-range" id="ac-curtain-range" min="0" max="100" value="' + ac.compareSliderPct + '"/><span>After</span></div>';
+          '<div class="ac-slider-bar"><span>' + esc(beforeFriendly.split(' · ')[0]) + '</span><input type="range" class="ac-slim-range" id="ac-curtain-range" min="0" max="100" value="' + ac.compareSliderPct + '"/><span>' + esc(afterFriendly.split(' · ')[0]) + '</span></div>';
       }
 
       imageStageHtml =
@@ -6206,7 +6266,7 @@
     // 3. Conservation & Integrity Metrics (Before -> After)
     var consHtml = consRows.length ? (
       '<section class="ac-section"><div class="ac-section-head"><span class="ac-section-label">' + AC_ICONS.shield + '<span>Conservation &amp; Integrity Metrics (Before → After)</span></span></div>' +
-      '<div style="overflow-x:auto"><table class="ac-cmp-table"><thead><tr><th>Metric</th><th>Before</th><th>After</th><th>Delta</th><th>Status</th></tr></thead><tbody>' +
+      '<div style="overflow-x:auto"><table class="ac-cmp-table"><thead><tr><th>Metric</th><th>' + esc(beforeFriendly.split(' · ')[0]) + '</th><th>' + esc(afterFriendly.split(' · ')[0]) + '</th><th>Delta</th><th>Status</th></tr></thead><tbody>' +
       consRows.map(function (r) {
         return '<tr><td><strong>' + esc(r.metric) + '</strong></td><td>' + esc(r.before) + '</td><td>' + esc(r.after) + '</td><td>' + esc(r.delta) + '</td><td>' + statusPill(r.status) + '</td></tr>';
       }).join('') +
@@ -6791,7 +6851,15 @@
     VERIFIED_INTACT: 'Verified Intact',
     CRITICAL_OVERLOAD: 'Critical System Load',
     HUMAN_VERIFIED: 'Human Verified',
-    PENDING_APPROVAL: 'Pending Approval'
+    PENDING_APPROVAL: 'Pending Approval',
+    ARCHIVAL_HIGH: 'Archival High',
+    ARCHIVAL_STANDARD: 'Archival Standard',
+    WEB_MEDIUM: 'Standard Resolution',
+    LOW_RES: 'Low Resolution',
+    LOW_READABILITY: 'Low Readability',
+    MODERATE_READABILITY: 'Moderate Readability',
+    HIGH_READABILITY: 'High Readability',
+    EXCELLENT_READABILITY: 'Excellent Readability'
   };
 
   var TOKEN_KEYS_REGEX = new RegExp(
@@ -6823,8 +6891,14 @@
         if (/^(arkib|rojakface)_/i.test(match)) return humanizeToolLabel(match);
         return match;
       })
+      .replace(/\bMean Luminance\b/g, 'Brightness')
+      .replace(/\bContrast StdDev\b/g, 'Contrast')
+      .replace(/\bSharpness Index\b/g, 'Sharpness')
       .replace(/\((FAIR|GOOD|POOR|EXCELLENT|MODERATE)\)/g, function (_, w) {
         return '(' + w.charAt(0) + w.slice(1).toLowerCase() + ')';
+      })
+      .replace(/(,\s*)(FAIR|GOOD|POOR|EXCELLENT|MODERATE)\b/g, function (_, sep, w) {
+        return sep + w.charAt(0) + w.slice(1).toLowerCase();
       });
   }
 
@@ -7305,7 +7379,8 @@
       }
     });
 
-    var containers = root.querySelectorAll('.markdown p, .markdown li, .prose p, .prose li');
+    var containers = root.querySelectorAll('.markdown p, .markdown li, .markdown td, .markdown th, .prose p, .prose li');
+    var fastCheckRe = /_|Mean Luminance|Contrast StdDev|Sharpness Index|\b(FAIR|GOOD|POOR|EXCELLENT|MODERATE)\b/;
     containers.forEach(function (el) {
       if (el.closest('#rf-admin-stage') || el.closest('#ac-drawer') || el.closest('.a2ui-surface') || el.closest('.arkib-flow-card')) return;
       var walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, null);
@@ -7313,13 +7388,16 @@
       while ((node = walker.nextNode())) {
         if (node.parentElement && node.parentElement.closest('pre')) continue;
         var val = node.nodeValue || '';
-        if (!val || val.indexOf('_') === -1 && !/\b(NOT_IN_DATABASE|NO_FACE_DETECTED|VERIFIED_INTACT|CRITICAL_OVERLOAD)\b/.test(val)) continue;
+        if (!val || !fastCheckRe.test(val)) continue;
         var next = replaceInternalTokens(val);
         if (next !== val) {
           node.nodeValue = next;
         }
       }
     });
+
+    // Auto-convert Before/After nested bullet lists into a clean Comparison Table
+    upgradeBeforeAfterListsToTables(root);
 
     // Also render any explicit fenced ```a2ui JSON blocks emitted by the agent
     root.querySelectorAll('pre code.language-a2ui:not([data-a2ui-parsed="1"])').forEach(function (codeEl) {
@@ -7337,6 +7415,83 @@
           renderA2UISurface(host, parsedSpec);
         }
       } catch (_) {}
+    });
+  }
+
+  function parseNestedMetricList(liEl) {
+    var rows = [];
+    var subLis = liEl.querySelectorAll(':scope > ul > li, :scope > ol > li');
+    if (subLis.length) {
+      subLis.forEach(function (sub) {
+        var txt = replaceInternalTokens((sub.textContent || '').trim());
+        var idx = txt.indexOf(':');
+        if (idx > 0 && idx < 40) {
+          rows.push([txt.slice(0, idx).trim(), txt.slice(idx + 1).trim()]);
+        } else if (txt) {
+          rows.push(['Detail', txt]);
+        }
+      });
+    } else {
+      var full = replaceInternalTokens((liEl.textContent || '').trim());
+      var firstColon = full.indexOf(':');
+      var body = firstColon !== -1 ? full.slice(firstColon + 1).trim() : full;
+      if (body) rows.push(['Summary', body]);
+    }
+    return rows;
+  }
+
+  function upgradeBeforeAfterListsToTables(root) {
+    root.querySelectorAll('.agent-turn .markdown.prose.message-content').forEach(function (md) {
+      if (md.closest('#rf-admin-stage') || md.closest('#ac-drawer')) return;
+      if (md.classList.contains('result-streaming') || md.classList.contains('submitting')) return;
+
+      md.querySelectorAll(':scope > ul:not([data-a2ui-cmp-done="1"])').forEach(function (ul) {
+        var topItems = Array.prototype.slice.call(ul.querySelectorAll(':scope > li'));
+        if (topItems.length !== 2) return;
+        var h0 = (topItems[0].childNodes[0] ? topItems[0].textContent : '').trim().split('\n')[0];
+        var h1 = (topItems[1].childNodes[0] ? topItems[1].textContent : '').trim().split('\n')[0];
+        var isBefore = /^(before|sebelum)\b/i.test(h0);
+        var isAfter = /^(after|selepas|setelah)\b/i.test(h1);
+        if (!isBefore || !isAfter) return;
+
+        var bRows = parseNestedMetricList(topItems[0]);
+        var aRows = parseNestedMetricList(topItems[1]);
+        if (!bRows.length || !aRows.length) return;
+
+        var order = [];
+        var bMap = {};
+        var aMap = {};
+        bRows.forEach(function (r) {
+          var k = r[0];
+          if (!bMap[k]) order.push(k);
+          bMap[k] = r[1];
+        });
+        aRows.forEach(function (r) {
+          var k = r[0];
+          if (!bMap[k] && !aMap[k]) order.push(k);
+          aMap[k] = r[1];
+        });
+        if (!order.length) return;
+
+        var beforeCol = /^sebelum/i.test(h0) ? 'Sebelum' : 'Before';
+        var afterCol = /^(selepas|setelah)/i.test(h1) ? 'Selepas' : 'After';
+
+        ul.setAttribute('data-a2ui-cmp-done', '1');
+        ul.classList.add('arkib-raw-tool-hidden');
+
+        var wrap = document.createElement('div');
+        wrap.className = 'a2ui-cmp-table-wrap';
+        wrap.setAttribute('data-a2ui-cmp-table', '1');
+        wrap.innerHTML =
+          '<table class="a2ui-cmp-table"><thead><tr>' +
+          '<th>Metric</th><th>' + escHtml(beforeCol) + '</th><th>' + escHtml(afterCol) + '</th>' +
+          '</tr></thead><tbody>' +
+          order.map(function (k) {
+            return '<tr><td>' + escHtml(k) + '</td><td>' + escHtml(bMap[k] || '—') + '</td><td>' + escHtml(aMap[k] || '—') + '</td></tr>';
+          }).join('') +
+          '</tbody></table>';
+        if (ul.parentNode) ul.parentNode.insertBefore(wrap, ul);
+      });
     });
   }
 
@@ -7735,9 +7890,19 @@
         var cleanName = '';
         try { cleanName = decodeURIComponent(src.split('?')[0].split('/').pop() || ''); } catch (_) {}
         var isEnh = /enhanced|conservation/i.test(src);
+        var prettyBase = cleanName
+          .replace(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}__+/i, '')
+          .replace(/^clipboard_\d+_/i, '')
+          .replace(/_enhanced_[0-9a-f]{4,12}/gi, '')
+          .replace(/\.[a-z0-9]{2,5}$/i, '')
+          .replace(/[_\-]+/g, ' ')
+          .trim();
+        var isGenericBase = !prettyBase || /^(image|img|photo|upload|file|clipboard|scan|temp|output|\d+)$/i.test(prettyBase);
         items.push({
           url: src,
-          name: isEnh ? ('Enhanced Archival Image' + (cleanName ? ' — ' + cleanName : '')) : (img.alt || cleanName || 'Archival Image'),
+          name: isEnh
+            ? (isGenericBase ? 'Enhanced Archival Image' : ('Enhanced · ' + prettyBase))
+            : (img.alt && !/enhanced archival image/i.test(img.alt) ? img.alt : (isGenericBase ? 'Archival Image' : prettyBase)),
           ext: (cleanName.split('.').pop() || 'PNG').toUpperCase().slice(0, 4),
           isImage: true
         });

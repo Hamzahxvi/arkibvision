@@ -3721,12 +3721,14 @@ a[href*="#arkib-canvas:"]:hover .ac-cc-open {
   min-width: 0;
 }
 #ac-drawer .ac-diff-pane-lbl {
-  font-family: var(--ac-font-mono);
-  font-size: 0.66rem;
+  font-family: inherit;
+  font-size: 0.78rem;
   font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--ac-text-muted);
+  letter-spacing: -0.005em;
+  color: var(--ac-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 #ac-drawer .ac-diff-pane-body {
   font-size: 0.84rem;
@@ -5143,6 +5145,62 @@ html:not(.dark) .a2ui-file-btn {
 }
 html:not(.dark) .a2ui-file-btn:hover {
   background: #e2e8f0;
+  color: #0f172a;
+}
+
+/* Auto-formatted Before vs. After Comparison Table inside AI Reply Box */
+.a2ui-cmp-table-wrap {
+  margin: 10px 0 8px;
+  overflow-x: auto;
+  border-radius: 8px;
+  border: 1px solid rgba(148, 163, 184, 0.18);
+}
+html:not(.dark) .a2ui-cmp-table-wrap {
+  border-color: rgba(15, 23, 42, 0.12);
+}
+.a2ui-cmp-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.84rem;
+  line-height: 1.48;
+  margin: 0 !important;
+  border: none !important;
+}
+.a2ui-cmp-table th {
+  text-align: left;
+  padding: 9px 12px;
+  font-size: 0.74rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #94a3b8;
+  background: rgba(148, 163, 184, 0.08);
+  border-bottom: 1px solid rgba(148, 163, 184, 0.18);
+}
+html:not(.dark) .a2ui-cmp-table th {
+  color: #475569;
+  background: rgba(15, 23, 42, 0.04);
+  border-bottom-color: rgba(15, 23, 42, 0.12);
+}
+.a2ui-cmp-table td {
+  padding: 8px 12px;
+  color: #e2e8f0;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.11);
+  vertical-align: top;
+}
+html:not(.dark) .a2ui-cmp-table td {
+  color: #0f172a;
+  border-bottom-color: rgba(15, 23, 42, 0.08);
+}
+.a2ui-cmp-table tr:last-child td {
+  border-bottom: none;
+}
+.a2ui-cmp-table td:first-child {
+  font-weight: 600;
+  color: #f8fafc;
+  white-space: nowrap;
+}
+html:not(.dark) .a2ui-cmp-table td:first-child {
   color: #0f172a;
 }
 
