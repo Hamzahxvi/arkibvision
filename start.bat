@@ -59,12 +59,28 @@ powershell -NoProfile -Command ^
   "}"
 
 REM 4. Ensure LibreChat (port 3080) is running
+REM On Windows Docker Desktop, LibreChat's existing Linux volumes are owned by root (0:0);
+REM setting UID=0 / GID=0 silences Compose warnings while preserving volume write permissions.
+if not defined UID set "UID=0"
+if not defined GID set "GID=0"
+set "DOCKER_DESKTOP_EXE=%ProgramFiles%\Docker\Docker\Docker Desktop.exe"
 powershell -NoProfile -Command "try { $c = New-Object System.Net.Sockets.TcpClient('127.0.0.1', 3080); $c.Close(); exit 0 } catch { exit 1 }"
 if errorlevel 1 (
     if exist "%LIBRECHAT_DIR%\docker-compose.yml" (
+        call :ensure_docker
+        if errorlevel 1 (
+            pause
+            exit /b 1
+        )
         echo Starting LibreChat ^(port 3080^)...
         pushd "%LIBRECHAT_DIR%"
         docker compose up -d
+        if errorlevel 1 (
+            popd
+            echo [ERROR] Failed to start LibreChat via docker compose.
+            pause
+            exit /b 1
+        )
         popd
     ) else (
         echo [WARNING] LibreChat not running on port 3080 and "%LIBRECHAT_DIR%\docker-compose.yml" not found.
@@ -78,10 +94,35 @@ echo Waiting for LibreChat to become ready...
 powershell -NoProfile -Command ^
   "$ready = $false;" ^
   "for ($i = 0; $i -lt 60; $i++) {" ^
-  "  try { $c = New-Object System.Net.Sockets.TcpClient('127.0.0.1', 3080); $c.Close(); $ready = $true; break } catch {}" ^
+  "  try { $r = Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:3080/' -TimeoutSec 2; if ($r.StatusCode -ge 200 -and $r.StatusCode -lt 500) { $ready = $true; break } } catch {}" ^
   "  Start-Sleep -Seconds 1" ^
   "}" ^
   "if ($ready) { Start-Process 'http://localhost:3080' } else { Write-Host '[ERROR] LibreChat did not respond on port 3080 within 60s.' }"
 
 echo Done. Use stop.bat to close ArkibVision MCP.
+exit /b 0
+
+:ensure_docker
+docker info >nul 2>nul
+if not errorlevel 1 exit /b 0
+if not exist "%DOCKER_DESKTOP_EXE%" (
+    echo [ERROR] Docker Engine is not running and Docker Desktop was not found at "%DOCKER_DESKTOP_EXE%".
+    echo Please start Docker Desktop manually and re-run start.bat.
+    exit /b 1
+)
+echo Docker Engine is not running. Starting Docker Desktop...
+powershell -NoProfile -Command "if (-not (Get-Process -Name 'Docker Desktop' -ErrorAction SilentlyContinue)) { Start-Process -FilePath 'explorer.exe' -ArgumentList ('\"' + $env:DOCKER_DESKTOP_EXE + '\"') }"
+echo Waiting for Docker Engine to become ready ^(up to 90s^)...
+powershell -NoProfile -Command ^
+  "$ok = $false;" ^
+  "for ($i = 0; $i -lt 45; $i++) {" ^
+  "  docker info *>$null; if ($LASTEXITCODE -eq 0) { $ok = $true; break }" ^
+  "  Start-Sleep -Seconds 2" ^
+  "}" ^
+  "if (-not $ok) { exit 1 }"
+if errorlevel 1 (
+    echo [ERROR] Docker Engine did not become ready within 90s.
+    echo Please wait until Docker Desktop shows "Engine running", then re-run start.bat.
+    exit /b 1
+)
 exit /b 0
