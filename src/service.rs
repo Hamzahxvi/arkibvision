@@ -699,15 +699,47 @@ impl ArkibService {
             .and_then(Value::as_str)
             .unwrap_or("Unknown");
 
+        let encode_url_seg = |seg: &str| -> String {
+            let mut out = String::with_capacity(seg.len());
+            for b in seg.as_bytes() {
+                match b {
+                    b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                        out.push(*b as char);
+                    }
+                    _ => {
+                        out.push_str(&format!("%{:02X}", b));
+                    }
+                }
+            }
+            out
+        };
+
+        let images_dir = self.cfg.profile_dir.join(&slug).join("images");
+        let port = self.cfg.port;
         let mut images = Vec::new();
         if let Some(arr) = profile.get("images").and_then(Value::as_array) {
             for item in arr {
-                let Some(url) = item.get("url").and_then(Value::as_str) else {
-                    continue;
+                let raw_name = item
+                    .get("profile_path")
+                    .or_else(|| item.get("filename"))
+                    .and_then(Value::as_str)
+                    .and_then(|s| Path::new(s).file_name())
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                let url = if !raw_name.is_empty() && images_dir.join(&raw_name).is_file() {
+                    format!(
+                        "http://localhost:{port}/media/profile-images/{}/{}",
+                        encode_url_seg(&slug),
+                        encode_url_seg(&raw_name)
+                    )
+                } else {
+                    match item.get("url").and_then(Value::as_str) {
+                        Some(u) if !u.is_empty() => u.to_string(),
+                        _ => continue,
+                    }
                 };
-                if url.is_empty() {
-                    continue;
-                }
                 let pick = |key: &str, fallback: &str| -> String {
                     item.get(key)
                         .and_then(Value::as_str)
@@ -1702,8 +1734,9 @@ impl ArkibService {
                 {
                     let enh_path = self
                         .cfg
-                        .librechat_dir
-                        .join("images")
+                        .project_root
+                        .join("data")
+                        .join("processed")
                         .join("enhanced")
                         .join(&out_name);
                     if let (Ok(b_bytes), Ok(a_bytes)) = (fs::read(&resolved), fs::read(&enh_path)) {
@@ -1711,7 +1744,15 @@ impl ArkibService {
                             .file_name()
                             .and_then(|s| s.to_str())
                             .unwrap_or("original.jpg");
-                        let title = format!("Conservation Enhancement · {b_name}");
+                        let scale_f = res.get("scale_factor").and_then(Value::as_u64).unwrap_or(1);
+                        let title = match (mode.trim().to_ascii_lowercase().as_str(), scale_f) {
+                            (_, 4) => "AI Super-Resolution (4×) Comparison".to_string(),
+                            (_, 2) => "AI Super-Resolution (2×) Comparison".to_string(),
+                            ("deyellow_restore", _) => "De-Yellow & Color Restoration".to_string(),
+                            ("jawi_ink_contrast", _) => "Jawi Ink Contrast Boost".to_string(),
+                            ("denoise_sharpen", _) => "Denoise & Sharpen Restoration".to_string(),
+                            _ => "Archival Image Enhancement Comparison".to_string(),
+                        };
                         if let Ok((sid, _)) = crate::compare::build_file_comparison_session(
                             &self.cfg, &title, b_name, &b_bytes, &out_name, &a_bytes,
                         ) && let Some(obj) = res.as_object_mut()
@@ -1724,7 +1765,7 @@ impl ArkibService {
                             obj.insert(
                                 "display_instruction".into(),
                                 Value::String(format!(
-                                    "Display the enhanced image with ![Enhanced archival image](enhanced_image_url), summarize the Before vs After metrics, and include this clickable card on its own line: {link}"
+                                    "Display BOTH Before and After images using ![Before · Original](original_image_url) and ![After · Enhanced](enhanced_image_url), present the Before vs After metrics in a clean Markdown table (| Metric | Before | After |) with readable labels (no raw constants), and include this clickable card on its own line: {link}"
                                 )),
                             );
                         }

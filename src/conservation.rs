@@ -852,8 +852,15 @@ pub fn enhance_archival_image(
     let after_stats = compute_pixel_stats(&enhanced_dyn);
     let after_quality = quality_scores_from_stats(&after_stats);
 
-    let out_dir = cfg.librechat_dir.join("images").join("enhanced");
-    fs::create_dir_all(&out_dir).map_err(|e| format!("Create enhanced dir failed: {e}"))?;
+    let local_out_dir = cfg
+        .project_root
+        .join("data")
+        .join("processed")
+        .join("enhanced");
+    fs::create_dir_all(&local_out_dir).map_err(|e| format!("Create enhanced dir failed: {e}"))?;
+    let lc_out_dir = cfg.librechat_dir.join("images").join("enhanced");
+    let _ = fs::create_dir_all(&lc_out_dir);
+
     let stem = profile_slug(
         image_path
             .file_stem()
@@ -861,13 +868,23 @@ pub fn enhance_archival_image(
             .unwrap_or("image"),
     );
     let short = &Uuid::new_v4().simple().to_string()[..6];
-    let out_name = format!(
-        "{}_enhanced_{short}.jpg",
-        if stem.is_empty() { "image" } else { &stem }
-    );
-    let out_path = out_dir.join(&out_name);
+    let safe_stem = if stem.is_empty() { "image" } else { &stem };
+    let before_name = format!("{safe_stem}_before_{short}.jpg");
+    let out_name = format!("{safe_stem}_enhanced_{short}.jpg");
+
+    let before_jpeg = encode_jpeg(&orig, 90)?;
+    fs::write(local_out_dir.join(&before_name), &before_jpeg)
+        .map_err(|e| format!("Save original preview failed: {e}"))?;
+    let _ = fs::write(lc_out_dir.join(&before_name), &before_jpeg);
+
     let jpeg = encode_jpeg(&enhanced_dyn, 94)?;
-    fs::write(&out_path, jpeg).map_err(|e| format!("Save enhanced image failed: {e}"))?;
+    fs::write(local_out_dir.join(&out_name), &jpeg)
+        .map_err(|e| format!("Save enhanced image failed: {e}"))?;
+    let _ = fs::write(lc_out_dir.join(&out_name), &jpeg);
+
+    let port = cfg.port;
+    let orig_url = format!("http://localhost:{port}/media/enhanced/{before_name}");
+    let enh_url = format!("http://localhost:{port}/media/enhanced/{out_name}");
 
     Ok(json!({
         "status": "enhanced",
@@ -877,11 +894,13 @@ pub fn enhance_archival_image(
         "before_dimensions": format!("{before_w}x{before_h}"),
         "after_dimensions": format!("{after_w}x{after_h}"),
         "steps_applied": steps_applied,
+        "original_filename": before_name,
+        "original_image_url": orig_url,
         "enhanced_filename": out_name,
-        "enhanced_image_url": format!("{}/images/enhanced/{out_name}", cfg.librechat_url),
+        "enhanced_image_url": enh_url,
         "before_quality": before_quality,
         "after_quality": after_quality,
-        "display_instruction": "Display the enhanced image using ![Enhanced archival image](enhanced_image_url) and summarize the Before vs After resolution, engine, lighting, contrast, and readability improvements.",
+        "display_instruction": "Display BOTH Before and After images side-by-side using ![Before · Original](original_image_url) and ![After · Enhanced](enhanced_image_url), followed by a clean Markdown table (| Metric | Before | After |) using plain readable labels (no raw variable names).",
     }))
 }
 

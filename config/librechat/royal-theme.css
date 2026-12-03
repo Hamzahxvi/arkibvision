@@ -123,10 +123,10 @@ html.dark {
   --surface-code-inline: 30 41 59 !important;
 }
 
-/* Royal Blue left navigation sidebar */
+/* Royal Blue left navigation sidebar (strictly excludes Arkib Canvas, Breadcrumbs, Lightbox & Admin Portal) */
 .bg-surface-sidebar,
-nav,
-aside,
+nav:not(.arkib-flow-crumbs):not(.arkib-portal *):not(#rf-admin-stage *):not(#ac-drawer *),
+aside:not(#ac-drawer):not(.rf-viewer-side):not(.arkib-portal *):not(#rf-admin-stage *),
 [aria-label="Controls"],
 [data-testid="nav"],
 .nav {
@@ -142,10 +142,10 @@ aside,
 
 .bg-surface-sidebar :is(a, button, span, div, p, h1, h2, h3, label),
 .bg-surface-sidebar svg,
-nav :is(a, button, span, div, p, h1, h2, h3, label),
-nav svg,
-aside :is(a, button, span, div, p, h1, h2, h3, label),
-aside svg {
+nav:not(.arkib-flow-crumbs):not(.arkib-portal *):not(#rf-admin-stage *):not(#ac-drawer *) :is(a, button, span, div, p, h1, h2, h3, label),
+nav:not(.arkib-flow-crumbs):not(.arkib-portal *):not(#rf-admin-stage *):not(#ac-drawer *) svg,
+aside:not(#ac-drawer):not(.rf-viewer-side):not(.arkib-portal *):not(#rf-admin-stage *) :is(a, button, span, div, p, h1, h2, h3, label),
+aside:not(#ac-drawer):not(.rf-viewer-side):not(.arkib-portal *):not(#rf-admin-stage *) svg {
   color: #ffffff !important;
 }
 
@@ -5202,6 +5202,85 @@ html:not(.dark) .a2ui-cmp-table td {
 }
 html:not(.dark) .a2ui-cmp-table td:first-child {
   color: #0f172a;
+}
+
+/* Side-by-Side Before vs. After Images Directly Inside Chat */
+.a2ui-ba-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin: 8px 0 12px;
+}
+@media (max-width: 640px) {
+  .a2ui-ba-grid { grid-template-columns: 1fr; }
+}
+.a2ui-ba-card {
+  border-radius: 10px;
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  background: #131c31;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+html:not(.dark) .a2ui-ba-card {
+  background: #f8fafc;
+  border-color: rgba(15, 23, 42, 0.12);
+}
+.a2ui-ba-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.14);
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: #e2e8f0;
+}
+html:not(.dark) .a2ui-ba-head {
+  border-bottom-color: rgba(15, 23, 42, 0.10);
+  color: #0f172a;
+}
+.a2ui-ba-tag {
+  font-size: 0.68rem;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.14);
+  color: #cbd5e1;
+}
+.a2ui-ba-tag.is-after {
+  background: rgba(16, 185, 129, 0.14);
+  color: #34d399;
+}
+html:not(.dark) .a2ui-ba-tag {
+  background: rgba(15, 23, 42, 0.06);
+  color: #475569;
+}
+html:not(.dark) .a2ui-ba-tag.is-after {
+  background: rgba(16, 185, 129, 0.12);
+  color: #047857;
+}
+.a2ui-ba-stage {
+  padding: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(2, 6, 23, 0.25);
+  min-height: 180px;
+}
+html:not(.dark) .a2ui-ba-stage {
+  background: rgba(15, 23, 42, 0.03);
+}
+.a2ui-ba-stage img {
+  max-width: 100%;
+  max-height: 300px;
+  width: auto;
+  height: auto;
+  border-radius: 6px;
+  cursor: pointer;
+  display: block;
+  object-fit: contain;
 }
 
 /* ─── Polished Executive Typography for LibreChat Assistant Replies ────────── */

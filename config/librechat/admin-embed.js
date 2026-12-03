@@ -872,11 +872,7 @@
         '<div class="rf-field arkib-field" style="margin-bottom:18px"><label class="arkib-label" for="rf-p">Password</label><input class="rf-input arkib-input" id="rf-p" type="password" placeholder="Enter password" autocomplete="current-password" required/></div>' +
         '<button type="submit" class="rf-btn rf-btn-primary" style="width:100%;height:40px">Sign in</button>' +
         '</form>' +
-        '<div class="rf-login-guest-sep"><span>or browse without signing in</span></div>' +
-        '<button type="button" class="rf-btn rf-btn-guest" id="rf-login-guest-btn" style="width:100%;height:40px;justify-content:center">' + RF_ICONS.eye + '<span>Open Guest Portal (Read-Only)</span></button>' +
         '</div></div>';
-      var guestJump = document.getElementById('rf-login-guest-btn');
-      if (guestJump) guestJump.addEventListener('click', function () { openGuest(); });
       var form = document.getElementById('rf-login-form');
       form.addEventListener('submit', async function (ev) {
         ev.preventDefault();
@@ -4671,13 +4667,8 @@
     } else if (adminBtn.previousElementSibling !== mcpBtn) {
       mcpBtn.insertAdjacentElement('afterend', adminBtn);
     }
-    var guestBtn = document.getElementById(GUEST_BTN_ID);
-    if (!guestBtn) {
-      guestBtn = createGuestButton();
-      adminBtn.insertAdjacentElement('afterend', guestBtn);
-    } else if (guestBtn.previousElementSibling !== adminBtn) {
-      adminBtn.insertAdjacentElement('afterend', guestBtn);
-    }
+    var oldGuestBtn = document.getElementById(GUEST_BTN_ID);
+    if (oldGuestBtn) oldGuestBtn.remove();
     if (state.open) positionStage();
   }
 
@@ -4734,8 +4725,6 @@
     var h = window.location.hash || '';
     if (h === '#arkib-admin' || h === '#rojakface-admin') {
       setTimeout(openAdmin, 450);
-    } else if (h === '#arkib-guest') {
-      setTimeout(openGuest, 450);
     }
   }
   handlePortalHash();
@@ -5986,7 +5975,7 @@
   }
 
   function mountCanvasButton() {
-    var anchorBtn = document.getElementById('rf-guest-rail-btn') || document.getElementById('rf-admin-rail-btn');
+    var anchorBtn = document.getElementById('rf-admin-rail-btn');
     if (!anchorBtn || !anchorBtn.parentElement) return;
     var existing = document.getElementById(RAIL_BTN_ID);
     if (existing) {
@@ -6881,6 +6870,15 @@
     }).join(' ');
   }
 
+  function matchCaseWord(src, replacement) {
+    if (!src) return replacement;
+    if (src === src.toUpperCase()) return replacement.toUpperCase();
+    if (src.charAt(0) === src.charAt(0).toUpperCase()) {
+      return replacement.charAt(0).toUpperCase() + replacement.slice(1);
+    }
+    return replacement;
+  }
+
   function replaceInternalTokens(rawText) {
     if (!rawText) return rawText;
     return String(rawText)
@@ -6894,6 +6892,10 @@
       .replace(/\bMean Luminance\b/g, 'Brightness')
       .replace(/\bContrast StdDev\b/g, 'Contrast')
       .replace(/\bSharpness Index\b/g, 'Sharpness')
+      .replace(/\b(arsip)\b/gi, function (m) { return matchCaseWord(m, 'arkib'); })
+      .replace(/\b(konservasi)\b/gi, function (m) { return matchCaseWord(m, 'pemuliharaan'); })
+      .replace(/\b(seputar)\b/gi, function (m) { return matchCaseWord(m, 'berkaitan'); })
+      .replace(/\b(setelah)\b/gi, function (m) { return matchCaseWord(m, 'selepas'); })
       .replace(/\((FAIR|GOOD|POOR|EXCELLENT|MODERATE)\)/g, function (_, w) {
         return '(' + w.charAt(0) + w.slice(1).toLowerCase() + ')';
       })
@@ -7003,21 +7005,63 @@
     };
   }
 
+  var KNOWN_PIPELINE_KEYS = Object.keys(PIPELINES).sort(function (a, b) {
+    return b.length - a.length;
+  });
+
   function extractToolKeysFromText(text) {
-    var found = [];
+    var hits = [];
     var seen = {};
     var str = String(text || '');
+    var lower = str.toLowerCase();
+
+    // 1. Match known PIPELINES keys longest-first (handles LibreChat DOM joining
+    //    `<span>Ran arkib_enhance_image</span><span>in arkib-tools</span>` into `arkib_enhance_imagein`)
+    KNOWN_PIPELINE_KEYS.forEach(function (k) {
+      var idx = lower.indexOf(k);
+      while (idx !== -1) {
+        var before = idx > 0 ? lower.charAt(idx - 1) : ' ';
+        var afterStr = lower.slice(idx + k.length);
+        var beforeOk = !/[a-z0-9_]/.test(before);
+        var afterOk = afterStr === '' || /^[^a-z0-9_]/.test(afterStr) || /^in(?:\s|$|[^a-z0-9_])/.test(afterStr);
+        if (beforeOk && afterOk) {
+          if (!seen[k]) {
+            seen[k] = true;
+            hits.push({ idx: idx, key: k });
+          }
+          break;
+        }
+        idx = lower.indexOf(k, idx + 1);
+      }
+    });
+
+    // 2. Fallback scan for any unknown/future `arkib_*` or `rojakface_*` tools
     var re = /\b((?:arkib|rojakface)_[a-z0-9_]+)\b/gi;
     var m;
     while ((m = re.exec(str)) !== null) {
       var k = m[1].toLowerCase();
-      if (!seen[k]) { seen[k] = true; found.push(k); }
+      // Strip glued "in" from LibreChat's "Ran <tool>in <server>" span concatenation
+      if (!PIPELINES[k] && /in$/.test(k)) {
+        var stripped = k.slice(0, -2);
+        var afterMatch = lower.slice(m.index + m[0].length);
+        if (PIPELINES[stripped] || /^\s+arkib-tools\b/.test(afterMatch)) {
+          k = stripped;
+        }
+      }
+      if (!seen[k]) {
+        seen[k] = true;
+        hits.push({ idx: m.index, key: k });
+      }
     }
+
+    hits.sort(function (a, b) { return a.idx - b.idx; });
+    var found = hits.map(function (h) { return h.key; });
+
     if (!found.length) {
       var generic = str.match(/\b(?:Ran|Running|Preparing|Calling|Failed)\s+([a-z][a-z0-9_-]{2,})/i);
       if (generic && generic[1] && generic[1].indexOf('_') !== -1) {
-        var gk = generic[1].toLowerCase();
-        if (!seen[gk]) found.push(gk);
+        var gk = generic[1].toLowerCase().replace(/in$/, '');
+        if (gk && !seen[gk]) found.push(gk);
       }
     }
     return found;
@@ -7380,7 +7424,7 @@
     });
 
     var containers = root.querySelectorAll('.markdown p, .markdown li, .markdown td, .markdown th, .prose p, .prose li');
-    var fastCheckRe = /_|Mean Luminance|Contrast StdDev|Sharpness Index|\b(FAIR|GOOD|POOR|EXCELLENT|MODERATE)\b/;
+    var fastCheckRe = /_|Mean Luminance|Contrast StdDev|Sharpness Index|\b(FAIR|GOOD|POOR|EXCELLENT|MODERATE)\b|\b(arsip|konservasi|seputar|setelah)\b/i;
     containers.forEach(function (el) {
       if (el.closest('#rf-admin-stage') || el.closest('#ac-drawer') || el.closest('.a2ui-surface') || el.closest('.arkib-flow-card')) return;
       var walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, null);
@@ -7395,6 +7439,9 @@
         }
       }
     });
+
+    // Auto-arrange Before & After image pairs side-by-side right inside chat
+    upgradeBeforeAfterImagesInChat(root);
 
     // Auto-convert Before/After nested bullet lists into a clean Comparison Table
     upgradeBeforeAfterListsToTables(root);
@@ -7438,6 +7485,108 @@
       if (body) rows.push(['Summary', body]);
     }
     return rows;
+  }
+
+  function openChatImageLightbox(url, title, subtitle) {
+    var v = document.createElement('div');
+    v.className = 'rf-viewer';
+    v.innerHTML =
+      '<div class="rf-viewer-dialog">' +
+      '<div class="rf-viewer-stage"><img src="' + escHtml(url) + '" alt="' + escHtml(title) + '"/></div>' +
+      '<aside class="rf-viewer-side">' +
+      '<div class="rf-viewer-head"><div><h3 class="rf-viewer-title">' + escHtml(title) + '</h3><div class="rf-viewer-sub">' + escHtml(subtitle || 'Archival Image') + '</div></div>' +
+      '<button type="button" class="rf-viewer-close" id="a2ui-ba-x" aria-label="Close">×</button></div>' +
+      '<div class="rf-viewer-body"><div class="rf-viewer-desc-box"><span class="rf-viewer-lbl">Source</span><p class="rf-viewer-desc">Generated by ArkibVision archival pipeline.</p></div></div>' +
+      '<div class="rf-viewer-foot"><a class="rf-viewer-link" href="' + escHtml(url) + '" download target="_blank" rel="noopener">Download Image</a><button type="button" class="rf-btn rf-btn-sm" id="a2ui-ba-c">Close</button></div>' +
+      '</aside></div>';
+    var closeFn = function () { v.remove(); };
+    v.onclick = function (e) { if (e.target === v) closeFn(); };
+    v.querySelector('#a2ui-ba-x').onclick = closeFn;
+    v.querySelector('#a2ui-ba-c').onclick = closeFn;
+    document.body.appendChild(v);
+  }
+
+  function upgradeBeforeAfterImagesInChat(root) {
+    root.querySelectorAll('.agent-turn .markdown.prose.message-content').forEach(function (md) {
+      if (md.closest('#rf-admin-stage') || md.closest('#ac-drawer')) return;
+      if (md.classList.contains('result-streaming') || md.classList.contains('submitting')) return;
+      if (md.querySelector('[data-a2ui-ba-grid="1"]')) return;
+
+      var imgs = Array.prototype.slice.call(md.querySelectorAll('img[src]')).filter(function (img) {
+        return !img.closest('.a2ui-ba-grid') && !img.getAttribute('data-a2ui-ba-done');
+      });
+      if (imgs.length < 2) return;
+
+      var beforeImg = null;
+      var afterImg = null;
+      imgs.forEach(function (img) {
+        var src = img.getAttribute('src') || '';
+        var alt = img.getAttribute('alt') || '';
+        if (!beforeImg && (/_before_/i.test(src) || /\b(before|sebelum|original|asal)\b/i.test(alt))) {
+          beforeImg = img;
+        } else if (!afterImg && (/_enhanced_/i.test(src) || /\b(after|selepas|setelah|enhanced|restored|upscaled|dipulih)\b/i.test(alt))) {
+          afterImg = img;
+        }
+      });
+      if (!beforeImg || !afterImg || beforeImg === afterImg) return;
+
+      var bSrc = beforeImg.getAttribute('src') || '';
+      var aSrc = afterImg.getAttribute('src') || '';
+      if (!bSrc || !aSrc || bSrc === aSrc) return;
+
+      var bAlt = replaceInternalTokens((beforeImg.getAttribute('alt') || '').trim());
+      var aAlt = replaceInternalTokens((afterImg.getAttribute('alt') || '').trim());
+      var isMalay = /\b(sebelum|selepas|asal|dipulih)\b/i.test(bAlt + ' ' + aAlt);
+      var bLabel = (bAlt && bAlt.length <= 42) ? bAlt : (isMalay ? 'Sebelum · Asal' : 'Before · Original');
+      var aLabel = (aAlt && aAlt.length <= 42) ? aAlt : (isMalay ? 'Selepas · Dipulih' : 'After · Enhanced');
+      var bTag = isMalay ? 'Asal' : 'Original';
+      var aTag = isMalay ? 'Dipulih' : 'Enhanced';
+
+      beforeImg.setAttribute('data-a2ui-ba-done', '1');
+      afterImg.setAttribute('data-a2ui-ba-done', '1');
+
+      function hideImgHost(img) {
+        var p = img.closest('p');
+        if (p && p.parentNode === md) {
+          var cloneTxt = (p.textContent || '').trim();
+          if (!cloneTxt || cloneTxt.length < 60) {
+            p.classList.add('arkib-raw-tool-hidden');
+            return p;
+          }
+        }
+        img.classList.add('arkib-raw-tool-hidden');
+        return img.closest('p') || img;
+      }
+
+      var bHost = hideImgHost(beforeImg);
+      hideImgHost(afterImg);
+
+      var grid = document.createElement('div');
+      grid.className = 'a2ui-ba-grid';
+      grid.setAttribute('data-a2ui-ba-grid', '1');
+      grid.innerHTML =
+        '<div class="a2ui-ba-card">' +
+        '<div class="a2ui-ba-head"><span>' + escHtml(bLabel) + '</span><span class="a2ui-ba-tag">' + escHtml(bTag) + '</span></div>' +
+        '<div class="a2ui-ba-stage"><img src="' + escHtml(bSrc) + '" alt="' + escHtml(bLabel) + '" data-ba-role="before"/></div>' +
+        '</div>' +
+        '<div class="a2ui-ba-card">' +
+        '<div class="a2ui-ba-head"><span>' + escHtml(aLabel) + '</span><span class="a2ui-ba-tag is-after">' + escHtml(aTag) + '</span></div>' +
+        '<div class="a2ui-ba-stage"><img src="' + escHtml(aSrc) + '" alt="' + escHtml(aLabel) + '" data-ba-role="after"/></div>' +
+        '</div>';
+
+      grid.querySelector('[data-ba-role="before"]').onclick = function () {
+        openChatImageLightbox(bSrc, bLabel, 'Before · Original Archival Input');
+      };
+      grid.querySelector('[data-ba-role="after"]').onclick = function () {
+        openChatImageLightbox(aSrc, aLabel, 'After · Archival Conservation Output');
+      };
+
+      if (bHost && bHost.parentNode) {
+        bHost.parentNode.insertBefore(grid, bHost);
+      } else {
+        md.insertBefore(grid, md.firstChild);
+      }
+    });
   }
 
   function upgradeBeforeAfterListsToTables(root) {
@@ -7889,20 +8038,23 @@
         seenUrls[src] = true;
         var cleanName = '';
         try { cleanName = decodeURIComponent(src.split('?')[0].split('/').pop() || ''); } catch (_) {}
-        var isEnh = /enhanced|conservation/i.test(src);
+        var isBeforeImg = /_before_/i.test(src);
+        var isEnh = !isBeforeImg && /enhanced|conservation/i.test(src);
         var prettyBase = cleanName
           .replace(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}__+/i, '')
           .replace(/^clipboard_\d+_/i, '')
-          .replace(/_enhanced_[0-9a-f]{4,12}/gi, '')
+          .replace(/_(enhanced|before)_[0-9a-f]{4,12}/gi, '')
           .replace(/\.[a-z0-9]{2,5}$/i, '')
           .replace(/[_\-]+/g, ' ')
           .trim();
         var isGenericBase = !prettyBase || /^(image|img|photo|upload|file|clipboard|scan|temp|output|\d+)$/i.test(prettyBase);
         items.push({
           url: src,
-          name: isEnh
-            ? (isGenericBase ? 'Enhanced Archival Image' : ('Enhanced · ' + prettyBase))
-            : (img.alt && !/enhanced archival image/i.test(img.alt) ? img.alt : (isGenericBase ? 'Archival Image' : prettyBase)),
+          name: isBeforeImg
+            ? (isGenericBase ? 'Before · Original Archival Image' : ('Before · ' + prettyBase))
+            : isEnh
+              ? (isGenericBase ? 'After · Enhanced Archival Image' : ('After · ' + prettyBase))
+              : (img.alt && !/enhanced archival image/i.test(img.alt) ? img.alt : (isGenericBase ? 'Archival Image' : prettyBase)),
           ext: (cleanName.split('.').pop() || 'PNG').toUpperCase().slice(0, 4),
           isImage: true
         });

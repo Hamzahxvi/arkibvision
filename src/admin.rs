@@ -308,6 +308,10 @@ fn rewrite_admin_urls_for_guest(val: &mut Value) {
 async fn auth_middleware(State(state): State<AdminState>, req: Request, next: Next) -> Response {
     let path = req.uri().path();
     let method = req.method();
+    // Public read-only archival media served directly by arkib-server (portable across machines)
+    if method == Method::GET && path.starts_with("/media/") {
+        return next.run(req).await;
+    }
     if path == "/guest" || path.starts_with("/guest/") {
         if is_guest_allowed_request(method, path) {
             return next.run(req).await;
@@ -561,6 +565,16 @@ pub fn admin_router(state: AdminState) -> Result<Router, String> {
             "/guest/api/analytics/track",
             post(guest_track_behavior_analytics),
         )
+        // Portable Direct Media Endpoints (served directly from project data/ so chat images work on any PC)
+        .route(
+            "/media/profile-images/{profile_slug}/{*filename}",
+            get(admin_profile_image),
+        )
+        .route(
+            "/media/location-images/{slug}/{*filename}",
+            get(admin_location_image),
+        )
+        .route("/media/enhanced/{*filename}", get(serve_enhanced_media))
         .layer(DefaultBodyLimit::max(32 * 1024 * 1024))
         .layer(middleware::from_fn_with_state(
             state.clone(),
@@ -834,6 +848,37 @@ async fn admin_profile_image(
         return StatusCode::NOT_FOUND.into_response();
     }
     serve_file_bytes(&path)
+}
+
+async fn serve_enhanced_media(
+    State(state): State<AdminState>,
+    AxumPath(filename): AxumPath<String>,
+) -> Response {
+    let Some(clean_name) = safe_filename(&filename) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let local_path = state
+        .service
+        .cfg
+        .project_root
+        .join("data")
+        .join("processed")
+        .join("enhanced")
+        .join(clean_name);
+    if local_path.is_file() {
+        return serve_file_bytes(&local_path);
+    }
+    let lc_path = state
+        .service
+        .cfg
+        .librechat_dir
+        .join("images")
+        .join("enhanced")
+        .join(clean_name);
+    if lc_path.is_file() {
+        return serve_file_bytes(&lc_path);
+    }
+    StatusCode::NOT_FOUND.into_response()
 }
 
 async fn admin_serve_image(
