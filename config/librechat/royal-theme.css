@@ -5739,3 +5739,228 @@ html:not(.dark) .a2ui-custom-input {
 html:not(.dark) .a2ui-custom-input::placeholder {
   color: #94a3b8;
 }
+
+/* ─── Clear Running / Done / Cancelled Status Pills (Turn, Sidebar & Notif) ── */
+.a2ui-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.69rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  line-height: 1.3;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.a2ui-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex-shrink: 0;
+}
+.a2ui-status-pill.is-running {
+  background: rgba(59, 130, 246, 0.20);
+  color: #60a5fa;
+  border: 1px solid rgba(59, 130, 246, 0.42);
+}
+.a2ui-status-pill.is-running .a2ui-status-dot {
+  animation: arkibStatusPulse 1.1s ease-in-out infinite;
+}
+.a2ui-status-pill.is-done {
+  background: rgba(16, 185, 129, 0.16);
+  color: #34d399;
+  border: 1px solid rgba(16, 185, 129, 0.36);
+}
+.a2ui-status-pill.is-cancelled {
+  background: rgba(245, 158, 11, 0.18);
+  color: #fbbf24;
+  border: 1px solid rgba(245, 158, 11, 0.42);
+}
+html:not(.dark) .a2ui-status-pill.is-running {
+  background: #dbeafe;
+  color: #1d4ed8;
+  border-color: rgba(37, 99, 235, 0.34);
+}
+html:not(.dark) .a2ui-status-pill.is-done {
+  background: #d1fae5;
+  color: #047857;
+  border-color: rgba(5, 150, 105, 0.30);
+}
+html:not(.dark) .a2ui-status-pill.is-cancelled {
+  background: #fef3c7;
+  color: #b45309;
+  border-color: rgba(217, 119, 6, 0.36);
+}
+@keyframes arkibStatusPulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.35; transform: scale(0.75); }
+}
+
+/* Hide empty framed markdown bubble on cancelled/blank turns so only the clear Cancelled Card shows */
+.a2ui-empty-md-hidden {
+  display: none !important;
+}
+
+/* Sidebar Chat Status Badges (High Contrast on Royal Blue Sidebar) */
+.arkib-side-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 0.65rem !important;
+  font-weight: 700 !important;
+  line-height: 1.35;
+  white-space: nowrap;
+  flex-shrink: 0;
+  vertical-align: middle;
+}
+.arkib-side-badge.is-running {
+  background: #38bdf8 !important;
+  color: #0c4a6e !important;
+}
+.arkib-side-badge.is-done {
+  background: #34d399 !important;
+  color: #064e3b !important;
+}
+.arkib-side-badge.is-cancelled {
+  background: #fbbf24 !important;
+  color: #78350f !important;
+}
+.arkib-side-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: arkibStatusPulse 1.1s ease-in-out infinite;
+}
+
+/* Top-Right Live Process Notification Stack (Running / Done / Cancelled) */
+#arkib-notif-stack {
+  position: fixed;
+  top: 14px;
+  right: 16px;
+  z-index: 65;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  pointer-events: none;
+  max-width: 340px;
+}
+.arkib-notif {
+  pointer-events: auto;
+  width: 100%;
+  min-width: 240px;
+  padding: 10px 12px;
+  border-radius: 11px;
+  background: #0f172a;
+  color: #f8fafc;
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  box-shadow: 0 10px 28px rgba(2, 6, 23, 0.42);
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  font-size: 0.78rem;
+  line-height: 1.4;
+  animation: arkibNotifIn 200ms ease-out;
+}
+html:not(.dark) .arkib-notif {
+  background: #ffffff;
+  color: #0f172a;
+  border-color: rgba(15, 23, 42, 0.14);
+  box-shadow: 0 10px 26px rgba(15, 23, 42, 0.14);
+}
+.arkib-notif.is-clickable {
+  cursor: pointer;
+}
+.arkib-notif.is-clickable:hover {
+  transform: translateY(-1px);
+}
+.arkib-notif.is-running {
+  border-left: 3px solid #3b82f6;
+}
+.arkib-notif.is-done {
+  border-left: 3px solid #10b981;
+}
+.arkib-notif.is-cancelled {
+  border-left: 3px solid #f59e0b;
+}
+.arkib-notif-ico {
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+.arkib-notif.is-running .arkib-notif-ico {
+  background: rgba(59, 130, 246, 0.18);
+  color: #60a5fa;
+}
+.arkib-notif.is-done .arkib-notif-ico {
+  background: rgba(16, 185, 129, 0.18);
+  color: #34d399;
+}
+.arkib-notif.is-cancelled .arkib-notif-ico {
+  background: rgba(245, 158, 11, 0.18);
+  color: #fbbf24;
+}
+html:not(.dark) .arkib-notif.is-running .arkib-notif-ico {
+  background: #dbeafe;
+  color: #1d4ed8;
+}
+html:not(.dark) .arkib-notif.is-done .arkib-notif-ico {
+  background: #d1fae5;
+  color: #047857;
+}
+html:not(.dark) .arkib-notif.is-cancelled .arkib-notif-ico {
+  background: #fef3c7;
+  color: #b45309;
+}
+.arkib-notif-body {
+  flex: 1;
+  min-width: 0;
+}
+.arkib-notif-title {
+  font-weight: 700;
+  font-size: 0.8rem;
+  color: inherit;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.arkib-notif-msg {
+  margin-top: 2px;
+  font-size: 0.74rem;
+  color: #94a3b8;
+}
+html:not(.dark) .arkib-notif-msg {
+  color: #475569;
+}
+.arkib-notif-close {
+  background: transparent;
+  border: none;
+  color: #94a3b8;
+  font-size: 0.95rem;
+  line-height: 1;
+  padding: 0 3px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.arkib-notif-close:hover {
+  color: #f8fafc;
+}
+html:not(.dark) .arkib-notif-close:hover {
+  color: #0f172a;
+}
+@keyframes arkibNotifIn {
+  from { opacity: 0; transform: translateX(16px); }
+  to { opacity: 1; transform: translateX(0); }
+}

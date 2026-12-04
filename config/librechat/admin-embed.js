@@ -8277,9 +8277,10 @@
     // 6. Attach interactive A2UI follow-up surface (Radio / Checkbox) to latest completed turn
     syncLatestA2UISurface(root, latestCompleted);
 
-    // 7. Sync live Estimated Reply Duration bar & Context-Aware Quick Action Dock above the chat composer
+    // 7. Sync live Estimated Reply Duration bar, Quick Action Dock & Sidebar/Live Status Notifications
     syncReplyEtaBar(root);
     syncQuickActionDock(root);
+    syncSidebarAndBackgroundStatus(root);
 
     // 8. Sync A2UI Turn Status + Estimate Time headers & File Attachment rows on all .agent-turn blocks
     syncAgentTurnHeaders(root);
@@ -8391,6 +8392,11 @@
       }
 
       var isCollapsed = !!(tInfo.flowState && tInfo.flowState.collapsed);
+      var statusPillHtml = isCancelled
+        ? '<span class="a2ui-status-pill is-cancelled">Dibatalkan</span>'
+        : (isRunning
+          ? '<span class="a2ui-status-pill is-running"><span class="a2ui-status-dot"></span><span>Sedang diproses</span></span>'
+          : '<span class="a2ui-status-pill is-done">Selesai</span>');
       var sig = label + '|' + rightLabel + '|' + isRunning + '|' + isCancelled + '|' + isCollapsed + '|' + (!!tInfo.flowState);
       if (meta.lastSig !== sig) {
         meta.lastSig = sig;
@@ -8399,6 +8405,7 @@
           '<span class="a2ui-turn-status-left">' +
           '<span class="a2ui-turn-bolt">' + BOLT_SVG + '</span>' +
           '<span>' + escHtml(label) + '</span>' +
+          statusPillHtml +
           '</span>' +
           '<span class="a2ui-turn-status-right">' +
           '<span>' + escHtml(rightLabel) + '</span>' +
@@ -8611,15 +8618,132 @@
     return card;
   }
 
+  // ─── Per-Conversation Status Registry (Persists Running / Done / Cancelled) ─
+  var CHAT_STATUS_KEY = 'arkib_chat_status_v1';
+  var bgRunningCache = {};
+  var liveBgBannerEl = null;
+
+  function getCurrentConvId() {
+    var m = String(window.location.pathname || '').match(/\/c\/([a-zA-Z0-9_-]+)/);
+    return (m && m[1] && m[1] !== 'new') ? m[1] : '';
+  }
+
+  function loadChatStatusMap() {
+    try {
+      var raw = localStorage.getItem(CHAT_STATUS_KEY);
+      var obj = raw ? JSON.parse(raw) : {};
+      return (obj && typeof obj === 'object') ? obj : {};
+    } catch (_) { return {}; }
+  }
+
+  function saveChatStatusEntry(convId, patch) {
+    if (!convId) return;
+    try {
+      var map = loadChatStatusMap();
+      var prev = map[convId] || {};
+      map[convId] = Object.assign({}, prev, patch, { updatedAt: Date.now() });
+      var keys = Object.keys(map);
+      if (keys.length > 60) {
+        keys.sort(function (a, b) { return (map[a].updatedAt || 0) - (map[b].updatedAt || 0); });
+        keys.slice(0, keys.length - 60).forEach(function (k) { delete map[k]; });
+      }
+      localStorage.setItem(CHAT_STATUS_KEY, JSON.stringify(map));
+    } catch (_) {}
+  }
+
+  function getActiveChatTitle() {
+    var convId = getCurrentConvId();
+    if (convId) {
+      var link = document.querySelector('a[href*="/c/' + convId + '"]');
+      if (link) {
+        var t = (link.textContent || '').replace(/(Sedang diproses|Berjalan|Selesai|Dibatalkan)/g, '').trim();
+        if (t) return t;
+      }
+    }
+    var docT = (document.title || '').replace(/\s*[-|·]\s*LibreChat.*$/i, '').trim();
+    return docT || 'Sesi Arkib';
+  }
+
+  function ensureNotifStack() {
+    var stack = document.getElementById('arkib-notif-stack');
+    if (!stack) {
+      stack = document.createElement('div');
+      stack.id = 'arkib-notif-stack';
+      stack.setAttribute('aria-live', 'polite');
+      document.body.appendChild(stack);
+    }
+    return stack;
+  }
+
+  function showProcessNotification(kind, title, message, targetHref) {
+    var stack = ensureNotifStack();
+    var item = document.createElement('div');
+    item.className = 'arkib-notif is-' + kind + (targetHref ? ' is-clickable' : '');
+    var ico = kind === 'done' ? CHECK_SM_SVG : (kind === 'cancelled' ? CANCEL_ICO_SVG : CLOCK_SM_SVG);
+    item.innerHTML =
+      '<span class="arkib-notif-ico">' + ico + '</span>' +
+      '<div class="arkib-notif-body">' +
+      '<div class="arkib-notif-title">' + escHtml(title) + '</div>' +
+      '<div class="arkib-notif-msg">' + escHtml(message) + '</div>' +
+      '</div>' +
+      '<button type="button" class="arkib-notif-close" aria-label="Tutup">×</button>';
+    var closeBtn = item.querySelector('.arkib-notif-close');
+    if (closeBtn) {
+      closeBtn.onclick = function (e) {
+        e.stopPropagation();
+        item.remove();
+      };
+    }
+    if (targetHref) {
+      item.onclick = function () {
+        var link = document.querySelector('a[href="' + targetHref + '"], a[href*="' + targetHref + '"]');
+        if (link) link.click();
+        else window.location.href = targetHref;
+        item.remove();
+      };
+    }
+    stack.appendChild(item);
+    setTimeout(function () {
+      if (item && item.parentNode) item.remove();
+    }, kind === 'cancelled' ? 7000 : 6000);
+  }
+
+  function findPrecedingUserPrompt(turnEl) {
+    var allMsgs = Array.prototype.slice.call(document.querySelectorAll('[data-testid="message-item"], .agent-turn, .user-turn'));
+    var idx = allMsgs.indexOf(turnEl);
+    if (idx === -1) {
+      var wrap = turnEl.closest('[data-testid="message-item"]');
+      if (wrap) idx = allMsgs.indexOf(wrap);
+    }
+    for (var i = idx - 1; i >= 0; i--) {
+      var el = allMsgs[i];
+      if (el.classList.contains('agent-turn') || el.querySelector('.agent-turn')) continue;
+      var t = (el.textContent || '').trim();
+      if (t && t.length < 2000) return t;
+    }
+    return '';
+  }
+
   function syncCancelledTurns(root) {
     var turns = Array.prototype.slice.call(root.querySelectorAll('.agent-turn')).filter(function (el) {
       return !el.closest('#rf-admin-stage') && !el.closest('#ac-drawer');
     });
     if (!turns.length) return;
     var lastTurn = turns[turns.length - 1];
+    var convId = getCurrentConvId();
+    var statusMap = loadChatStatusMap();
+    var savedConv = convId ? statusMap[convId] : null;
+    var stopBtnVisible = !!root.querySelector('button[data-testid="composer-stop-button"], button[aria-label="Stop generating"]');
 
     turns.forEach(function (turnEl) {
-      // Detect any raw LibreChat "Cancelled in arkib-tools" blocks (even when tool name is stripped)
+      var md = turnEl.querySelector('.markdown.prose.message-content, .markdown, .prose');
+      var isStreaming = !!(md && (md.classList.contains('result-streaming') || md.classList.contains('submitting')));
+      if (isStreaming) return;
+
+      var mdText = md ? (md.textContent || '').trim() : '';
+      var hasMedia = !!(md && md.querySelector('img, table, pre, [data-a2ui-ba-grid]'));
+
+      // 1. Detect any raw LibreChat "Cancelled" tool-call blocks (with or without "arkib-tools")
       var cancelledNodes = [];
       turnEl.querySelectorAll('[data-testid="tool-call"], [data-fold-root]').forEach(function (el) {
         var txt = (el.textContent || '').trim();
@@ -8628,34 +8752,59 @@
         }
       });
 
-      // Fallback: some LibreChat builds render cancelled tool call as a plain button/div containing "Cancelled" + "arkib-tools"
       if (!cancelledNodes.length) {
-        turnEl.querySelectorAll('div, button').forEach(function (el) {
-          if (el.closest('[data-a2ui-cancel-card]') || el.closest('[data-arkib-flow-card]') || el.classList.contains('arkib-raw-tool-hidden')) return;
+        turnEl.querySelectorAll('div, button, span').forEach(function (el) {
+          if (el.closest('[data-a2ui-cancel-card]') || el.closest('[data-arkib-flow-card]') || el.closest('[data-a2ui-turn-status]') || el.classList.contains('arkib-raw-tool-hidden')) return;
           if (el.children.length > 4) return;
           var txt = (el.textContent || '').trim();
-          if (txt.length > 0 && txt.length < 90 && /^Cancelled\b/i.test(txt) && /arkib-tools/i.test(txt)) {
+          if (txt.length > 0 && txt.length < 90 && /^(?:×\s*)?Cancelled\b/i.test(txt)) {
             cancelledNodes.push(el);
           }
         });
       }
 
+      // 2. User just clicked Stop generating on this turn
       var userStoppedThisTurn = (
         turnEl === lastTurn &&
         etaState.lastCancelledAt > 0 &&
-        (Date.now() - etaState.lastCancelledAt) < 12000 &&
-        !etaState.generating &&
-        !(turnEl.querySelector('.markdown.prose.message-content') && (turnEl.querySelector('.markdown.prose.message-content').textContent || '').trim().length > 20)
+        (Date.now() - etaState.lastCancelledAt) < 15000 &&
+        !stopBtnVisible &&
+        mdText.length < 24 &&
+        !hasMedia
       );
 
-      if (!cancelledNodes.length && !userStoppedThisTurn) return;
+      // 3. Previously persisted cancelled chat reopened from sidebar!
+      var savedCancelledTurn = (
+        turnEl === lastTurn &&
+        !!(savedConv && savedConv.status === 'cancelled') &&
+        !stopBtnVisible &&
+        mdText.length < 24 &&
+        !hasMedia
+      );
+
+      // 4. Blank / interrupted assistant turn rescue (when user returns to an empty cancelled turn)
+      var hasActiveFlow = !!turnEl.querySelector('.arkib-flow-card:not(.arkib-raw-tool-hidden)');
+      var isBlankInterruptedTurn = (
+        !stopBtnVisible &&
+        mdText.length === 0 &&
+        !hasMedia &&
+        !hasActiveFlow &&
+        !turnEl.querySelector('[data-arkib-flow-card].is-running') &&
+        (turnEl === lastTurn ? !etaState.generating : true)
+      );
+
+      if (!cancelledNodes.length && !userStoppedThisTurn && !savedCancelledTurn && !isBlankInterruptedTurn) {
+        // If a previously cancelled conversation now has a real completed reply, clear its cancelled mark
+        if (turnEl === lastTurn && mdText.length >= 24 && savedConv && savedConv.status === 'cancelled') {
+          saveChatStatusEntry(convId, { status: 'done' });
+        }
+        return;
+      }
 
       turnEl.setAttribute('data-arkib-cancelled', '1');
 
       // Hide raw "Cancelled in arkib-tools" nodes (React-safe!)
-      var anchorNode = null;
       cancelledNodes.forEach(function (el) {
-        if (!anchorNode) anchorNode = el;
         el.classList.add('arkib-raw-tool-hidden');
         var boundId = el.getAttribute('data-arkib-flow-bound');
         if (boundId) {
@@ -8664,23 +8813,171 @@
         }
       });
 
+      // Hide empty framed markdown box if it has zero text so there's no blank box above the notice card
+      if (md && mdText.length === 0 && !hasMedia) {
+        md.classList.add('a2ui-empty-md-hidden');
+      }
+
       if (turnEl.querySelector('[data-a2ui-cancel-card="1"]')) return;
 
       var tInfo = getTurnToolInfo(turnEl);
       var taskKey = (tInfo && tInfo.key && tInfo.key !== '__chat_text__')
         ? tInfo.key
-        : (etaState.lastCancelledKey || etaState.etaKey || '__chat_text__');
-      var retryPrompt = (turnEl === lastTurn) ? (etaState.lastCancelledPrompt || etaState.lastPrompt || '') : '';
+        : ((savedConv && savedConv.taskKey) || etaState.lastCancelledKey || etaState.etaKey || '__chat_text__');
+      var retryPrompt = (savedConv && savedConv.prompt) ||
+        ((turnEl === lastTurn) ? (etaState.lastCancelledPrompt || etaState.lastPrompt) : '') ||
+        findPrecedingUserPrompt(turnEl);
       var cancelCard = buildCancelledCard(taskKey, retryPrompt);
 
-      if (anchorNode && anchorNode.parentNode) {
-        anchorNode.parentNode.insertBefore(cancelCard, anchorNode);
+      // Persist cancelled state for this conversation so revisiting it later is NEVER blank!
+      if (convId && turnEl === lastTurn) {
+        saveChatStatusEntry(convId, {
+          status: 'cancelled',
+          title: getActiveChatTitle(),
+          taskKey: taskKey,
+          prompt: retryPrompt
+        });
+      }
+
+      // Mount directly into a visible slot inside the turn (NEVER inside a hidden/collapsed parent)
+      if (md && md.parentNode) {
+        md.parentNode.insertBefore(cancelCard, md.nextSibling);
       } else {
-        var md = turnEl.querySelector('.markdown.prose.message-content');
-        if (md && md.parentNode) md.parentNode.insertBefore(cancelCard, md.nextSibling);
+        var hdr = turnEl.querySelector('[data-a2ui-turn-status="1"]');
+        if (hdr && hdr.parentNode) hdr.parentNode.insertBefore(cancelCard, hdr.nextSibling);
         else turnEl.appendChild(cancelCard);
       }
     });
+  }
+
+  function syncSidebarAndBackgroundStatus(root) {
+    var statusMap = loadChatStatusMap();
+    var currentConvId = getCurrentConvId();
+    var nowRunning = {};
+
+    // Scan LibreChat sidebar conversation links
+    var links = root.querySelectorAll('a[href*="/c/"]');
+    links.forEach(function (a) {
+      if (a.closest('#rf-admin-stage') || a.closest('#ac-drawer')) return;
+      var href = a.getAttribute('href') || '';
+      var m = href.match(/\/c\/([a-zA-Z0-9_-]+)/);
+      if (!m || !m[1] || m[1] === 'new') return;
+      var cid = m[1];
+
+      // Detect if LibreChat marks this sidebar item as running (spinner SVG or under "Running" group)
+      var hasSpinner = !!a.querySelector('svg.animate-spin, [class*="animate-spin"], circle[stroke-dasharray], [data-testid*="running"]');
+      var groupEl = a.closest('div[role="group"], section, ul') || a.parentElement;
+      var inRunningSection = false;
+      var cursor = groupEl;
+      for (var d = 0; d < 4 && cursor; d++) {
+        var prev = cursor.previousElementSibling;
+        if (prev && /^\s*Running\b/i.test(prev.textContent || '')) {
+          inRunningSection = true;
+          break;
+        }
+        cursor = cursor.parentElement;
+      }
+
+      var isItemRunning = hasSpinner || inRunningSection || (cid === currentConvId && etaState.generating);
+      var cleanTitle = (a.textContent || '').replace(/(Sedang diproses|Berjalan|Selesai|Dibatalkan)/g, '').trim() || 'Sesi Arkib';
+
+      if (isItemRunning) {
+        nowRunning[cid] = { title: cleanTitle, href: href };
+        if (!bgRunningCache[cid]) {
+          bgRunningCache[cid] = { title: cleanTitle, href: href, startedAt: Date.now() };
+          saveChatStatusEntry(cid, { status: 'running', title: cleanTitle });
+        }
+      }
+
+      // Decide crisp sidebar badge for this chat item
+      var saved = statusMap[cid];
+      var badgeKind = '';
+      var badgeText = '';
+      if (isItemRunning) {
+        badgeKind = 'running';
+        badgeText = 'Berjalan';
+      } else if (saved && saved.status === 'cancelled') {
+        badgeKind = 'cancelled';
+        badgeText = 'Dibatalkan';
+      } else if (saved && saved.status === 'done' && saved.updatedAt && (Date.now() - saved.updatedAt) < 180000) {
+        badgeKind = 'done';
+        badgeText = 'Selesai';
+      }
+
+      var existingBadge = a.querySelector('[data-arkib-side-badge="1"]');
+      if (!badgeKind) {
+        if (existingBadge) existingBadge.remove();
+      } else {
+        var sig = badgeKind + ':' + badgeText;
+        if (!existingBadge) {
+          existingBadge = document.createElement('span');
+          existingBadge.setAttribute('data-arkib-side-badge', '1');
+          a.appendChild(existingBadge);
+        }
+        if (existingBadge.getAttribute('data-badge-sig') !== sig) {
+          existingBadge.setAttribute('data-badge-sig', sig);
+          existingBadge.className = 'arkib-side-badge is-' + badgeKind;
+          existingBadge.innerHTML = (badgeKind === 'running' ? '<span class="arkib-side-dot"></span>' : '') + '<span>' + escHtml(badgeText) + '</span>';
+        }
+      }
+    });
+
+    // Detect background chats that just FINISHED running while user was viewing another chat!
+    Object.keys(bgRunningCache).forEach(function (cid) {
+      if (!nowRunning[cid]) {
+        var info = bgRunningCache[cid];
+        delete bgRunningCache[cid];
+        var latestSaved = loadChatStatusMap()[cid];
+        if (!latestSaved || latestSaved.status !== 'cancelled') {
+          var durSec = Math.max(1, Math.round((Date.now() - (info.startedAt || Date.now())) / 1000));
+          saveChatStatusEntry(cid, { status: 'done', title: info.title });
+          if (cid !== currentConvId) {
+            showProcessNotification(
+              'done',
+              'Selesai · ' + info.title,
+              'Jawapan arkib telah siap (' + durSec + 's). Klik untuk terus lihat.',
+              info.href
+            );
+          }
+        }
+      }
+    });
+
+    // Show a compact floating live banner if another chat is running in the background
+    var otherRunningIds = Object.keys(nowRunning).filter(function (cid) { return cid !== currentConvId; });
+    if (otherRunningIds.length > 0) {
+      var firstId = otherRunningIds[0];
+      var first = nowRunning[firstId];
+      var stack = ensureNotifStack();
+      if (!liveBgBannerEl || !document.body.contains(liveBgBannerEl)) {
+        liveBgBannerEl = document.createElement('div');
+        liveBgBannerEl.className = 'arkib-notif is-running is-clickable';
+        liveBgBannerEl.setAttribute('data-arkib-bg-live', '1');
+        stack.insertBefore(liveBgBannerEl, stack.firstChild);
+      }
+      var bannerTitle = otherRunningIds.length === 1
+        ? ('Sedang diproses · ' + first.title)
+        : (otherRunningIds.length + ' chat sedang diproses');
+      var bannerMsg = 'Berjalan di latar belakang. Klik untuk kembali ke chat ini.';
+      var bSig = bannerTitle + '|' + first.href;
+      if (liveBgBannerEl.getAttribute('data-bg-sig') !== bSig) {
+        liveBgBannerEl.setAttribute('data-bg-sig', bSig);
+        liveBgBannerEl.innerHTML =
+          '<span class="arkib-notif-ico">' + CLOCK_SM_SVG + '</span>' +
+          '<div class="arkib-notif-body">' +
+          '<div class="arkib-notif-title">' + escHtml(bannerTitle) + '</div>' +
+          '<div class="arkib-notif-msg">' + escHtml(bannerMsg) + '</div>' +
+          '</div>';
+        liveBgBannerEl.onclick = function () {
+          var link = document.querySelector('a[href="' + first.href + '"], a[href*="' + first.href + '"]');
+          if (link) link.click();
+          else window.location.href = first.href;
+        };
+      }
+    } else if (liveBgBannerEl) {
+      liveBgBannerEl.remove();
+      liveBgBannerEl = null;
+    }
   }
 
   function captureComposerIntent() {
@@ -8786,6 +9083,10 @@
       etaState.generating = true;
       etaState.cancelledByUser = false;
       etaState.startedAt = Date.now();
+      var startCid = getCurrentConvId();
+      if (startCid) {
+        saveChatStatusEntry(startCid, { status: 'running', title: getActiveChatTitle(), taskKey: etaState.etaKey, prompt: etaState.lastPrompt });
+      }
       if (etaState.hideTimer) { clearTimeout(etaState.hideTimer); etaState.hideTimer = null; }
       renderEtaBar('running', 0);
       if (!etaState.tickTimer) {
@@ -8804,15 +9105,40 @@
       etaState.generating = false;
       if (etaState.tickTimer) { clearInterval(etaState.tickTimer); etaState.tickTimer = null; }
       var totalSec = Math.max(0.2, (Date.now() - etaState.startedAt) / 1000);
+      var endCid = getCurrentConvId();
+      var chatTitle = getActiveChatTitle();
       if (etaState.cancelledByUser) {
         etaState.cancelledByUser = false;
+        if (endCid) {
+          saveChatStatusEntry(endCid, {
+            status: 'cancelled',
+            title: chatTitle,
+            taskKey: etaState.lastCancelledKey || etaState.etaKey,
+            prompt: etaState.lastCancelledPrompt || etaState.lastPrompt
+          });
+        }
         renderEtaBar('cancelled', totalSec);
+        showProcessNotification(
+          'cancelled',
+          'Dibatalkan · ' + chatTitle,
+          'Anda telah membatalkan proses ini. Tiada rekod arkib diubah.',
+          ''
+        );
         etaState.hideTimer = setTimeout(function () {
           if (!etaState.generating) renderEtaBar('hidden', 0);
         }, 5500);
       } else {
         recordObservedDuration(etaState.etaKey, totalSec);
+        if (endCid) {
+          saveChatStatusEntry(endCid, { status: 'done', title: chatTitle });
+        }
         renderEtaBar('done', totalSec);
+        showProcessNotification(
+          'done',
+          'Selesai · ' + chatTitle,
+          'Jawapan arkib anda telah siap dalam ' + totalSec.toFixed(1) + 's.',
+          ''
+        );
         etaState.hideTimer = setTimeout(function () {
           if (!etaState.generating) renderEtaBar('hidden', 0);
         }, 4000);
