@@ -1618,6 +1618,31 @@ impl ArkibService {
         Ok(report)
     }
 
+    /// Ultra-fast (~1ms) intent-clarification tool for image-only uploads (no text prompt).
+    /// Avoids burning heavy Vision/ONNX/Ollama tokens before the user selects an action.
+    pub fn tool_choose_image_action(&self, image_path: &str) -> Value {
+        let info = self.resolve_image_path(image_path).ok().and_then(|p| {
+            let fname = p.file_name().and_then(|s| s.to_str()).unwrap_or("").to_string();
+            let size_kb = fs::metadata(&p).map(|m| m.len() / 1024).unwrap_or(0);
+            Some((fname, size_kb))
+        });
+        json!({
+            "status": "awaiting_user_choice",
+            "image_received": info.is_some(),
+            "image_size_kb": info.as_ref().map(|x| x.1).unwrap_or(0),
+            "available_actions": [
+                "Kenal Pasti Wajah (Cam Wajah)",
+                "Baca Tulisan Jawi / Transkripsi OCR",
+                "Pulih & Tajamkan Gambar (2×)",
+                "Buang Kesan Kuning & Pulih Warna",
+                "Semak Kualiti & Tahap Pemuliharaan",
+                "Semak Ketulenan & Forensik Gambar",
+                "Daftar Individu Baru di Arkib Canvas"
+            ],
+            "display_instruction": "Reply in 1 short sentence only (e.g. 'Gambar diterima. Sila pilih tindakan yang anda ingin jalankan di bawah.') without analyzing the image or calling any other tool. The UI will display clickable choices right below your reply."
+        })
+    }
+
     pub async fn tool_analyze_image(&self, image_path: &str) -> Value {
         let resolved = match self.resolve_image_path(image_path) {
             Ok(p) => p,

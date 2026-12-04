@@ -285,6 +285,9 @@ async fn dispatch_tool(
             let svc = service.clone();
             let tool = other.to_string();
             tokio::task::spawn_blocking(move || match tool.as_str() {
+                "arkib_choose_image_action" => {
+                    Ok(svc.tool_choose_image_action(&arg_str(&args, "image_path")))
+                }
                 "arkib_detect_faces" => Ok(svc.tool_detect_faces(&arg_str(&args, "image_path"))),
                 "arkib_ocr_document" => Ok(svc.tool_ocr_document(
                     &arg_str(&args, "image_path"),
@@ -532,6 +535,11 @@ pub fn tool_definitions() -> Vec<Value> {
                     }
                 }),
                 json!({
+                    "name": "arkib_choose_image_action",
+                    "description": "Call this FIRST when user uploads an image with NO text/question so they can choose an action (saves tokens). Pass image_path=\"\".",
+                    "inputSchema": { "type": "object", "properties": { "image_path": { "type": "string" } } }
+                }),
+                json!({
                     "name": "arkib_analyze_image",
                     "description": "Photo check: EXIF/GPS, location match, authenticity, quality, damage. Pass image_path=\"\" for uploads.",
                     "inputSchema": { "type": "object", "properties": { "image_path": { "type": "string" } } }
@@ -623,7 +631,7 @@ mod tests {
     #[test]
     fn test_mcp_tool_catalog_and_host_guard() {
         let tools = tool_definitions();
-        assert_eq!(tools.len(), 20);
+        assert_eq!(tools.len(), 21);
         for t in &tools {
             assert!(t["name"].as_str().unwrap_or("").starts_with("arkib_"));
             assert_eq!(t["inputSchema"]["type"].as_str(), Some("object"));

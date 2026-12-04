@@ -6645,6 +6645,15 @@
   }
 
   var PIPELINES = {
+    arkib_choose_image_action: {
+      breadcrumb: ['Arkib', 'Gambar Dimuat Naik', 'Pilih Tindakan'],
+      steps: [
+        'Menerima gambar yang dimuat naik',
+        'Menyediakan pilihan tindakan arkib untuk anda'
+      ],
+      done: 'Sedia — sila pilih tindakan di bawah',
+      failed: 'Tidak dapat menyediakan pilihan tindakan'
+    },
     arkib_identify_faces: {
       breadcrumb: ['Archive', 'Biometrics', 'Identity Verification'],
       steps: [
@@ -6997,6 +7006,7 @@
   var CLOCK_SM_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>';
 
   var ETA_DEFAULTS = {
+    arkib_choose_image_action: { min: 1, max: 4, label: 'Menyediakan pilihan tindakan gambar…' },
     arkib_search_identity: { min: 2, max: 6, label: 'Retrieving identity profile…' },
     arkib_list_identities: { min: 2, max: 5, label: 'Loading identity directory…' },
     arkib_search_documents: { min: 2, max: 6, label: 'Searching archival documents…' },
@@ -7333,10 +7343,74 @@
     };
   }
 
+  function buildImageActionPickerSpec() {
+    return {
+      surfaceId: 'image-only-intent-picker',
+      breadcrumb: ['Arkib', 'Gambar Dimuat Naik', 'Pilih Tindakan'],
+      title: 'Apakah tindakan yang anda ingin jalankan ke atas gambar ini?',
+      subtitle: 'Pilih satu tindakan di bawah supaya sistem hanya menjalankan alat yang diperlukan (jimat token & masa).',
+      badge: 'Pilihan Tunggal',
+      choicePicker: {
+        selectionMode: 'single',
+        defaultValue: 'face_id',
+        options: [
+          {
+            id: 'face_id',
+            label: 'Kenal Pasti Wajah (Cam Wajah)',
+            description: 'Padankan wajah dalam gambar dengan direktori identiti arkib',
+            prompt: 'Kenal pasti wajah dalam gambar yang dimuat naik dan paparkan profil arkib yang sepadan.'
+          },
+          {
+            id: 'jawi_ocr',
+            label: 'Baca Tulisan Jawi / Transkripsi OCR',
+            description: 'Ekstrak teks Jawi asal dahulu, kemudian transkripsikan ke Bahasa Melayu (DBP)',
+            prompt: 'Baca dan transkripsikan tulisan Jawi atau teks dokumen dalam gambar ini ke Bahasa Melayu (DBP).'
+          },
+          {
+            id: 'enhance_2x',
+            label: 'Pulih & Tajamkan Gambar (2×)',
+            description: 'Tingkatkan kejelasan gambar dan paparkan perbandingan sebelum & selepas',
+            prompt: 'Pulihkan, tajamkan, dan tingkatkan kualiti gambar ini (2×) serta paparkan perbandingan sebelum dan selepas.'
+          },
+          {
+            id: 'deyellow',
+            label: 'Buang Kesan Kuning & Pulih Warna',
+            description: 'Hilangkan kekuningan pada gambar atau dokumen lama',
+            prompt: 'Hilangkan kesan kuning dan pulihkan warna asal gambar arkib ini serta paparkan perbandingan sebelum dan selepas.'
+          },
+          {
+            id: 'quality',
+            label: 'Semak Kualiti & Tahap Pemuliharaan',
+            description: 'Nilai tahap kerosakan, kekaburan, dan keutamaan pemuliharaan gambar',
+            prompt: 'Semak kualiti, tahap kerosakan, dan keperluan pemuliharaan gambar arkib ini.'
+          },
+          {
+            id: 'auth',
+            label: 'Semak Ketulenan & Forensik Gambar',
+            description: 'Kesan tanda suntingan, manipulasi, atau imej janaan AI',
+            prompt: 'Semak ketulenan gambar ini dan analisis sebarang tanda suntingan atau manipulasi.'
+          },
+          {
+            id: 'open_enroll',
+            label: 'Daftar Individu Baru di Arkib Canvas (0 Token AI)',
+            description: 'Buka terus borang pendaftaran wajah di Arkib Canvas tanpa menggunakan token AI',
+            openCanvasMode: 'enroll'
+          }
+        ]
+      },
+      primaryButton: 'Jalankan Tindakan'
+    };
+  }
+
   function buildA2UISpecForTools(toolKeys, turnText, mdBody) {
     if (!Array.isArray(toolKeys) || !toolKeys.length) return null;
     var primary = toolKeys[toolKeys.length - 1];
     var bodyTxt = String(turnText || '');
+
+    // Priority check: Dedicated image-only action chooser tool
+    if (primary === 'arkib_choose_image_action') {
+      return buildImageActionPickerSpec();
+    }
 
     // Priority check: Ambiguous person lookup (e.g. Lando Norris vs Lando Zawawi)
     var ambCandidates = extractAmbiguousPersonChoices(mdBody, bodyTxt);
@@ -8610,65 +8684,10 @@
     }
 
     // 1b. Image-only message where the assistant asks what the user wants to do (token-saving prompt!)
-    var asksWhatToDo = /(gambar diterima|apakah tindakan|apa yang anda ingin|apa yang boleh saya bantu|what would you like to do|how would you like to proceed|please let me know what you|sila nyatakan tindakan)/i.test(txt);
+    var asksWhatToDo = /(gambar diterima|apakah tindakan|apa yang anda ingin|apa yang boleh saya bantu|what would you like to do|how would you like to proceed|please let me know what you|sila nyatakan tindakan|sila pilih tindakan)/i.test(txt);
     var userSentImageOnly = hasChatImage && uPrompt.trim().length <= 12;
     if ((asksWhatToDo && (hasChatImage || /gambar|image|photo/i.test(txt))) || (userSentImageOnly && txt.length < 260)) {
-      return {
-        surfaceId: 'image-only-intent-picker',
-        breadcrumb: ['Arkib', 'Gambar Dimuat Naik', 'Pilih Tindakan'],
-        title: 'Apakah tindakan yang anda ingin jalankan ke atas gambar ini?',
-        subtitle: 'Pilih satu tindakan di bawah supaya sistem hanya menjalankan alat yang diperlukan (jimat token & masa).',
-        badge: 'Pilihan Tunggal',
-        choicePicker: {
-          selectionMode: 'single',
-          defaultValue: 'face_id',
-          options: [
-            {
-              id: 'face_id',
-              label: 'Kenal Pasti Wajah (Cam Wajah)',
-              description: 'Padankan wajah dalam gambar dengan direktori identiti arkib',
-              prompt: 'Kenal pasti wajah dalam gambar yang dimuat naik dan paparkan profil arkib yang sepadan.'
-            },
-            {
-              id: 'jawi_ocr',
-              label: 'Baca Tulisan Jawi / Transkripsi OCR',
-              description: 'Ekstrak teks Jawi asal dahulu, kemudian transkripsikan ke Bahasa Melayu (DBP)',
-              prompt: 'Baca dan transkripsikan tulisan Jawi atau teks dokumen dalam gambar ini ke Bahasa Melayu (DBP).'
-            },
-            {
-              id: 'enhance_2x',
-              label: 'Pulih & Tajamkan Gambar (2×)',
-              description: 'Tingkatkan kejelasan gambar dan paparkan perbandingan sebelum & selepas',
-              prompt: 'Pulihkan, tajamkan, dan tingkatkan kualiti gambar ini (2×) serta paparkan perbandingan sebelum dan selepas.'
-            },
-            {
-              id: 'deyellow',
-              label: 'Buang Kesan Kuning & Pulih Warna',
-              description: 'Hilangkan kekuningan pada gambar atau dokumen lama',
-              prompt: 'Hilangkan kesan kuning dan pulihkan warna asal gambar arkib ini serta paparkan perbandingan sebelum dan selepas.'
-            },
-            {
-              id: 'quality',
-              label: 'Semak Kualiti & Tahap Pemuliharaan',
-              description: 'Nilai tahap kerosakan, kekaburan, dan keutamaan pemuliharaan gambar',
-              prompt: 'Semak kualiti, tahap kerosakan, dan keperluan pemuliharaan gambar arkib ini.'
-            },
-            {
-              id: 'auth',
-              label: 'Semak Ketulenan & Forensik Gambar',
-              description: 'Kesan tanda suntingan, manipulasi, atau imej janaan AI',
-              prompt: 'Semak ketulenan gambar ini dan analisis sebarang tanda suntingan atau manipulasi.'
-            },
-            {
-              id: 'open_enroll',
-              label: 'Daftar Individu Baru di Arkib Canvas (0 Token AI)',
-              description: 'Buka terus borang pendaftaran wajah di Arkib Canvas tanpa menggunakan token AI',
-              openCanvasMode: 'enroll'
-            }
-          ]
-        },
-        primaryButton: 'Jalankan Tindakan'
-      };
+      return buildImageActionPickerSpec();
     }
 
     // 2. Location / Building / Heritage place search (check BEFORE image conservation so "Kawasan Pemuliharaan" never triggers image enhance!)
@@ -8960,6 +8979,7 @@
   var turnMetaMap = new WeakMap();
 
   var TURN_TITLES = {
+    arkib_choose_image_action: ['Menyediakan pilihan tindakan gambar…', 'Pilihan tindakan gambar sedia'],
     arkib_enhance_image: ['Restoring archival image…', 'Restored archival image'],
     arkib_decode_jawi: ['Decoding Jawi manuscript…', 'Decoded Jawi manuscript'],
     arkib_ocr_document: ['Transcribing archival document…', 'Transcribed archival document'],
