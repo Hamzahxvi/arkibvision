@@ -5709,34 +5709,23 @@
       ctx.restore();
 
       if (!ac.cropRect) {
-        var fb = d.face_box_xywh;
-        if (Array.isArray(fb) && fb.length === 4 && rot === 0 && img.naturalWidth > 0) {
-          var sx = cw / img.naturalWidth;
-          var sy = ch / img.naturalHeight;
-          var pad = Math.max(fb[2], fb[3]) * 0.35;
-          var rx = Math.max(0, (fb[0] - pad) * sx);
-          var ry = Math.max(0, (fb[1] - pad) * sy);
-          var rw = Math.min(cw - rx, (fb[2] + pad * 2) * sx);
-          var rh = Math.min(ch - ry, (fb[3] + pad * 2) * sy);
-          ac.cropRect = { x: rx, y: ry, w: Math.max(40, rw), h: Math.max(40, rh) };
-        } else {
-          ac.cropRect = { x: Math.round(cw * 0.12), y: Math.round(ch * 0.08), w: Math.round(cw * 0.76), h: Math.round(ch * 0.84) };
-        }
+        // Default to 100% full image so full archival photo is preserved; backend auto-crops face for the vector DB
+        ac.cropRect = { x: 0, y: 0, w: cw, h: ch };
       }
 
       // Dim outside crop rectangle & draw clean Royal Blue crop border + handle
       var c = ac.cropRect;
       ctx.save();
       ctx.fillStyle = 'rgba(2, 6, 23, 0.52)';
-      ctx.fillRect(0, 0, cw, c.y);
-      ctx.fillRect(0, c.y + c.h, cw, ch - (c.y + c.h));
-      ctx.fillRect(0, c.y, c.x, c.h);
-      ctx.fillRect(c.x + c.w, c.y, cw - (c.x + c.w), c.h);
+      if (c.y > 0) ctx.fillRect(0, 0, cw, c.y);
+      if (c.y + c.h < ch) ctx.fillRect(0, c.y + c.h, cw, ch - (c.y + c.h));
+      if (c.x > 0) ctx.fillRect(0, c.y, c.x, c.h);
+      if (c.x + c.w < cw) ctx.fillRect(c.x + c.w, c.y, cw - (c.x + c.w), c.h);
       ctx.strokeStyle = '#2563eb';
       ctx.lineWidth = 2;
-      ctx.strokeRect(c.x, c.y, c.w, c.h);
+      ctx.strokeRect(c.x + 1, c.y + 1, Math.max(1, c.w - 2), Math.max(1, c.h - 2));
       ctx.fillStyle = '#2563eb';
-      ctx.fillRect(c.x + c.w - 8, c.y + c.h - 8, 10, 10);
+      ctx.fillRect(c.x + c.w - 10, c.y + c.h - 10, 10, 10);
       ctx.restore();
     }
 
