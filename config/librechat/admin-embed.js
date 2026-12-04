@@ -8609,6 +8609,68 @@
       return buildDisambiguationSpec(ambNames);
     }
 
+    // 1b. Image-only message where the assistant asks what the user wants to do (token-saving prompt!)
+    var asksWhatToDo = /(gambar diterima|apakah tindakan|apa yang anda ingin|apa yang boleh saya bantu|what would you like to do|how would you like to proceed|please let me know what you|sila nyatakan tindakan)/i.test(txt);
+    var userSentImageOnly = hasChatImage && uPrompt.trim().length <= 12;
+    if ((asksWhatToDo && (hasChatImage || /gambar|image|photo/i.test(txt))) || (userSentImageOnly && txt.length < 260)) {
+      return {
+        surfaceId: 'image-only-intent-picker',
+        breadcrumb: ['Arkib', 'Gambar Dimuat Naik', 'Pilih Tindakan'],
+        title: 'Apakah tindakan yang anda ingin jalankan ke atas gambar ini?',
+        subtitle: 'Pilih satu tindakan di bawah supaya sistem hanya menjalankan alat yang diperlukan (jimat token & masa).',
+        badge: 'Pilihan Tunggal',
+        choicePicker: {
+          selectionMode: 'single',
+          defaultValue: 'face_id',
+          options: [
+            {
+              id: 'face_id',
+              label: 'Kenal Pasti Wajah (Cam Wajah)',
+              description: 'Padankan wajah dalam gambar dengan direktori identiti arkib',
+              prompt: 'Kenal pasti wajah dalam gambar yang dimuat naik dan paparkan profil arkib yang sepadan.'
+            },
+            {
+              id: 'jawi_ocr',
+              label: 'Baca Tulisan Jawi / Transkripsi OCR',
+              description: 'Ekstrak teks Jawi asal dahulu, kemudian transkripsikan ke Bahasa Melayu (DBP)',
+              prompt: 'Baca dan transkripsikan tulisan Jawi atau teks dokumen dalam gambar ini ke Bahasa Melayu (DBP).'
+            },
+            {
+              id: 'enhance_2x',
+              label: 'Pulih & Tajamkan Gambar (2×)',
+              description: 'Tingkatkan kejelasan gambar dan paparkan perbandingan sebelum & selepas',
+              prompt: 'Pulihkan, tajamkan, dan tingkatkan kualiti gambar ini (2×) serta paparkan perbandingan sebelum dan selepas.'
+            },
+            {
+              id: 'deyellow',
+              label: 'Buang Kesan Kuning & Pulih Warna',
+              description: 'Hilangkan kekuningan pada gambar atau dokumen lama',
+              prompt: 'Hilangkan kesan kuning dan pulihkan warna asal gambar arkib ini serta paparkan perbandingan sebelum dan selepas.'
+            },
+            {
+              id: 'quality',
+              label: 'Semak Kualiti & Tahap Pemuliharaan',
+              description: 'Nilai tahap kerosakan, kekaburan, dan keutamaan pemuliharaan gambar',
+              prompt: 'Semak kualiti, tahap kerosakan, dan keperluan pemuliharaan gambar arkib ini.'
+            },
+            {
+              id: 'auth',
+              label: 'Semak Ketulenan & Forensik Gambar',
+              description: 'Kesan tanda suntingan, manipulasi, atau imej janaan AI',
+              prompt: 'Semak ketulenan gambar ini dan analisis sebarang tanda suntingan atau manipulasi.'
+            },
+            {
+              id: 'open_enroll',
+              label: 'Daftar Individu Baru di Arkib Canvas (0 Token AI)',
+              description: 'Buka terus borang pendaftaran wajah di Arkib Canvas tanpa menggunakan token AI',
+              openCanvasMode: 'enroll'
+            }
+          ]
+        },
+        primaryButton: 'Jalankan Tindakan'
+      };
+    }
+
     // 2. Location / Building / Heritage place search (check BEFORE image conservation so "Kawasan Pemuliharaan" never triggers image enhance!)
     if (/(lokasi|bangunan|kawasan|gedung|warisan|tempat|location|building|landmark)/i.test(uPrompt) ||
         /(butiran carian lokasi|nama bangunan\/ruang|kod lokasi|carian lokasi)/i.test(txt)) {
