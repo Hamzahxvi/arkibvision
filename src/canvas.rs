@@ -460,6 +460,24 @@ struct SubmitOcrEditReq {
     #[serde(default)]
     edited_rumi_text: String,
     #[serde(default)]
+    raw_ocr_text: Option<String>,
+    #[serde(default)]
+    verified: Option<bool>,
+    #[serde(default)]
+    change_summary: Option<String>,
+    #[serde(default)]
+    include_uploaded_image: Option<bool>,
+    #[serde(default)]
+    include_refined_image: Option<bool>,
+    #[serde(default)]
+    include_raw_ocr: Option<bool>,
+    #[serde(default)]
+    include_jawi: Option<bool>,
+    #[serde(default)]
+    include_rumi: Option<bool>,
+    #[serde(default)]
+    include_lexicon: Option<bool>,
+    #[serde(default)]
     lexicon_suggestions: Vec<LexiconPair>,
     #[serde(default)]
     notes: Option<String>,
@@ -798,18 +816,183 @@ async fn canvas_submit_ocr_edit(
 
     let (code, body) = tokio::task::spawn_blocking(move || {
         let notes = payload.notes.unwrap_or_default();
+        let inc_jawi = payload.include_jawi.unwrap_or(true);
+        let inc_rumi = payload.include_rumi.unwrap_or(true);
+        let inc_lex = payload.include_lexicon.unwrap_or(true);
+        let inc_orig_img = payload.include_uploaded_image.unwrap_or(false);
+        let inc_ref_img = payload.include_refined_image.unwrap_or(false);
+        let inc_raw_ocr = payload.include_raw_ocr.unwrap_or(false);
+        let is_verified = payload.verified.unwrap_or(true);
+        let save_jawi = if inc_jawi {
+            payload.edited_jawi_text.as_str()
+        } else {
+            ""
+        };
+        let save_rumi = if inc_rumi {
+            payload.edited_rumi_text.as_str()
+        } else {
+            ""
+        };
         if is_admin {
             match apply_ocr_edit_to_archive(
                 &svc.cfg,
                 payload.document_slug.as_deref(),
                 payload.document_title.as_deref(),
-                &payload.edited_jawi_text,
-                &payload.edited_rumi_text,
+                save_jawi,
+                save_rumi,
                 &notes,
                 &payload.lexicon_suggestions,
-                true,
+                inc_lex,
             ) {
-                Ok(val) => (StatusCode::OK, val),
+                Ok(mut val) => {
+                    let mut saved_items: Vec<String> = Vec::new();
+                    if inc_jawi && !save_jawi.trim().is_empty() {
+                        saved_items.push("Teks Jawi".to_string());
+                    }
+                    if inc_rumi && !save_rumi.trim().is_empty() {
+                        saved_items.push("Transkripsi Rumi DBP".to_string());
+                    }
+                    if let Some(slug) = val.get("document_slug").and_then(Value::as_str).map(String::from) {
+                        let doc_dir = svc.cfg.documents_dir.join(&slug);
+                        let files_dir = doc_dir.join("files");
+                        let _ = fs::create_dir_all(&files_dir);
+                        let meta_path = doc_dir.join("metadata.json");
+                        let mut meta: Map<String, Value> = fs::read_to_string(&meta_path)
+                            .ok()
+                            .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+                            .and_then(|v| v.as_object().cloned())
+                            .unwrap_or_default();
+
+                        meta.insert("verified_by_human".to_string(), Value::Bool(is_verified));
+                        meta.insert(
+                            "verification_status".to_string(),
+                            Value::String(if is_verified { "VERIFIED" } else { "DRAFT" }.to_string()),
+                        );
+                        if let Some(ref csum) = payload.change_summary
+                            && !csum.trim().is_empty()
+                        {
+                            meta.insert("edit_change_summary".to_string(), Value::String(csum.trim().to_string()));
+                        }
+
+                        let mut doc_files: Vec<Value> = meta
+                            .get("files")
+                            .and_then(Value::as_array)
+                            .cloned()
+                            .unwrap_or_default();
+                        let mut register_file = |fname: &str, label: &str| {
+                            let exists = doc_files
+                                .iter()
+                                .any(|f| f.get("filename").and_then(Value::as_str) == Some(fname));
+                            if !exists {
+                                doc_files.push(json!({
+                                    "filename": fname,
+                                    "label": label,
+                                    "saved_at": Utc::now().to_rfc3339(),
+                                }));
+                            }
+                        };
+
+                        if inc_jawi && !save_jawi.trim().is_empty()
+                            && fs::write(files_dir.join("verified_jawi.txt"), save_jawi).is_ok()
+                        {
+                            register_file("verified_jawi.txt", "Verified Jawi Text");
+                        }
+                        if inc_rumi && !save_rumi.trim().is_empty()
+                            && fs::write(files_dir.join("verified_rumi_dbp.txt"), save_rumi).is_ok()
+                        {
+                            register_file("verified_rumi_dbp.txt", "Verified Rumi (DBP) Transcription");
+                        }
+                        if inc_raw_ocr
+                            && let Some(ref raw_ocr) = payload.raw_ocr_text
+                            && !raw_ocr.trim().is_empty()
+                        {
+                            meta.insert("raw_ocr_text".to_string(), Value::String(raw_ocr.clone()));
+                            if fs::write(files_dir.join("raw_ocr_output.txt"), raw_ocr).is_ok() {
+                                register_file("raw_ocr_output.txt", "Raw OCR Output");
+                                saved_items.push("Output OCR Asal".to_string());
+                            }
+                        }
+
+                        // Resolve uploaded manuscript source image from session (or latest OCR session / upload)
+                        if inc_orig_img || inc_ref_img {
+                            let session_img: Option<PathBuf> = {
+                                let sid = payload.session_id.trim();
+                                let from_sid = if !sid.is_empty() && sid != "new" && is_safe_id(sid) {
+                                    let sp = canvas_sessions_dir(&svc.cfg).join(format!("ocr_{sid}.json"));
+                                    fs::read_to_string(&sp)
+                                        .ok()
+                                        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+                                        .and_then(|v| v.get("source_image_path").and_then(Value::as_str).map(PathBuf::from))
+                                        .filter(|p| p.is_file())
+                                } else {
+                                    None
+                                };
+                                from_sid
+                                    .or_else(|| {
+                                        load_latest_session_of_kind(&svc.cfg, "ocr")
+                                            .and_then(|(_, m)| {
+                                                m.get("source_image_path")
+                                                    .and_then(Value::as_str)
+                                                    .map(PathBuf::from)
+                                            })
+                                            .filter(|p| p.is_file())
+                                    })
+                                    .or_else(|| svc.resolve_image_path("").ok())
+                            };
+
+                            if let Some(src_img) = session_img {
+                                if inc_orig_img {
+                                    let ext = src_img
+                                        .extension()
+                                        .and_then(|e| e.to_str())
+                                        .unwrap_or("jpg");
+                                    let out_name = format!("uploaded_original.{ext}");
+                                    if fs::copy(&src_img, files_dir.join(&out_name)).is_ok() {
+                                        register_file(&out_name, "Uploaded Original Image");
+                                        saved_items.push("Gambar Asal".to_string());
+                                    }
+                                }
+                                if inc_ref_img {
+                                    if let Ok(enh) = crate::conservation::enhance_archival_image(
+                                        &svc.cfg,
+                                        &src_img,
+                                        "jawi_ink_contrast",
+                                    ) && let Some(efname) = enh.get("enhanced_filename").and_then(Value::as_str)
+                                    {
+                                        let epath = svc
+                                            .cfg
+                                            .project_root
+                                            .join("data")
+                                            .join("processed")
+                                            .join("enhanced")
+                                            .join(efname);
+                                        if epath.is_file()
+                                            && fs::copy(&epath, files_dir.join("refined_manuscript.jpg")).is_ok()
+                                        {
+                                            register_file("refined_manuscript.jpg", "Refined Archival Image (Ink Enhanced)");
+                                            saved_items.push("Gambar Dipulih".to_string());
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if !doc_files.is_empty() {
+                            meta.insert("files".to_string(), Value::Array(doc_files));
+                        }
+                        if let Ok(pretty) = serde_json::to_string_pretty(&Value::Object(meta)) {
+                            let tmp = meta_path.with_extension("json.tmp");
+                            if fs::write(&tmp, pretty).is_ok() {
+                                let _ = fs::rename(&tmp, &meta_path);
+                            }
+                        }
+                    }
+                    if let Some(obj) = val.as_object_mut() {
+                        obj.insert("saved_items".to_string(), json!(saved_items));
+                        obj.insert("verified".to_string(), Value::Bool(is_verified));
+                    }
+                    (StatusCode::OK, val)
+                }
                 Err(reason) => (
                     StatusCode::BAD_REQUEST,
                     json!({ "status": "error", "reason": reason }),

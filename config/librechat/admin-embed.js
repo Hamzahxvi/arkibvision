@@ -7622,14 +7622,64 @@
     };
   }
 
+  function computeChatWordDiff(beforeText, afterText) {
+    var a = String(beforeText || '').trim() ? String(beforeText || '').trim().split(/\s+/) : [];
+    var b = String(afterText || '').trim() ? String(afterText || '').trim().split(/\s+/) : [];
+    var m = a.length;
+    var n = b.length;
+    if (m * n > 90000) {
+      return {
+        changes: (beforeText !== afterText) ? 1 : 0,
+        html: beforeText === afterText
+          ? escHtml(afterText)
+          : '<del>' + escHtml(beforeText) + '</del> <ins>' + escHtml(afterText) + '</ins>'
+      };
+    }
+    var dp = [];
+    for (var i = 0; i <= m; i++) {
+      dp[i] = new Array(n + 1);
+      for (var j = 0; j <= n; j++) dp[i][j] = 0;
+    }
+    for (var i2 = m - 1; i2 >= 0; i2--) {
+      for (var j2 = n - 1; j2 >= 0; j2--) {
+        dp[i2][j2] = (a[i2] === b[j2]) ? (dp[i2 + 1][j2 + 1] + 1) : Math.max(dp[i2 + 1][j2], dp[i2][j2 + 1]);
+      }
+    }
+    var parts = [];
+    var changes = 0;
+    var x = 0;
+    var y = 0;
+    while (x < m && y < n) {
+      if (a[x] === b[y]) {
+        parts.push(escHtml(a[x]));
+        x++; y++;
+      } else if (dp[x + 1][y] >= dp[x][y + 1]) {
+        parts.push('<del>' + escHtml(a[x]) + '</del>');
+        changes++;
+        x++;
+      } else {
+        parts.push('<ins>' + escHtml(b[y]) + '</ins>');
+        changes++;
+        y++;
+      }
+    }
+    while (x < m) { parts.push('<del>' + escHtml(a[x++]) + '</del>'); changes++; }
+    while (y < n) { parts.push('<ins>' + escHtml(b[y++]) + '</ins>'); changes++; }
+    return { changes: changes, html: parts.join(' ') };
+  }
+
   function renderA2UIJawiEditor(container, spec) {
     var uid = 'a2jw_' + Math.random().toString(36).slice(2, 8);
     var split = splitJawiAndRumiFromReply(spec.initialReplyText || '');
     var stateJ = {
-      sessionId: spec.canvasSessionId || 'new',
+      sessionId: spec.canvasSessionId || 'latest',
+      initialJawi: split.jawi,
+      initialRumi: split.rumi,
+      rawOcrText: split.jawi || split.rumi,
       jawiText: split.jawi,
       rumiText: split.rumi,
       rumiManual: !split.jawi && !!split.rumi,
+      verified: false,
       lexiconPairs: [],
       previewTimer: null
     };
@@ -7643,7 +7693,7 @@
       '<div class="a2ui-jawi-card">' +
       crumbsHtml +
       '<div class="a2ui-jawi-top">' +
-      '<div><h4 class="a2ui-title">' + escHtml(spec.title || 'Sunting Transkripsi Jawi / Rumi') + '</h4>' +
+      '<div><h4 class="a2ui-title">' + escHtml(spec.title || 'Sunting, Semak & Sahkan Transkripsi Jawi / Rumi') + '</h4>' +
       (spec.subtitle ? '<p class="a2ui-sub">' + escHtml(spec.subtitle) + '</p>' : '') + '</div>' +
       '<div class="a2ui-jawi-badges">' +
       '<span class="a2ui-jawi-pill is-ok" id="' + uid + '_cov" style="display:none"></span>' +
@@ -7651,18 +7701,27 @@
       '<span class="a2ui-jawi-pill is-gold" id="' + uid + '_hijri" style="display:none"></span>' +
       '<button type="button" class="a2ui-jawi-mini-btn" id="' + uid + '_open_canvas">Buka Skrin Penuh (Canvas)</button>' +
       '</div></div>' +
-      '<div class="a2ui-jawi-grid">' +
+      '<div class="a2ui-jawi-stack">' +
+      // STEP 1: JAWI FIRST
       '<div class="a2ui-jawi-pane">' +
-      '<div class="a2ui-jawi-pane-head"><span>Teks Jawi (RTL · Auto-Transliterasi)</span><div class="a2ui-jawi-keys">' + keysHtml + '<button type="button" class="a2ui-jawi-mini-btn" id="' + uid + '_copy_j">Salin</button></div></div>' +
-      '<textarea class="a2ui-jawi-ta is-rtl" id="' + uid + '_jawi" placeholder="Tampal atau sunting teks Jawi di sini untuk transliterasi Rumi DBP secara langsung…">' + escHtml(stateJ.jawiText) + '</textarea>' +
+      '<div class="a2ui-jawi-pane-head"><span><span class="a2ui-jawi-step-num">1</span>Teks Jawi (Asal · RTL · Auto-Transliterasi)</span><div class="a2ui-jawi-keys">' + keysHtml + '<button type="button" class="a2ui-jawi-mini-btn" id="' + uid + '_copy_j">Salin Jawi</button></div></div>' +
+      '<textarea class="a2ui-jawi-ta is-rtl" id="' + uid + '_jawi" placeholder="Teks Jawi akan dimuatkan di sini — anda boleh sunting untuk transliterasi Rumi DBP secara langsung…">' + escHtml(stateJ.jawiText) + '</textarea>' +
       '</div>' +
+      // STEP 2: RUMI SECOND
       '<div class="a2ui-jawi-pane">' +
-      '<div class="a2ui-jawi-pane-head"><span>Bahasa Melayu Standard (Rumi DBP · Boleh Disunting)</span><button type="button" class="a2ui-jawi-mini-btn" id="' + uid + '_copy_r">Salin</button></div>' +
-      '<textarea class="a2ui-jawi-ta" id="' + uid + '_rumi" placeholder="Sunting dan perbaiki ejaan Rumi DBP di sini…">' + escHtml(stateJ.rumiText) + '</textarea>' +
+      '<div class="a2ui-jawi-pane-head"><span><span class="a2ui-jawi-step-num">2</span>Transkripsi Rumi (Bahasa Melayu DBP · Boleh Disunting)</span><button type="button" class="a2ui-jawi-mini-btn" id="' + uid + '_copy_r">Salin Rumi</button></div>' +
+      '<textarea class="a2ui-jawi-ta" id="' + uid + '_rumi" placeholder="Sunting dan betulkan ejaan Rumi DBP di sini…">' + escHtml(stateJ.rumiText) + '</textarea>' +
       '</div>' +
-      '</div>' +
+      // STEP 3: LIVE CHANGE DIFF (WHAT HAS BEEN CHANGED)
+      '<div class="a2ui-jawi-diff-box">' +
+      '<div class="a2ui-jawi-pane-head"><span><span class="a2ui-jawi-step-num">3</span>Semakan Perubahan (Sebelum → Selepas)</span><span class="a2ui-jawi-pill" id="' + uid + '_diff_count">Tiada perubahan lagi</span></div>' +
+      '<div class="a2ui-jawi-diff-grid">' +
+      '<div class="a2ui-jawi-diff-pane is-rtl"><div class="a2ui-jawi-diff-lbl" dir="ltr">Perubahan Teks Jawi</div><div id="' + uid + '_diff_j">—</div></div>' +
+      '<div class="a2ui-jawi-diff-pane"><div class="a2ui-jawi-diff-lbl">Perubahan Transkripsi Rumi (DBP)</div><div id="' + uid + '_diff_r">—</div></div>' +
+      '</div></div>' +
+      // STEP 4: LEXICON TRAINER
       '<div class="a2ui-jawi-pane">' +
-      '<div class="a2ui-jawi-pane-head"><span>Ajar Kamus Jawi → Rumi DBP (Pilihan)</span><span style="font-weight:400;opacity:0.75">Betulkan perkataan klasik supaya sistem ingat pada masa hadapan</span></div>' +
+      '<div class="a2ui-jawi-pane-head"><span><span class="a2ui-jawi-step-num">4</span>Ajar Kamus Jawi → Rumi DBP (Pilihan)</span><span style="font-weight:400;opacity:0.75">Simpan pasangan perkataan klasik ke kamus sistem</span></div>' +
       '<div class="a2ui-jawi-lex-row">' +
       '<input type="text" class="a2ui-jawi-inp" dir="rtl" id="' + uid + '_lex_j" placeholder="Perkataan Jawi (cth: متهاري)"/>' +
       '<input type="text" class="a2ui-jawi-inp" id="' + uid + '_lex_r" placeholder="Ejaan Rumi DBP (cth: matahari)"/>' +
@@ -7670,13 +7729,30 @@
       '</div>' +
       '<div class="a2ui-jawi-lex-list" id="' + uid + '_lex_list"></div>' +
       '</div>' +
+      // STEP 5: VERIFY & DOCUMENT SAVE PACKAGE OPTIONS
+      '<div class="a2ui-jawi-verify-row">' +
+      '<label><input type="checkbox" id="' + uid + '_verify"/><span><span class="a2ui-jawi-step-num">5</span>Saya telah menyemak dan mengesahkan ketepatan transkripsi Jawi &amp; Rumi ini</span></label>' +
+      '<span class="a2ui-jawi-pill" id="' + uid + '_verify_badge">Belum Disahkan</span>' +
+      '</div>' +
+      '<div class="a2ui-jawi-pane">' +
+      '<div class="a2ui-jawi-pane-head"><span>Pilih Kandungan Untuk Disimpan Dalam Dokumen Arkib:</span></div>' +
+      '<div class="a2ui-jawi-pkg-grid">' +
+      '<label class="a2ui-jawi-pkg-item"><input type="checkbox" id="' + uid + '_pkg_orig" checked/><span>Gambar Asal (Uploaded)</span></label>' +
+      '<label class="a2ui-jawi-pkg-item"><input type="checkbox" id="' + uid + '_pkg_ref" checked/><span>Gambar Dipulih (Refined)</span></label>' +
+      '<label class="a2ui-jawi-pkg-item"><input type="checkbox" id="' + uid + '_pkg_ocr" checked/><span>Output OCR Asal</span></label>' +
+      '<label class="a2ui-jawi-pkg-item"><input type="checkbox" id="' + uid + '_pkg_jawi" checked/><span>Teks Jawi</span></label>' +
+      '<label class="a2ui-jawi-pkg-item"><input type="checkbox" id="' + uid + '_pkg_rumi" checked/><span>Transkripsi Rumi DBP</span></label>' +
+      '<label class="a2ui-jawi-pkg-item"><input type="checkbox" id="' + uid + '_pkg_lex" checked/><span>Kamus DBP &amp; Catatan</span></label>' +
+      '</div>' +
+      '</div>' +
       '<div class="a2ui-jawi-lex-row" style="grid-template-columns:1fr 1fr">' +
-      '<input type="text" class="a2ui-jawi-inp" id="' + uid + '_title" placeholder="Tajuk dokumen (cth: Manuskrip Jawi Klasik)"/>' +
-      '<input type="text" class="a2ui-jawi-inp" id="' + uid + '_notes" placeholder="Catatan arkib (pilihan)…"/>' +
+      '<input type="text" class="a2ui-jawi-inp" id="' + uid + '_title" placeholder="Tajuk dokumen arkib (cth: Manuskrip Jawi Klasik)"/>' +
+      '<input type="text" class="a2ui-jawi-inp" id="' + uid + '_notes" placeholder="Catatan arkib / rujukan katalog (pilihan)…"/>' +
+      '</div>' +
       '</div>' +
       '<div class="a2ui-jawi-foot">' +
       '<div class="a2ui-jawi-btns">' +
-      '<button type="button" class="a2ui-jawi-btn is-primary" id="' + uid + '_save">Simpan Transkripsi Disahkan</button>' +
+      '<button type="button" class="a2ui-jawi-btn is-primary" id="' + uid + '_save">Simpan ke Dokumen Arkib</button>' +
       '<button type="button" class="a2ui-jawi-btn" id="' + uid + '_pdf">Muat Turun PDF</button>' +
       '<button type="button" class="a2ui-jawi-btn" id="' + uid + '_docx">Muat Turun DOCX</button>' +
       '<button type="button" class="a2ui-jawi-btn" id="' + uid + '_summarize">Ringkaskan Teks Disemak</button>' +
@@ -7689,6 +7765,11 @@
     var covEl = container.querySelector('#' + uid + '_cov');
     var styleEl = container.querySelector('#' + uid + '_style');
     var hijriEl = container.querySelector('#' + uid + '_hijri');
+    var diffCountEl = container.querySelector('#' + uid + '_diff_count');
+    var diffJEl = container.querySelector('#' + uid + '_diff_j');
+    var diffREl = container.querySelector('#' + uid + '_diff_r');
+    var verifyCb = container.querySelector('#' + uid + '_verify');
+    var verifyBadge = container.querySelector('#' + uid + '_verify_badge');
     var statusEl = container.querySelector('#' + uid + '_status');
     var lexJ = container.querySelector('#' + uid + '_lex_j');
     var lexR = container.querySelector('#' + uid + '_lex_r');
@@ -7702,10 +7783,38 @@
       statusEl.className = 'a2ui-jawi-status' + (isErr ? ' is-err' : '');
     }
 
+    function updateDiffView() {
+      var jd = computeChatWordDiff(stateJ.initialJawi || '', jawiTa.value || '');
+      var rd = computeChatWordDiff(stateJ.initialRumi || '', rumiTa.value || '');
+      var totalChanges = jd.changes + rd.changes;
+      if (diffJEl) diffJEl.innerHTML = jd.html || '—';
+      if (diffREl) diffREl.innerHTML = rd.html || '—';
+      if (diffCountEl) {
+        if (totalChanges > 0) {
+          diffCountEl.textContent = totalChanges + ' perubahan dikesan';
+          diffCountEl.className = 'a2ui-jawi-pill is-ok';
+        } else {
+          diffCountEl.textContent = 'Tiada perubahan lagi';
+          diffCountEl.className = 'a2ui-jawi-pill';
+        }
+      }
+      return totalChanges;
+    }
+
+    if (verifyCb) {
+      verifyCb.onchange = function () {
+        stateJ.verified = !!verifyCb.checked;
+        if (verifyBadge) {
+          verifyBadge.textContent = stateJ.verified ? 'Disahkan (Verified)' : 'Belum Disahkan';
+          verifyBadge.className = 'a2ui-jawi-pill' + (stateJ.verified ? ' is-ok' : '');
+        }
+      };
+    }
+
     async function runPreview() {
       var val = jawiTa.value;
       stateJ.jawiText = val;
-      if (!val.trim()) return;
+      if (!val.trim()) { updateDiffView(); return; }
       try {
         var resp = await fetch(CHAT_API_ORIGIN + '/canvas/api/jawi-preview', {
           method: 'POST',
@@ -7732,41 +7841,50 @@
           hijriEl.style.display = 'inline-flex';
           hijriEl.textContent = h0.hijri_date + ' → ' + h0.gregorian_date_masihi;
         }
+        updateDiffView();
       } catch (_) {}
     }
 
     function schedulePreview() {
       stateJ.rumiManual = false;
+      updateDiffView();
       clearTimeout(stateJ.previewTimer);
       stateJ.previewTimer = setTimeout(runPreview, 260);
     }
 
-    // If a Canvas OCR session ID exists in the reply, hydrate full Jawi + Rumi + title automatically!
-    if (stateJ.sessionId && stateJ.sessionId !== 'new') {
-      fetch(CHAT_API_ORIGIN + '/canvas/api/session/ocr/' + encodeURIComponent(stateJ.sessionId), { credentials: 'include' })
-        .then(function (r) { return r.ok ? r.json() : null; })
-        .then(function (d) {
-          if (!d) return;
-          if (d.jawi_text && !jawiTa.value.trim()) {
-            stateJ.jawiText = d.jawi_text;
-            jawiTa.value = d.jawi_text;
-          }
-          if (d.rumi_text && (!rumiTa.value.trim() || stateJ.jawiText)) {
-            stateJ.rumiText = d.rumi_text;
-            rumiTa.value = d.rumi_text;
-          }
-          if (d.title && titleIn && !titleIn.value.trim()) titleIn.value = d.title;
-          if (jawiTa.value.trim()) runPreview();
-        })
-        .catch(function () {});
-    } else if (stateJ.jawiText.trim()) {
-      runPreview();
-    }
+    // Auto-hydrate raw Jawi + Rumi + session ID from backend OCR session (supports explicit ID or 'latest')
+    var fetchSid = (stateJ.sessionId && stateJ.sessionId !== 'new') ? stateJ.sessionId : 'latest';
+    fetch(CHAT_API_ORIGIN + '/canvas/api/session/ocr/' + encodeURIComponent(fetchSid), { credentials: 'include' })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (d) {
+        if (!d) return;
+        if (d.session_id && d.session_id !== 'new') stateJ.sessionId = d.session_id;
+        var sessJawi = d.jawi_text || d.raw_jawi_text || d.ocr_text || '';
+        var sessRumi = d.rumi_text || d.standard_malay_rumi_text || '';
+        if (sessJawi && !jawiTa.value.trim()) {
+          stateJ.jawiText = sessJawi;
+          stateJ.initialJawi = sessJawi;
+          stateJ.rawOcrText = sessJawi;
+          jawiTa.value = sessJawi;
+        }
+        if (sessRumi && !rumiTa.value.trim()) {
+          stateJ.rumiText = sessRumi;
+          stateJ.initialRumi = sessRumi;
+          rumiTa.value = sessRumi;
+        }
+        if (d.title && titleIn && !titleIn.value.trim()) titleIn.value = d.title;
+        if (jawiTa.value.trim()) runPreview();
+        else updateDiffView();
+      })
+      .catch(function () { updateDiffView(); });
+
+    updateDiffView();
 
     jawiTa.addEventListener('input', schedulePreview);
     rumiTa.addEventListener('input', function () {
       stateJ.rumiText = rumiTa.value;
       stateJ.rumiManual = true;
+      updateDiffView();
     });
 
     container.querySelectorAll('[data-jw-key]').forEach(function (kbtn) {
@@ -7790,7 +7908,7 @@
 
     container.querySelector('#' + uid + '_open_canvas').onclick = function () {
       if (typeof window.ArkibOpenCanvas === 'function') {
-        window.ArkibOpenCanvas('ocr', stateJ.sessionId || 'new', false);
+        window.ArkibOpenCanvas('ocr', stateJ.sessionId || 'latest', false);
       }
     };
 
@@ -7860,27 +7978,47 @@
       var jv = jawiTa.value.trim();
       var rv = rumiTa.value.trim();
       if (!jv && !rv) { setStatus('Masukkan teks Jawi atau Rumi sebelum menyimpan.', true); return; }
+      var changes = updateDiffView();
+      var pkgOrig = !!container.querySelector('#' + uid + '_pkg_orig').checked;
+      var pkgRef = !!container.querySelector('#' + uid + '_pkg_ref').checked;
+      var pkgOcr = !!container.querySelector('#' + uid + '_pkg_ocr').checked;
+      var pkgJawi = !!container.querySelector('#' + uid + '_pkg_jawi').checked;
+      var pkgRumi = !!container.querySelector('#' + uid + '_pkg_rumi').checked;
+      var pkgLex = !!container.querySelector('#' + uid + '_pkg_lex').checked;
+
       saveBtn.disabled = true;
-      setStatus('Menyimpan transkripsi…', false);
+      setStatus('Menyimpan pakej dokumen arkib…', false);
       try {
         var resp = await fetch(CHAT_API_ORIGIN + '/canvas/api/submit-ocr-edit', {
           method: 'POST',
           credentials: 'include',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            session_id: stateJ.sessionId || 'new',
+            session_id: stateJ.sessionId || 'latest',
             document_slug: null,
             document_title: (titleIn && titleIn.value.trim()) || null,
             edited_jawi_text: jv,
             edited_rumi_text: rv,
-            lexicon_suggestions: stateJ.lexiconPairs,
-            notes: (notesIn && notesIn.value.trim()) || null
+            raw_ocr_text: stateJ.rawOcrText || stateJ.initialJawi || stateJ.initialRumi || '',
+            verified: stateJ.verified,
+            change_summary: changes > 0 ? (changes + ' word change(s) reviewed in chat') : 'No text edits',
+            include_uploaded_image: pkgOrig,
+            include_refined_image: pkgRef,
+            include_raw_ocr: pkgOcr,
+            include_jawi: pkgJawi,
+            include_rumi: pkgRumi,
+            include_lexicon: pkgLex,
+            lexicon_suggestions: pkgLex ? stateJ.lexiconPairs : [],
+            notes: pkgLex && notesIn && notesIn.value.trim() ? notesIn.value.trim() : null
           })
         });
         var data = await resp.json().catch(function () { return {}; });
         if (resp.ok && data) {
           if (data.status === 'saved_by_admin') {
-            setStatus('Disimpan ke arkib (' + (data.document_slug || 'dokumen') + ', +' + (data.lexicon_added || 0) + ' kamus DBP).', false);
+            var itemsList = Array.isArray(data.saved_items) && data.saved_items.length
+              ? (' [' + data.saved_items.join(', ') + ']')
+              : '';
+            setStatus('Disimpan ke dokumen "' + (data.document_slug || 'arkib') + '"' + itemsList + (data.verified ? ' · Disahkan' : ' · Draf'), false);
           } else {
             setStatus('Dihantar untuk kelulusan Admin: ' + (data.request_id || 'REQ'), false);
           }
@@ -8601,8 +8739,15 @@
       };
     }
 
-    // 5. Jawi / OCR / Manuscript / Transcription
-    if (/(jawi|rumi|transkripsi|manuskrip|\bocr\b|aksara|pallava|kawi|rencong)/i.test(combined)) {
+    // 5. Jawi / OCR / Manuscript / Transcription (also catches collapsed "Ran 2 actions · arkib-tools" OCR turns!)
+    var hasJawiChars = /[\u0600-\u06FF]/.test(txt);
+    var hasOcrCanvasLink = !!(mdBody && mdBody.querySelector('a[href*="#arkib-canvas:ocr:"]'));
+    var parentTurnEl = mdBody && mdBody.closest && mdBody.closest('.agent-turn');
+    var hasMultiActionFold = !!(parentTurnEl && /Ran\s+\d+\s+actions.*arkib-tools/i.test(parentTurnEl.textContent || ''));
+    var noProfileOrCompare = !mdBody || (!mdBody.querySelector('table') && !mdBody.querySelector('[data-a2ui-ba-grid]'));
+    if (hasJawiChars || hasOcrCanvasLink ||
+        /(jawi|rumi|transkripsi|manuskrip|\bocr\b|aksara|pallava|kawi|rencong|kitab|baca tulisan)/i.test(combined) ||
+        (hasChatImage && hasMultiActionFold && noProfileOrCompare && txt.length >= 25)) {
       return buildA2UISpecForTools(['arkib_decode_jawi'], txt, mdBody);
     }
 

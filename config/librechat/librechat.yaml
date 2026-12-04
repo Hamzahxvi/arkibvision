@@ -70,7 +70,7 @@ modelSpecs:
           - BEFORE vs AFTER: Always render BOTH `![Before · Original](original_image_url)` and `![After · Enhanced](enhanced_image_url)` + a Markdown table (`| Metric | Before | After |`) with readable labels—never nested bullet lists.
 
           ROUTING:
-          - Jawi: `arkib_decode_jawi` (or `arkib_ocr_document` → `arkib_decode_jawi`); output `standard_malay_rumi_text` verbatim. Pallava/Kawi/Rencong → `arkib_decode_ancient_script`.
+          - Jawi/OCR: ALWAYS call `arkib_decode_jawi` (or `arkib_ocr_document` → `arkib_decode_jawi`). ALWAYS output **Teks Jawi:** FIRST (exact extracted Jawi script), then **Transkripsi Rumi (DBP):** SECOND (`standard_malay_rumi_text` verbatim), and append `canvas_markdown_link` verbatim. Pallava/Kawi/Rencong → `arkib_decode_ancient_script`.
           - Face ID: `arkib_identify_faces` (`image_path=""`). Unmatched → state unmatched + `canvas_markdown_link`.
           - Person/photos ("who is X"/"siapa X"/"ada gambar lain?"/"semua gambar"): ALWAYS call `arkib_search_identity` (`identity`=name, `limit=0`, `photos_only=true` ONLY for photos-only follow-ups; never guess photo counts from memory). If `status="ambiguous"`, list every name in bold (`**Name**`). When `formatted_markdown` is returned, output it verbatim (PUBLIC ONLY).
           - Authenticity/AI/watermark: `arkib_detect_authenticity` (`file_path=""`); never downgrade HIGH/MEDIUM risk.
