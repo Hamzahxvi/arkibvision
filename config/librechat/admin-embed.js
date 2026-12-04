@@ -8161,45 +8161,163 @@
     }
   }
 
+  function buildA2UISpecFromConversation(replyText, userPrompt, mdBody) {
+    var txt = String(replyText || '');
+    var combined = (txt + ' ' + String(userPrompt || '')).toLowerCase();
+    if (!txt.trim()) return null;
+
+    // 1. Ambiguous person disambiguation (e.g. Lando Norris vs Lando Zawawi)
+    var ambNames = extractAmbiguousPersonChoices(mdBody, txt);
+    if (ambNames.length >= 2) {
+      return buildDisambiguationSpec(ambNames);
+    }
+
+    // 2. Quality check / conservation / enhancement / restoration / blurry / yellowed image
+    if (/(semak kualiti|kualiti rendah|kualiti gambar|kualiti imej|peningkatan kualiti|pemuliharaan|pembersihan|kabur|kekuningan|rosak|standard arkib|tajamkan|pulihkan|quality|conservation|enhance|restore|upscale|blur|sharpness|yellow)/i.test(combined)) {
+      return {
+        surfaceId: 'quality-restore-followup',
+        breadcrumb: ['Arkib', 'Pemuliharaan Imej', 'Cadangan Tindakan'],
+        title: 'Cadangan Pemuliharaan & Peningkatan Gambar',
+        subtitle: 'Pilih satu teknik pemuliharaan di bawah untuk baiki gambar ini dengan 1 klik.',
+        badge: 'Pilihan Tunggal',
+        choicePicker: {
+          selectionMode: 'single',
+          defaultValue: 'auto_2x',
+          options: [
+            {
+              id: 'auto_2x',
+              label: 'Pulih & Tajamkan Automatik (2×)',
+              description: 'Tingkatkan kejelasan, baiki kualiti rendah, dan paparkan gambar sebelum & selepas',
+              prompt: 'Pulihkan, tajamkan, dan tingkatkan kualiti gambar terakhir (2×) serta paparkan perbandingan gambar dan metrik sebelum dan selepas.'
+            },
+            {
+              id: 'ai_4x',
+              label: 'AI Super-Resolution (4×)',
+              description: 'Maksimumkan ketajaman dan besarkan resolusi sehingga 4× untuk gambar sangat kabur',
+              prompt: 'Tingkatkan resolusi gambar terakhir menggunakan AI Super-Resolution (4×) serta paparkan perbandingan sebelum dan selepas.'
+            },
+            {
+              id: 'deyellow',
+              label: 'Buang Kesan Kuning & Pulih Warna',
+              description: 'Hilangkan kekuningan, kotoran, dan kembalikan tona warna asal arkib',
+              prompt: 'Hilangkan kesan kuning dan pulihkan warna asal gambar arkib terakhir serta paparkan perbandingan sebelum dan selepas.'
+            },
+            {
+              id: 'jawi_ink',
+              label: 'Tingkatkan Kontras Dakwat Jawi / Dokumen',
+              description: 'Perjelaskan dakwat pudar supaya tulisan manuskrip dan dokumen lebih mudah dibaca',
+              prompt: 'Tingkatkan kontras dakwat pada gambar dokumen terakhir untuk bacaan yang lebih jelas.'
+            },
+            {
+              id: 'auth',
+              label: 'Semak Ketulenan & Forensik Gambar',
+              description: 'Periksa sama ada gambar asli dan kesan sebarang tanda suntingan atau manipulasi',
+              prompt: 'Semak ketulenan dan analisis forensik gambar terakhir yang dimuat naik.'
+            }
+          ]
+        },
+        modifier: {
+          label: 'Sertakan jadual perbandingan metrik sebelum & selepas',
+          checked: true,
+          appendPrompt: ' Sila sertakan jadual perbandingan metrik sebelum dan selepas yang jelas.'
+        },
+        primaryButton: 'Jalankan Pemuliharaan'
+      };
+    }
+
+    // 3. Jawi / OCR / Manuscript / Transcription
+    if (/(jawi|rumi|transkripsi|manuskrip|\bocr\b|aksara|pallava|kawi|rencong)/i.test(combined)) {
+      return buildA2UISpecForTools(['arkib_decode_jawi'], txt, mdBody);
+    }
+
+    // 4. Face / Identity / Profile / Photo lookup
+    if (/(wajah|cam wajah|pengecaman|belum didaftar|tidak dijumpai|profil|identiti|gambar lain|gambar rujukan|face|unrecognized|not found)/i.test(combined)) {
+      if (/belum didaftar|tidak dijumpai|not found|unrecognized|tiada padanan|no match/i.test(txt)) {
+        return buildA2UISpecForTools(['arkib_identify_faces'], txt, mdBody);
+      }
+      return buildA2UISpecForTools(['arkib_search_identity'], txt, mdBody);
+    }
+
+    // 5. Authenticity / Forgery / Tampering
+    if (/(ketulenan|palsu|suntingan|manipulasi|forensik|watermark|authentic|tamper|forgery)/i.test(combined)) {
+      return buildA2UISpecForTools(['arkib_detect_authenticity'], txt, mdBody);
+    }
+
+    // 6. Universal Archival Next Steps fallback (no dead-end replies)
+    return {
+      surfaceId: 'general-archival-followup',
+      breadcrumb: ['Arkib', 'Langkah Seterusnya'],
+      title: 'Cadangan Langkah Seterusnya',
+      subtitle: 'Pilih satu tindakan pantas di bawah tanpa perlu menaip arahan penuh.',
+      badge: 'Pilihan Tunggal',
+      choicePicker: {
+        selectionMode: 'single',
+        defaultValue: 'enhance_last',
+        options: [
+          {
+            id: 'enhance_last',
+            label: 'Pulih & tingkatkan kualiti gambar terakhir (2×)',
+            description: 'Baiki kejelasan gambar dan paparkan perbandingan sebelum & selepas',
+            prompt: 'Pulihkan dan tajamkan gambar terakhir yang dimuat naik (2×) serta paparkan perbandingan sebelum dan selepas.'
+          },
+          {
+            id: 'list_ids',
+            label: 'Senaraikan semua profil identiti dalam arkib',
+            description: 'Lihat senarai lengkap individu yang berdaftar dalam direktori arkib',
+            prompt: 'Senaraikan semua profil identiti yang berdaftar dalam arkib.'
+          },
+          {
+            id: 'verify_int',
+            label: 'Semak integriti keselamatan arkib (SHA-256)',
+            description: 'Sahkan semua fail simpanan arkib kekal utuh dan sahih',
+            prompt: 'Semak integriti keselamatan semua fail dan rekod dalam arkib.'
+          },
+          {
+            id: 'open_canvas',
+            label: 'Buka Arkib Canvas (Transkripsi / Daftar / Banding)',
+            description: 'Buka ruang kerja interaktif tanpa menggunakan token AI tambahan',
+            openCanvasMode: 'ocr'
+          }
+        ]
+      },
+      primaryButton: 'Jalankan'
+    };
+  }
+
   function syncLatestA2UISurface(root, latestCompleted) {
-    // Wait until assistant finishes streaming so we read full text (e.g. all disambiguation candidates)
+    // Always evaluate the LATEST assistant turn so plain replies AND tool replies both show smart suggestions
     var turns = Array.prototype.slice.call(root.querySelectorAll('.agent-turn')).filter(function (el) {
       return !el.closest('#rf-admin-stage') && !el.closest('#ac-drawer');
     });
     var lastTurn = turns.length ? turns[turns.length - 1] : null;
     var lastMd = lastTurn ? lastTurn.querySelector('.markdown.prose.message-content, .markdown, .prose') : null;
     var lastStreaming = !!(lastMd && (lastMd.classList.contains('result-streaming') || lastMd.classList.contains('submitting')));
+    var stopBtnLive = !!root.querySelector('button[data-testid="composer-stop-button"], button[aria-label="Stop generating"]');
 
-    // Determine owner + spec: prefer latestCompleted tool turn, OR disambiguation on latest plain turn
     var ownerId = '';
     var anchorParent = null;
     var mdBody = null;
     var spec = null;
 
-    if (latestCompleted) {
-      var targetEl = latestCompleted.el;
-      var msgContainer = targetEl.closest('[data-testid="message-item"], .agent-turn, .message-render') || targetEl.parentElement;
-      if (msgContainer && msgContainer.getAttribute('data-arkib-cancelled') !== '1') {
-        mdBody = msgContainer.querySelector('.markdown.prose.message-content, .markdown, .prose');
-        var isTurnStreaming = !!(mdBody && (mdBody.classList.contains('result-streaming') || mdBody.classList.contains('submitting')));
-        if (!isTurnStreaming && mdBody && (mdBody.textContent || '').trim().length > 0) {
-          spec = buildA2UISpecForTools(latestCompleted.toolKeys, mdBody.textContent, mdBody);
-          if (spec) {
-            ownerId = latestCompleted.id + ':' + (spec.surfaceId || 's');
-            anchorParent = mdBody.parentNode || targetEl.parentNode;
-          }
+    if (lastTurn && lastMd && !lastStreaming && !stopBtnLive && !etaState.generating && lastTurn.getAttribute('data-arkib-cancelled') !== '1') {
+      var lastText = (lastMd.textContent || '').trim();
+      if (lastText.length > 0) {
+        // 1. Check if this latest turn itself ran an ArkibVision MCP tool
+        var turnBound = lastTurn.querySelector('[data-arkib-flow-bound]');
+        var turnFlowSt = turnBound && flowStateMap.get(turnBound);
+        if (turnFlowSt && turnFlowSt.info && turnFlowSt.info.phase === 'done' && turnFlowSt.info.toolKeys && turnFlowSt.info.toolKeys.length) {
+          spec = buildA2UISpecForTools(turnFlowSt.info.toolKeys, lastText, lastMd);
         }
-      }
-    }
-
-    // Fallback: if the latest assistant turn asks to disambiguate people even without a bound tool card
-    if (!spec && lastTurn && lastMd && !lastStreaming && lastTurn.getAttribute('data-arkib-cancelled') !== '1') {
-      var ambNames = extractAmbiguousPersonChoices(lastMd, lastMd.textContent);
-      if (ambNames.length >= 2) {
-        spec = buildDisambiguationSpec(ambNames);
-        mdBody = lastMd;
-        anchorParent = lastMd.parentNode;
-        ownerId = 'plain_disambig:' + (spec.surfaceId || 's');
+        // 2. Fallback: smart intent detection on reply + user prompt (covers plain-text replies like "semak kualiti")
+        if (!spec) {
+          var prevUserPrompt = findPrecedingUserPrompt(lastTurn);
+          spec = buildA2UISpecFromConversation(lastText, prevUserPrompt, lastMd);
+        }
+        if (spec) {
+          mdBody = lastMd;
+          anchorParent = lastMd.parentNode;
+          ownerId = 'turn_' + turns.length + ':' + (spec.surfaceId || 's');
+        }
       }
     }
 
