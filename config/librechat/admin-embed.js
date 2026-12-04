@@ -8161,9 +8161,23 @@
     }
   }
 
-  function buildA2UISpecFromConversation(replyText, userPrompt, mdBody) {
+  function conversationHasImage(root) {
+    if (!root) return false;
+    var imgs = root.querySelectorAll('[data-testid="message-item"] img[src], .markdown img[src], .user-turn img[src]');
+    for (var i = 0; i < imgs.length; i++) {
+      var img = imgs[i];
+      if (img.closest('#rf-admin-stage') || img.closest('#ac-drawer') || img.closest('[data-testid="nav"]')) continue;
+      var src = img.getAttribute('src') || '';
+      if (!src || /avatar|icon|logo/i.test(src)) continue;
+      if (img.naturalWidth === 0 || img.naturalWidth > 48) return true;
+    }
+    return false;
+  }
+
+  function buildA2UISpecFromConversation(replyText, userPrompt, mdBody, hasChatImage) {
     var txt = String(replyText || '');
-    var combined = (txt + ' ' + String(userPrompt || '')).toLowerCase();
+    var uPrompt = String(userPrompt || '');
+    var combined = (txt + ' ' + uPrompt).toLowerCase();
     if (!txt.trim()) return null;
 
     // 1. Ambiguous person disambiguation (e.g. Lando Norris vs Lando Zawawi)
@@ -8172,8 +8186,85 @@
       return buildDisambiguationSpec(ambNames);
     }
 
-    // 2. Quality check / conservation / enhancement / restoration / blurry / yellowed image
-    if (/(semak kualiti|kualiti rendah|kualiti gambar|kualiti imej|peningkatan kualiti|pemuliharaan|pembersihan|kabur|kekuningan|rosak|standard arkib|tajamkan|pulihkan|quality|conservation|enhance|restore|upscale|blur|sharpness|yellow)/i.test(combined)) {
+    // 2. Location / Building / Heritage place search (check BEFORE image conservation so "Kawasan Pemuliharaan" never triggers image enhance!)
+    if (/(lokasi|bangunan|kawasan|gedung|warisan|tempat|location|building|landmark)/i.test(uPrompt) ||
+        /(butiran carian lokasi|nama bangunan\/ruang|kod lokasi|carian lokasi)/i.test(txt)) {
+      return {
+        surfaceId: 'location-search-followup',
+        breadcrumb: ['Arkib', 'Lokasi Warisan', 'Carian Pantas'],
+        title: 'Pilih Tindakan Carian Lokasi',
+        subtitle: 'Senaraikan semua lokasi yang tersimpan dalam arkib atau cari mengikut nama bangunan/kawasan.',
+        badge: 'Pilihan Tunggal',
+        choicePicker: {
+          selectionMode: 'single',
+          defaultValue: 'list_locations',
+          options: [
+            {
+              id: 'list_locations',
+              label: 'Senaraikan semua lokasi arkib berdaftar',
+              description: 'Paparkan semua bangunan, ruang, dan lokasi warisan yang ada dalam pangkalan data',
+              prompt: 'Senaraikan semua lokasi arkib yang berdaftar dalam sistem.'
+            },
+            {
+              id: 'search_loc_name',
+              label: 'Cari lokasi mengikut nama bangunan atau kawasan',
+              description: 'Taip nama tempat, bangunan, atau negeri yang ingin dicari',
+              customInputPlaceholder: 'Taip nama bangunan atau kawasan (cth: Arkib Negara, Kuala Lumpur)…',
+              customPromptPrefix: 'Cari maklumat lokasi arkib bagi '
+            },
+            {
+              id: 'search_doc_related',
+              label: 'Cari dokumen atau rekod berkaitan',
+              description: 'Taip kata kunci untuk mencari dokumen arkib dalam simpanan',
+              customInputPlaceholder: 'Taip tajuk atau kata kunci dokumen…',
+              customPromptPrefix: 'Cari dokumen arkib berkaitan '
+            }
+          ]
+        },
+        primaryButton: 'Teruskan'
+      };
+    }
+
+    // 3. Document / Record search (text-based, no image enhance)
+    if (/(cari dokumen|rekod arkib|search document|manuskrip|surat rasmi)/i.test(uPrompt) && !hasChatImage) {
+      return {
+        surfaceId: 'doc-search-followup',
+        breadcrumb: ['Arkib', 'Dokumen & Rekod', 'Carian Pantas'],
+        title: 'Pilih Tindakan Carian Dokumen',
+        subtitle: 'Senaraikan semua dokumen tersimpan atau cari mengikut kata kunci.',
+        badge: 'Pilihan Tunggal',
+        choicePicker: {
+          selectionMode: 'single',
+          defaultValue: 'list_docs',
+          options: [
+            {
+              id: 'list_docs',
+              label: 'Senaraikan semua dokumen arkib berdaftar',
+              description: 'Lihat semua dokumen dan manuskrip yang disimpan dalam pangkalan data arkib',
+              prompt: 'Senaraikan semua dokumen dan manuskrip arkib yang berdaftar dalam sistem.'
+            },
+            {
+              id: 'search_doc_kw',
+              label: 'Cari dokumen mengikut tajuk atau kata kunci',
+              description: 'Taip kata kunci untuk menapis dokumen yang berkaitan',
+              customInputPlaceholder: 'Taip kata kunci dokumen…',
+              customPromptPrefix: 'Cari dokumen arkib berkaitan '
+            },
+            {
+              id: 'open_ocr',
+              label: 'Buka Workbench Jawi & Transkripsi (Arkib Canvas)',
+              description: 'Semak, sunting, dan eksport transkripsi rasmi ke PDF atau DOCX',
+              openCanvasMode: 'ocr'
+            }
+          ]
+        },
+        primaryButton: 'Teruskan'
+      };
+    }
+
+    // 4. Image Quality / Restoration / Enhancement — ONLY when an image is actually present or explicitly discussed!
+    var explicitImageQuality = /(gambar yang dimuat naik|semak kualiti|kualiti rendah|kualiti gambar|kualiti imej|peningkatan kualiti|gambar.*kabur|imej.*kabur|kekuningan|tajamkan|pulihkan gambar|upscale|super-resolution|image quality|blurry image|yellowed photo)/i.test(combined);
+    if (explicitImageQuality && (hasChatImage || /gambar yang dimuat naik|semak kualiti|kualiti gambar|kualiti imej|kualiti rendah/i.test(combined))) {
       return {
         surfaceId: 'quality-restore-followup',
         breadcrumb: ['Arkib', 'Pemuliharaan Imej', 'Cadangan Tindakan'],
@@ -8225,12 +8316,12 @@
       };
     }
 
-    // 3. Jawi / OCR / Manuscript / Transcription
+    // 5. Jawi / OCR / Manuscript / Transcription
     if (/(jawi|rumi|transkripsi|manuskrip|\bocr\b|aksara|pallava|kawi|rencong)/i.test(combined)) {
       return buildA2UISpecForTools(['arkib_decode_jawi'], txt, mdBody);
     }
 
-    // 4. Face / Identity / Profile / Photo lookup
+    // 6. Face / Identity / Profile / Photo lookup
     if (/(wajah|cam wajah|pengecaman|belum didaftar|tidak dijumpai|profil|identiti|gambar lain|gambar rujukan|face|unrecognized|not found)/i.test(combined)) {
       if (/belum didaftar|tidak dijumpai|not found|unrecognized|tiada padanan|no match/i.test(txt)) {
         return buildA2UISpecForTools(['arkib_identify_faces'], txt, mdBody);
@@ -8238,50 +8329,14 @@
       return buildA2UISpecForTools(['arkib_search_identity'], txt, mdBody);
     }
 
-    // 5. Authenticity / Forgery / Tampering
-    if (/(ketulenan|palsu|suntingan|manipulasi|forensik|watermark|authentic|tamper|forgery)/i.test(combined)) {
+    // 7. Authenticity / Forgery / Tampering (only if image present or explicitly asked)
+    if ((hasChatImage || /(ketulenan|palsu|suntingan|manipulasi|forensik|watermark|authentic|tamper|forgery)/i.test(uPrompt)) &&
+        /(ketulenan|palsu|suntingan|manipulasi|forensik|watermark|authentic|tamper|forgery)/i.test(combined)) {
       return buildA2UISpecForTools(['arkib_detect_authenticity'], txt, mdBody);
     }
 
-    // 6. Universal Archival Next Steps fallback (no dead-end replies)
-    return {
-      surfaceId: 'general-archival-followup',
-      breadcrumb: ['Arkib', 'Langkah Seterusnya'],
-      title: 'Cadangan Langkah Seterusnya',
-      subtitle: 'Pilih satu tindakan pantas di bawah tanpa perlu menaip arahan penuh.',
-      badge: 'Pilihan Tunggal',
-      choicePicker: {
-        selectionMode: 'single',
-        defaultValue: 'enhance_last',
-        options: [
-          {
-            id: 'enhance_last',
-            label: 'Pulih & tingkatkan kualiti gambar terakhir (2×)',
-            description: 'Baiki kejelasan gambar dan paparkan perbandingan sebelum & selepas',
-            prompt: 'Pulihkan dan tajamkan gambar terakhir yang dimuat naik (2×) serta paparkan perbandingan sebelum dan selepas.'
-          },
-          {
-            id: 'list_ids',
-            label: 'Senaraikan semua profil identiti dalam arkib',
-            description: 'Lihat senarai lengkap individu yang berdaftar dalam direktori arkib',
-            prompt: 'Senaraikan semua profil identiti yang berdaftar dalam arkib.'
-          },
-          {
-            id: 'verify_int',
-            label: 'Semak integriti keselamatan arkib (SHA-256)',
-            description: 'Sahkan semua fail simpanan arkib kekal utuh dan sahih',
-            prompt: 'Semak integriti keselamatan semua fail dan rekod dalam arkib.'
-          },
-          {
-            id: 'open_canvas',
-            label: 'Buka Arkib Canvas (Transkripsi / Daftar / Banding)',
-            description: 'Buka ruang kerja interaktif tanpa menggunakan token AI tambahan',
-            openCanvasMode: 'ocr'
-          }
-        ]
-      },
-      primaryButton: 'Jalankan'
-    };
+    // 8. Do NOT force unrelated image-enhance cards on ordinary text replies
+    return null;
   }
 
   function syncLatestA2UISurface(root, latestCompleted) {
@@ -8308,10 +8363,10 @@
         if (turnFlowSt && turnFlowSt.info && turnFlowSt.info.phase === 'done' && turnFlowSt.info.toolKeys && turnFlowSt.info.toolKeys.length) {
           spec = buildA2UISpecForTools(turnFlowSt.info.toolKeys, lastText, lastMd);
         }
-        // 2. Fallback: smart intent detection on reply + user prompt (covers plain-text replies like "semak kualiti")
+        // 2. Fallback: smart intent detection on reply + user prompt (covers plain-text replies accurately)
         if (!spec) {
           var prevUserPrompt = findPrecedingUserPrompt(lastTurn);
-          spec = buildA2UISpecFromConversation(lastText, prevUserPrompt, lastMd);
+          spec = buildA2UISpecFromConversation(lastText, prevUserPrompt, lastMd, conversationHasImage(root));
         }
         if (spec) {
           mdBody = lastMd;
