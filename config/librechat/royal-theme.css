@@ -5548,15 +5548,19 @@ html:not(.dark) .a2ui-cancel-btn.is-primary:hover {
 .arkib-quick-dock {
   width: 100%;
   max-width: 48rem;
-  margin: 0 auto 8px;
-  padding: 8px 12px;
-  border-radius: 11px;
+  margin: 0 auto 6px;
+  padding: 5px 10px;
+  border-radius: 9px;
   background: rgba(15, 23, 42, 0.88);
   border: 1px solid rgba(148, 163, 184, 0.16);
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
   transition: border-color 180ms ease, background 180ms ease;
+}
+.arkib-quick-dock.is-collapsed {
+  padding: 4px 10px;
+  gap: 0;
 }
 html:not(.dark) .arkib-quick-dock {
   background: #f8fafc;
@@ -5575,14 +5579,23 @@ html:not(.dark) .arkib-quick-dock.is-attachment-mode {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  min-height: 20px;
 }
 .arkib-quick-label {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  font-size: 0.76rem;
+  gap: 6px;
+  font-size: 0.72rem;
   font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
   color: #94a3b8;
+}
+.arkib-quick-label svg {
+  width: 13px !important;
+  height: 13px !important;
+  min-width: 13px;
+  flex-shrink: 0;
 }
 .arkib-quick-dock.is-attachment-mode .arkib-quick-label {
   color: #93c5fd;
@@ -5599,12 +5612,13 @@ html:not(.dark) .arkib-quick-dock.is-attachment-mode .arkib-quick-label {
   gap: 4px;
   background: transparent;
   border: none;
-  padding: 2px 6px;
-  border-radius: 6px;
-  font-size: 0.72rem;
+  padding: 1px 6px;
+  border-radius: 5px;
+  font-size: 0.7rem;
   font-weight: 500;
   color: #94a3b8;
   cursor: pointer;
+  white-space: nowrap;
 }
 .arkib-quick-toggle:hover {
   background: rgba(148, 163, 184, 0.12);
@@ -5619,8 +5633,14 @@ html:not(.dark) .arkib-quick-toggle:hover {
 }
 .arkib-quick-chips {
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+  gap: 5px;
+  padding-bottom: 1px;
+}
+.arkib-quick-chips::-webkit-scrollbar {
+  display: none;
 }
 .arkib-quick-dock.is-collapsed .arkib-quick-chips {
   display: none;
@@ -5628,12 +5648,14 @@ html:not(.dark) .arkib-quick-toggle:hover {
 .arkib-quick-chip {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 5px 10px;
+  gap: 5px;
+  padding: 4px 9px;
   border-radius: 999px;
-  font-size: 0.76rem;
+  font-size: 0.72rem;
   font-weight: 500;
-  line-height: 1.25;
+  line-height: 1.2;
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
   border: 1px solid rgba(148, 163, 184, 0.22);
   background: rgba(30, 41, 59, 0.72);
@@ -5647,8 +5669,9 @@ html:not(.dark) .arkib-quick-toggle:hover {
   transform: translateY(-1px);
 }
 .arkib-quick-chip svg {
-  width: 13px;
-  height: 13px;
+  width: 12px !important;
+  height: 12px !important;
+  min-width: 12px;
   flex-shrink: 0;
   opacity: 0.85;
 }
