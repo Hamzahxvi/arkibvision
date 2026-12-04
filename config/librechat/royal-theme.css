@@ -5682,3 +5682,37 @@ html:not(.dark) .arkib-quick-dock.is-attachment-mode .arkib-quick-chip:hover {
   border-color: #2563eb;
   color: #ffffff;
 }
+
+/* Inline Custom Input Inside A2UI Choice Cards (e.g. "Another person") */
+.a2ui-custom-wrap {
+  margin-top: 8px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.a2ui-custom-input {
+  width: 100%;
+  padding: 8px 11px;
+  border-radius: 8px;
+  font-size: 0.82rem;
+  background: #0b1220;
+  color: #f8fafc;
+  border: 1px solid rgba(96, 165, 250, 0.45);
+  outline: none;
+  transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+.a2ui-custom-input:focus {
+  border-color: #3b82f6;
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.22);
+}
+.a2ui-custom-input::placeholder {
+  color: #64748b;
+}
+html:not(.dark) .a2ui-custom-input {
+  background: #ffffff;
+  color: #0f172a;
+  border-color: rgba(37, 99, 235, 0.42);
+}
+html:not(.dark) .a2ui-custom-input::placeholder {
+  color: #94a3b8;
+}

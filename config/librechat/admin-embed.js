@@ -7267,10 +7267,89 @@
     return true;
   }
 
-  function buildA2UISpecForTools(toolKeys, turnText) {
+  function extractAmbiguousPersonChoices(mdBody, turnText) {
+    var txt = String(turnText || (mdBody ? mdBody.textContent : '') || '');
+    if (!txt) return [];
+    var looksAmbiguous = /(tidak dapat mengenal pasti|terdapat\s+(?:dua|tiga|empat|lima|beberapa|\d+)\s+entri|yang mungkin dimaksudkan|ambiguous|multiple\s+(?:matching\s+)?(?:identit|entr|profile)|which\s+(?:one|person)|mana satu|sila pastikan nama|lebih daripada satu)/i.test(txt);
+    if (!looksAmbiguous) return [];
+
+    var seen = {};
+    var names = [];
+    var skipRe = /^(nota|note|amaran|warning|tip|contoh|example|field|value|image|gambar|profil|profile|entri|identiti|identity|status|cadangan|pilihan)$/i;
+
+    function addCandidate(raw) {
+      var clean = String(raw || '')
+        .replace(/^["'“”‘’•\-–—\d.)\s]+/, '')
+        .replace(/["'“”‘’.,:;!?)\s]+$/, '')
+        .trim();
+      if (clean.length < 2 || clean.length > 60) return;
+      if (skipRe.test(clean)) return;
+      if (clean.indexOf('http') === 0 || /@|\//.test(clean)) return;
+      var key = clean.toLowerCase();
+      if (seen[key]) return;
+      seen[key] = true;
+      names.push(clean);
+    }
+
+    if (mdBody) {
+      mdBody.querySelectorAll('strong, b').forEach(function (el) {
+        if (el.closest('table')) return;
+        addCandidate(el.textContent || '');
+      });
+      if (names.length < 2) {
+        mdBody.querySelectorAll('li').forEach(function (li) {
+          var firstLine = (li.textContent || '').split(/[\n–—:(]/)[0];
+          if (firstLine && firstLine.trim().split(/\s+/).length <= 5) {
+            addCandidate(firstLine);
+          }
+        });
+      }
+    }
+
+    return names.length >= 2 ? names.slice(0, 8) : [];
+  }
+
+  function buildDisambiguationSpec(candidates) {
+    var options = candidates.map(function (name, idx) {
+      return {
+        id: 'cand_' + idx,
+        label: name,
+        description: 'Paparkan profil lengkap dan semua gambar rujukan bagi ' + name,
+        prompt: 'Tunjukkan profil lengkap dan semua gambar rujukan untuk ' + name + '.'
+      };
+    });
+    options.push({
+      id: '__other_person__',
+      label: 'Individu lain (Another person)',
+      description: 'Taip nama penuh individu lain yang ingin anda cari dalam arkib',
+      customInputPlaceholder: 'Taip nama penuh individu (cth: Datuk Seri …)',
+      customPromptPrefix: 'Tunjukkan profil lengkap dan semua gambar rujukan untuk '
+    });
+    return {
+      surfaceId: 'identity-disambiguate-' + candidates.join('_').toLowerCase().replace(/[^a-z0-9]+/g, '_').slice(0, 48),
+      breadcrumb: ['Arkib', 'Direktori Identiti', 'Pilih Individu'],
+      title: 'Individu mana yang anda maksudkan?',
+      subtitle: 'Pilih salah satu nama di bawah untuk terus paparkan profil & semua gambar rujukan, atau pilih Individu lain.',
+      badge: 'Pilihan Tunggal',
+      choicePicker: {
+        selectionMode: 'single',
+        defaultValue: 'cand_0',
+        options: options
+      },
+      primaryButton: 'Paparkan Profil'
+    };
+  }
+
+  function buildA2UISpecForTools(toolKeys, turnText, mdBody) {
     if (!Array.isArray(toolKeys) || !toolKeys.length) return null;
     var primary = toolKeys[toolKeys.length - 1];
     var bodyTxt = String(turnText || '');
+
+    // Priority check: Ambiguous person lookup (e.g. Lando Norris vs Lando Zawawi)
+    var ambCandidates = extractAmbiguousPersonChoices(mdBody, bodyTxt);
+    if (ambCandidates.length >= 2) {
+      return buildDisambiguationSpec(ambCandidates);
+    }
 
     if (primary === 'arkib_enhance_image') {
       return {
@@ -7473,8 +7552,14 @@
         badge: 'Pilihan Tunggal',
         choicePicker: {
           selectionMode: 'single',
-          defaultValue: 'open_enroll',
+          defaultValue: primary === 'arkib_search_identity' ? 'all_photos' : 'open_enroll',
           options: [
+            {
+              id: 'all_photos',
+              label: 'Paparkan semua gambar rujukan individu ini',
+              description: 'Muatkan semua gambar rujukan tersimpan bagi individu yang baru dicari tanpa had',
+              prompt: 'Tunjukkan semua gambar rujukan yang ada dalam arkib untuk individu ini tanpa had.'
+            },
             {
               id: 'open_enroll',
               label: 'Daftar individu baru atau tambah foto di Arkib Canvas',
@@ -7551,6 +7636,7 @@
     }
     var modifierChecked = spec.modifier ? !!spec.modifier.checked : false;
     var submittedText = '';
+    var customValues = {};
 
     function draw() {
       var chosenIds = Object.keys(selected).filter(function (k) { return selected[k]; });
@@ -7558,11 +7644,15 @@
       var optsHtml = (picker.options || []).map(function (opt) {
         var isSel = !!selected[opt.id];
         var inputType = isSingle ? 'radio' : 'checkbox';
+        var customInputHtml = (isSel && opt.customInputPlaceholder)
+          ? '<div class="a2ui-custom-wrap"><input type="text" class="a2ui-custom-input" data-a2ui-custom="' + escHtml(opt.id) + '" placeholder="' + escHtml(opt.customInputPlaceholder) + '" value="' + escHtml(customValues[opt.id] || '') + '"/></div>'
+          : '';
         return '<label class="a2ui-choice-item' + (isSel ? ' is-selected' : '') + '">' +
           '<input type="' + inputType + '" name="' + escHtml(groupName) + '" value="' + escHtml(opt.id) + '"' + (isSel ? ' checked' : '') + '/>' +
           '<span class="a2ui-choice-copy">' +
           '<span class="a2ui-choice-label">' + escHtml(opt.label) + '</span>' +
           (opt.description ? '<span class="a2ui-choice-desc">' + escHtml(opt.description) + '</span>' : '') +
+          customInputHtml +
           '</span></label>';
       }).join('');
 
@@ -7591,7 +7681,7 @@
         '<button type="button" class="a2ui-btn a2ui-btn-primary" data-a2ui-submit="1"' + (chosenIds.length === 0 ? ' disabled' : '') + '>' + escHtml(btnLabel) + '</button>' +
         '</div></div>';
 
-      container.querySelectorAll('.a2ui-choice-item input').forEach(function (inp) {
+      container.querySelectorAll('.a2ui-choice-item input[type="radio"], .a2ui-choice-item input[type="checkbox"]').forEach(function (inp) {
         inp.onchange = function () {
           if (isSingle) {
             selected = {};
@@ -7601,6 +7691,23 @@
           }
           submittedText = '';
           draw();
+          var customEl = container.querySelector('[data-a2ui-custom="' + inp.value + '"]');
+          if (customEl) {
+            setTimeout(function () { customEl.focus(); }, 20);
+          }
+        };
+      });
+      container.querySelectorAll('[data-a2ui-custom]').forEach(function (txtInp) {
+        txtInp.onclick = function (e) { e.stopPropagation(); };
+        txtInp.oninput = function () {
+          customValues[txtInp.getAttribute('data-a2ui-custom')] = txtInp.value;
+        };
+        txtInp.onkeydown = function (e) {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            var sb = container.querySelector('[data-a2ui-submit]');
+            if (sb) sb.click();
+          }
         };
       });
       var modEl = container.querySelector('[data-a2ui-mod]');
@@ -7616,6 +7723,25 @@
             window.ArkibOpenCanvas(chosenOpts[0].openCanvasMode, 'new', false);
             submittedText = 'Arkib Canvas dibuka';
             draw();
+            return;
+          }
+          if (isSingle && chosenOpts[0].customInputPlaceholder) {
+            var typed = String(customValues[chosenOpts[0].id] || '').trim();
+            if (!typed) {
+              var cEl = container.querySelector('[data-a2ui-custom="' + chosenOpts[0].id + '"]');
+              if (cEl) {
+                cEl.focus();
+                cEl.placeholder = 'Sila taip nama penuh individu di sini…';
+              } else {
+                prefillComposerPrompt(chosenOpts[0].customPromptPrefix || 'Tunjukkan profil arkib untuk ');
+              }
+              return;
+            }
+            var customPrompt = (chosenOpts[0].customPromptPrefix || 'Tunjukkan profil lengkap untuk ') + typed + '.';
+            if (dispatchPromptToLibreChat(customPrompt)) {
+              submittedText = 'Dihantar kepada pembantu';
+              draw();
+            }
             return;
           }
           var finalPrompt = '';
@@ -8032,39 +8158,67 @@
   }
 
   function syncLatestA2UISurface(root, latestCompleted) {
-    // Only show interactive A2UI follow-up surface on the latest completed assistant turn
+    // Wait until assistant finishes streaming so we read full text (e.g. all disambiguation candidates)
+    var turns = Array.prototype.slice.call(root.querySelectorAll('.agent-turn')).filter(function (el) {
+      return !el.closest('#rf-admin-stage') && !el.closest('#ac-drawer');
+    });
+    var lastTurn = turns.length ? turns[turns.length - 1] : null;
+    var lastMd = lastTurn ? lastTurn.querySelector('.markdown.prose.message-content, .markdown, .prose') : null;
+    var lastStreaming = !!(lastMd && (lastMd.classList.contains('result-streaming') || lastMd.classList.contains('submitting')));
+
+    // Determine owner + spec: prefer latestCompleted tool turn, OR disambiguation on latest plain turn
+    var ownerId = '';
+    var anchorParent = null;
+    var mdBody = null;
+    var spec = null;
+
+    if (latestCompleted) {
+      var targetEl = latestCompleted.el;
+      var msgContainer = targetEl.closest('[data-testid="message-item"], .agent-turn, .message-render') || targetEl.parentElement;
+      if (msgContainer && msgContainer.getAttribute('data-arkib-cancelled') !== '1') {
+        mdBody = msgContainer.querySelector('.markdown.prose.message-content, .markdown, .prose');
+        var isTurnStreaming = !!(mdBody && (mdBody.classList.contains('result-streaming') || mdBody.classList.contains('submitting')));
+        if (!isTurnStreaming && mdBody && (mdBody.textContent || '').trim().length > 0) {
+          spec = buildA2UISpecForTools(latestCompleted.toolKeys, mdBody.textContent, mdBody);
+          if (spec) {
+            ownerId = latestCompleted.id + ':' + (spec.surfaceId || 's');
+            anchorParent = mdBody.parentNode || targetEl.parentNode;
+          }
+        }
+      }
+    }
+
+    // Fallback: if the latest assistant turn asks to disambiguate people even without a bound tool card
+    if (!spec && lastTurn && lastMd && !lastStreaming && lastTurn.getAttribute('data-arkib-cancelled') !== '1') {
+      var ambNames = extractAmbiguousPersonChoices(lastMd, lastMd.textContent);
+      if (ambNames.length >= 2) {
+        spec = buildDisambiguationSpec(ambNames);
+        mdBody = lastMd;
+        anchorParent = lastMd.parentNode;
+        ownerId = 'plain_disambig:' + (spec.surfaceId || 's');
+      }
+    }
+
+    // Only keep the active surface on the latest completed turn
     root.querySelectorAll('[data-a2ui-auto="1"]').forEach(function (el) {
-      if (!latestCompleted || el.getAttribute('data-a2ui-owner') !== latestCompleted.id) {
+      if (!ownerId || el.getAttribute('data-a2ui-owner') !== ownerId) {
         el.remove();
       }
     });
-    if (!latestCompleted) return;
+    if (!spec || !ownerId || !anchorParent) return;
 
-    var targetEl = latestCompleted.el;
-    var msgContainer = targetEl.closest('[data-testid="message-item"], .agent-turn, .message-render') || targetEl.parentElement;
-    if (!msgContainer) return;
-
-    // Wait until assistant markdown text has rendered in the turn before appending follow-up card
-    var mdBody = msgContainer.querySelector('.markdown, .prose');
-    if (msgContainer.getAttribute('data-arkib-cancelled') === '1') return;
-    var spec = buildA2UISpecForTools(latestCompleted.toolKeys, mdBody ? mdBody.textContent : '');
-    if (!spec) return;
-    var anchorParent = (mdBody && mdBody.parentNode) ? mdBody.parentNode : targetEl.parentNode;
-    if (!anchorParent) return;
-
-    var existing = anchorParent.querySelector('[data-a2ui-auto="1"][data-a2ui-owner="' + latestCompleted.id + '"]');
+    var existing = anchorParent.querySelector('[data-a2ui-auto="1"][data-a2ui-owner="' + ownerId + '"]');
     if (existing) return;
 
     var host = document.createElement('div');
     host.className = 'a2ui-surface';
     host.setAttribute('data-a2ui-auto', '1');
-    host.setAttribute('data-a2ui-owner', latestCompleted.id);
+    host.setAttribute('data-a2ui-owner', ownerId);
     if (mdBody && mdBody.nextSibling) {
       anchorParent.insertBefore(host, mdBody.nextSibling);
     } else {
       anchorParent.appendChild(host);
     }
-    a2uiBoundMap.set(targetEl, host);
     renderA2UISurface(host, spec);
   }
 
