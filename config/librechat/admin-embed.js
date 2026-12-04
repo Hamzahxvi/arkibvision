@@ -5563,21 +5563,22 @@
       '  </div>' +
       '  <div class="ac-form-grid">' +
       '    <div class="ac-field arkib-field" id="ac-new-name-wrap"><label for="ac-enr-name">Full Name <span class="ac-req">*</span></label><input id="ac-enr-name" class="ac-input" placeholder="e.g. Datuk Seri …" value="' + esc(d.suggested_identity || '') + '"/></div>' +
-      '    <div class="ac-field arkib-field" id="ac-exist-name-wrap" style="display:none"><label for="ac-enr-existing">Select Enrolled Person <span class="ac-req">*</span></label>' +
+      '    <div class="ac-field arkib-field" id="ac-exist-name-wrap" style="display:none;grid-column:1 / -1"><label for="ac-enr-existing">Select Enrolled Person <span class="ac-req">*</span></label>' +
       '      <select id="ac-enr-existing" class="ac-select">' +
       '        <option value="">— Choose person —</option>' +
       people.map(function (n) { return '<option value="' + esc(n) + '">' + esc(n) + '</option>'; }).join('') +
       '      </select>' +
       '    </div>' +
-      '    <div class="ac-field"><label for="ac-enr-group">Group Folder</label>' +
+      '    <div class="ac-field" id="ac-group-wrap"><label for="ac-enr-group">Group Folder</label>' +
       '      <select id="ac-enr-group" class="ac-select">' +
       '        <option value="">Unassigned</option>' +
       groups.map(function (g) { return '<option value="' + esc(g.slug || g.name) + '">' + esc(g.name) + '</option>'; }).join('') +
       '      </select>' +
       '    </div>' +
       '  </div>' +
+      '  <div id="ac-exist-info-note" class="ac-crop-status" style="display:none;margin-top:8px">' + AC_ICONS.check + '<span>Existing profile detected — only the new face photo will be added; existing Group Folder, Public Details, and Private Details will remain unchanged.</span></div>' +
       '</section>' +
-      '<section class="ac-section" style="gap:10px">' +
+      '<section class="ac-section" id="ac-enr-details-sec" style="gap:10px">' +
       '  <div class="ac-disclosure ac-open" id="ac-disc-public">' +
       '    <button type="button" class="ac-disclosure-trigger" aria-expanded="true">' +
       '      <span class="ac-disclosure-left">' + AC_ICONS.globe + '<span>Public Details</span><span class="ac-disclosure-hint">Visible in Chat</span></span>' +
@@ -5620,18 +5621,54 @@
 
     bindDisclosures(body);
 
+    function findExistingPersonMatch(rawName) {
+      var clean = String(rawName || '').trim().toLowerCase();
+      if (!clean) return '';
+      for (var i = 0; i < people.length; i++) {
+        if (String(people[i] || '').trim().toLowerCase() === clean) {
+          return people[i];
+        }
+      }
+      return '';
+    }
+
+    function syncEnrollModeUi() {
+      var nameInput = document.getElementById('ac-enr-name');
+      var matchedExisting = ac.enrollMode === 'new' && nameInput ? findExistingPersonMatch(nameInput.value) : '';
+      var skipDetails = ac.enrollMode === 'existing' || !!matchedExisting;
+
+      var newWrap = document.getElementById('ac-new-name-wrap');
+      var existWrap = document.getElementById('ac-exist-name-wrap');
+      var groupWrap = document.getElementById('ac-group-wrap');
+      var detailsSec = document.getElementById('ac-enr-details-sec');
+      var existNote = document.getElementById('ac-exist-info-note');
+      var ln = document.getElementById('ac-lbl-new');
+      var le = document.getElementById('ac-lbl-exist');
+
+      if (newWrap) {
+        newWrap.style.display = ac.enrollMode === 'new' ? 'flex' : 'none';
+        newWrap.style.gridColumn = (ac.enrollMode === 'new' && skipDetails) ? '1 / -1' : '';
+      }
+      if (existWrap) existWrap.style.display = ac.enrollMode === 'existing' ? 'flex' : 'none';
+      if (groupWrap) groupWrap.style.display = skipDetails ? 'none' : 'flex';
+      if (detailsSec) detailsSec.style.display = skipDetails ? 'none' : 'flex';
+      if (existNote) existNote.style.display = skipDetails ? 'flex' : 'none';
+      if (ln) ln.classList.toggle('ac-selected', ac.enrollMode === 'new');
+      if (le) le.classList.toggle('ac-selected', ac.enrollMode === 'existing');
+    }
+
     // Toggle New vs Existing Person
     body.querySelectorAll('input[name="ac-enr-mode"]').forEach(function (rad) {
       rad.addEventListener('change', function () {
         ac.enrollMode = rad.value;
-        document.getElementById('ac-new-name-wrap').style.display = ac.enrollMode === 'new' ? 'flex' : 'none';
-        document.getElementById('ac-exist-name-wrap').style.display = ac.enrollMode === 'existing' ? 'flex' : 'none';
-        var ln = document.getElementById('ac-lbl-new');
-        var le = document.getElementById('ac-lbl-exist');
-        if (ln) ln.classList.toggle('ac-selected', ac.enrollMode === 'new');
-        if (le) le.classList.toggle('ac-selected', ac.enrollMode === 'existing');
+        syncEnrollModeUi();
       });
     });
+    var enrNameField = document.getElementById('ac-enr-name');
+    if (enrNameField) {
+      enrNameField.addEventListener('input', syncEnrollModeUi);
+    }
+    syncEnrollModeUi();
 
     // HTML5 Canvas Editor + Drag-and-Drop Photo Dropzone
     var stage = document.getElementById('ac-canvas-stage');
@@ -5868,6 +5905,36 @@
     // Allow Ctrl+V image paste straight into Enrollment Canvas
     ac._loadEditorImage = loadEditorImage;
 
+    function notifyChatAfterEnrollment(messageText) {
+      var clean = String(messageText || '').trim();
+      if (!clean) return false;
+      var ta = document.getElementById('prompt-textarea') ||
+        document.querySelector('form textarea:not(#rf-admin-stage textarea):not(#ac-drawer textarea)');
+      if (!ta) return false;
+      if (ta.tagName === 'TEXTAREA' || ta.tagName === 'INPUT') {
+        var setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value');
+        if (setter && setter.set) setter.set.call(ta, clean);
+        else ta.value = clean;
+        ta.dispatchEvent(new Event('input', { bubbles: true }));
+        ta.dispatchEvent(new Event('change', { bubbles: true }));
+      } else if (ta.isContentEditable) {
+        ta.textContent = clean;
+        ta.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+      ta.focus();
+      setTimeout(function () {
+        var form = ta.closest && ta.closest('form');
+        var sendBtn = (form && form.querySelector('button[data-testid="send-button"]:not(:disabled), button[type="submit"]:not(:disabled)')) ||
+          document.querySelector('button[data-testid="send-button"]:not(:disabled)');
+        if (sendBtn) {
+          sendBtn.click();
+        } else {
+          ta.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
+        }
+      }, 100);
+      return true;
+    }
+
     // Submit Enrollment
     document.getElementById('ac-enr-submit').onclick = async function () {
       var btn = this;
@@ -5880,6 +5947,14 @@
       }
       var existingId = isExist && existingEl ? existingEl.value.trim() : '';
       var newName = !isExist && newNameEl ? newNameEl.value.trim() : '';
+      if (!isExist && newName) {
+        var matchedName = findExistingPersonMatch(newName);
+        if (matchedName) {
+          isExist = true;
+          existingId = matchedName;
+          newName = '';
+        }
+      }
       var target = existingId || newName;
       if (!target) {
         var targetEl = isExist ? existingEl : newNameEl;
@@ -5897,19 +5972,26 @@
         return;
       }
 
-      var pub = {
+      var groupSel = document.getElementById('ac-enr-group');
+      var groupVal = isExist ? '' : (groupSel ? groupSel.value : '');
+      var groupLabel = (!isExist && groupSel && groupSel.selectedIndex > 0)
+        ? (groupSel.options[groupSel.selectedIndex].textContent || '').trim()
+        : '';
+
+      var pub = isExist ? {} : {
         description: document.getElementById('ac-pub-desc').value.trim(),
         location: document.getElementById('ac-pub-loc').value.trim(),
         photograph_by: document.getElementById('ac-pub-photog').value.trim(),
         date: document.getElementById('ac-pub-date').value.trim()
       };
-      var priv = {
+      var priv = isExist ? {} : {
         no_kp: document.getElementById('ac-priv-nokp').value.trim(),
         phone: document.getElementById('ac-priv-phone').value.trim(),
         email: document.getElementById('ac-priv-email').value.trim(),
         dob: document.getElementById('ac-priv-dob').value.trim(),
         address: document.getElementById('ac-priv-addr').value.trim()
       };
+      var notesVal = isExist ? '' : document.getElementById('ac-enr-notes').value.trim();
 
       btn.disabled = true;
       try {
@@ -5921,18 +6003,32 @@
             image_base64: imgB64,
             identity_name: newName,
             existing_identity: existingId || null,
-            group_folder: document.getElementById('ac-enr-group').value,
+            group_folder: groupVal,
             public_fields: pub,
             private_fields: priv,
-            notes: document.getElementById('ac-enr-notes').value.trim()
+            notes: notesVal
           })
         });
         if (r.ok && r.data) {
+          var finalName = r.data.identity || target;
+          var chatSummary = '';
           if (r.data.is_admin) {
-            acToast('Enrolled directly: ' + (r.data.identity || target), true);
+            if (isExist) {
+              acToast('Added new photo to existing profile: ' + finalName, true);
+              chatSummary = 'I have just added a new face photo to the existing profile of "' + finalName + '" via Identity Enrollment (existing Group Folder, Public Details, and Private Details were kept unchanged). Please confirm the updated profile.';
+            } else {
+              acToast('Enrolled directly: ' + finalName, true);
+              chatSummary = 'I have just enrolled a new identity "' + finalName + '"' + (groupLabel ? ' in group "' + groupLabel + '"' : '') + ' via Identity Enrollment. Please confirm the newly enrolled profile details.';
+            }
           } else {
-            acToast('Submitted for Admin approval: ' + (r.data.request_id || 'REQ') + ' (' + target + ')', true);
+            var reqId = r.data.request_id || 'REQ';
+            acToast('Submitted for Admin approval: ' + reqId + ' (' + finalName + ')', true);
+            chatSummary = 'I have submitted an identity enrollment request (' + reqId + ') for "' + finalName + '" via Identity Enrollment for Admin approval. Please confirm the submission status.';
           }
+          closeCanvas();
+          setTimeout(function () {
+            notifyChatAfterEnrollment(chatSummary);
+          }, 150);
         } else {
           acToast('Error: ' + (r.data && r.data.reason || 'Enrollment failed'), false);
         }
