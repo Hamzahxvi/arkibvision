@@ -7432,37 +7432,22 @@
     }
 
     if (primary === 'arkib_decode_jawi' || primary === 'arkib_ocr_document' || primary === 'arkib_decode_ancient_script') {
+      var canvasSid = '';
+      if (mdBody) {
+        var cLink = mdBody.querySelector('a[href*="#arkib-canvas:ocr:"]');
+        if (cLink) {
+          var mSid = (cLink.getAttribute('href') || '').match(/#arkib-canvas:ocr:([a-zA-Z0-9_-]+)/);
+          if (mSid && mSid[1]) canvasSid = mSid[1];
+        }
+      }
       return {
-        surfaceId: 'doc-followup',
-        breadcrumb: ['Archive', 'Manuscripts & OCR', 'Next Steps'],
-        title: 'Document Follow-Up Actions',
-        subtitle: 'Select any additional analysis you would like for this transcription.',
-        badge: 'Multi-Select',
-        choicePicker: {
-          selectionMode: 'multiple',
-          defaultValues: ['summary'],
-          options: [
-            {
-              id: 'summary',
-              label: 'Generate concise archival summary',
-              description: 'Draft a short structured summary suitable for catalog registration',
-              prompt: 'draft a concise archival summary for this transcription'
-            },
-            {
-              id: 'translate_en',
-              label: 'Translate into English',
-              description: 'Provide a clear English translation alongside the Standard BM text',
-              prompt: 'translate the transcription into clear English'
-            },
-            {
-              id: 'entities',
-              label: 'List key names, dates, and historical places',
-              description: 'Extract structured entities and Hijri/Masihi dates for indexing',
-              prompt: 'list the key people, dates, and historical places mentioned in this text'
-            }
-          ]
-        },
-        primaryButton: 'Run Selected Actions'
+        surfaceId: 'jawi-inline-editor',
+        kind: 'jawi_editor',
+        breadcrumb: ['Arkib', 'Manuskrip & OCR', 'Editor Transkripsi Dalam Chat'],
+        title: 'Sunting & Sahkan Transkripsi Jawi / Rumi',
+        subtitle: 'Betulkan teks Jawi atau Rumi terus di sini, ajar perkataan kamus DBP, eksport PDF/DOCX, atau simpan ke arkib.',
+        canvasSessionId: canvasSid,
+        initialReplyText: bodyTxt
       };
     }
 
@@ -7615,8 +7600,319 @@
     return null;
   }
 
+  var CHAT_API_ORIGIN = (window.location.hostname === '127.0.0.1' || window.location.hostname === 'localhost')
+    ? ('http://' + window.location.hostname + ':8005')
+    : 'http://127.0.0.1:8005';
+
+  function splitJawiAndRumiFromReply(rawText) {
+    var lines = String(rawText || '').split(/\r?\n/).map(function (l) { return l.trim(); }).filter(Boolean);
+    var jawiLines = [];
+    var rumiLines = [];
+    lines.forEach(function (line) {
+      if (/^\[?open\b.*canvas\]?$/i.test(line) || /^buka\b.*canvas/i.test(line)) return;
+      if (/[\u0600-\u06FF]/.test(line)) {
+        jawiLines.push(line);
+      } else {
+        rumiLines.push(line);
+      }
+    });
+    return {
+      jawi: jawiLines.join('\n'),
+      rumi: rumiLines.join('\n')
+    };
+  }
+
+  function renderA2UIJawiEditor(container, spec) {
+    var uid = 'a2jw_' + Math.random().toString(36).slice(2, 8);
+    var split = splitJawiAndRumiFromReply(spec.initialReplyText || '');
+    var stateJ = {
+      sessionId: spec.canvasSessionId || 'new',
+      jawiText: split.jawi,
+      rumiText: split.rumi,
+      rumiManual: !split.jawi && !!split.rumi,
+      lexiconPairs: [],
+      previewTimer: null
+    };
+
+    var crumbsHtml = renderBreadcrumbHtml(spec.breadcrumb);
+    var keysHtml = ['چ', 'ڠ', 'ڤ', 'ݢ', 'ۏ', 'ڽ'].map(function (ch) {
+      return '<button type="button" class="a2ui-jawi-key" data-jw-key="' + ch + '" title="Sisip huruf ' + ch + '">' + ch + '</button>';
+    }).join('');
+
+    container.innerHTML =
+      '<div class="a2ui-jawi-card">' +
+      crumbsHtml +
+      '<div class="a2ui-jawi-top">' +
+      '<div><h4 class="a2ui-title">' + escHtml(spec.title || 'Sunting Transkripsi Jawi / Rumi') + '</h4>' +
+      (spec.subtitle ? '<p class="a2ui-sub">' + escHtml(spec.subtitle) + '</p>' : '') + '</div>' +
+      '<div class="a2ui-jawi-badges">' +
+      '<span class="a2ui-jawi-pill is-ok" id="' + uid + '_cov" style="display:none"></span>' +
+      '<span class="a2ui-jawi-pill" id="' + uid + '_style" style="display:none"></span>' +
+      '<span class="a2ui-jawi-pill is-gold" id="' + uid + '_hijri" style="display:none"></span>' +
+      '<button type="button" class="a2ui-jawi-mini-btn" id="' + uid + '_open_canvas">Buka Skrin Penuh (Canvas)</button>' +
+      '</div></div>' +
+      '<div class="a2ui-jawi-grid">' +
+      '<div class="a2ui-jawi-pane">' +
+      '<div class="a2ui-jawi-pane-head"><span>Teks Jawi (RTL · Auto-Transliterasi)</span><div class="a2ui-jawi-keys">' + keysHtml + '<button type="button" class="a2ui-jawi-mini-btn" id="' + uid + '_copy_j">Salin</button></div></div>' +
+      '<textarea class="a2ui-jawi-ta is-rtl" id="' + uid + '_jawi" placeholder="Tampal atau sunting teks Jawi di sini untuk transliterasi Rumi DBP secara langsung…">' + escHtml(stateJ.jawiText) + '</textarea>' +
+      '</div>' +
+      '<div class="a2ui-jawi-pane">' +
+      '<div class="a2ui-jawi-pane-head"><span>Bahasa Melayu Standard (Rumi DBP · Boleh Disunting)</span><button type="button" class="a2ui-jawi-mini-btn" id="' + uid + '_copy_r">Salin</button></div>' +
+      '<textarea class="a2ui-jawi-ta" id="' + uid + '_rumi" placeholder="Sunting dan perbaiki ejaan Rumi DBP di sini…">' + escHtml(stateJ.rumiText) + '</textarea>' +
+      '</div>' +
+      '</div>' +
+      '<div class="a2ui-jawi-pane">' +
+      '<div class="a2ui-jawi-pane-head"><span>Ajar Kamus Jawi → Rumi DBP (Pilihan)</span><span style="font-weight:400;opacity:0.75">Betulkan perkataan klasik supaya sistem ingat pada masa hadapan</span></div>' +
+      '<div class="a2ui-jawi-lex-row">' +
+      '<input type="text" class="a2ui-jawi-inp" dir="rtl" id="' + uid + '_lex_j" placeholder="Perkataan Jawi (cth: متهاري)"/>' +
+      '<input type="text" class="a2ui-jawi-inp" id="' + uid + '_lex_r" placeholder="Ejaan Rumi DBP (cth: matahari)"/>' +
+      '<button type="button" class="a2ui-jawi-btn" id="' + uid + '_lex_add">+ Tambah</button>' +
+      '</div>' +
+      '<div class="a2ui-jawi-lex-list" id="' + uid + '_lex_list"></div>' +
+      '</div>' +
+      '<div class="a2ui-jawi-lex-row" style="grid-template-columns:1fr 1fr">' +
+      '<input type="text" class="a2ui-jawi-inp" id="' + uid + '_title" placeholder="Tajuk dokumen (cth: Manuskrip Jawi Klasik)"/>' +
+      '<input type="text" class="a2ui-jawi-inp" id="' + uid + '_notes" placeholder="Catatan arkib (pilihan)…"/>' +
+      '</div>' +
+      '<div class="a2ui-jawi-foot">' +
+      '<div class="a2ui-jawi-btns">' +
+      '<button type="button" class="a2ui-jawi-btn is-primary" id="' + uid + '_save">Simpan Transkripsi Disahkan</button>' +
+      '<button type="button" class="a2ui-jawi-btn" id="' + uid + '_pdf">Muat Turun PDF</button>' +
+      '<button type="button" class="a2ui-jawi-btn" id="' + uid + '_docx">Muat Turun DOCX</button>' +
+      '<button type="button" class="a2ui-jawi-btn" id="' + uid + '_summarize">Ringkaskan Teks Disemak</button>' +
+      '</div>' +
+      '<span class="a2ui-jawi-status" id="' + uid + '_status"></span>' +
+      '</div></div>';
+
+    var jawiTa = container.querySelector('#' + uid + '_jawi');
+    var rumiTa = container.querySelector('#' + uid + '_rumi');
+    var covEl = container.querySelector('#' + uid + '_cov');
+    var styleEl = container.querySelector('#' + uid + '_style');
+    var hijriEl = container.querySelector('#' + uid + '_hijri');
+    var statusEl = container.querySelector('#' + uid + '_status');
+    var lexJ = container.querySelector('#' + uid + '_lex_j');
+    var lexR = container.querySelector('#' + uid + '_lex_r');
+    var lexList = container.querySelector('#' + uid + '_lex_list');
+    var titleIn = container.querySelector('#' + uid + '_title');
+    var notesIn = container.querySelector('#' + uid + '_notes');
+
+    function setStatus(msg, isErr) {
+      if (!statusEl) return;
+      statusEl.textContent = msg || '';
+      statusEl.className = 'a2ui-jawi-status' + (isErr ? ' is-err' : '');
+    }
+
+    async function runPreview() {
+      var val = jawiTa.value;
+      stateJ.jawiText = val;
+      if (!val.trim()) return;
+      try {
+        var resp = await fetch(CHAT_API_ORIGIN + '/canvas/api/jawi-preview', {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ jawi_text: val })
+        });
+        if (!resp.ok) return;
+        var d = await resp.json();
+        if (!stateJ.rumiManual && d.standard_malay_rumi_text) {
+          stateJ.rumiText = d.standard_malay_rumi_text;
+          rumiTa.value = stateJ.rumiText;
+        }
+        if (typeof d.coverage_pct === 'number' && covEl) {
+          covEl.style.display = 'inline-flex';
+          covEl.textContent = 'Liputan DBP: ' + d.coverage_pct.toFixed(1) + '%';
+        }
+        if (d.script_style && styleEl) {
+          styleEl.style.display = 'inline-flex';
+          styleEl.textContent = d.script_style === 'old_classical_jawi_or_mixed' ? 'Jawi Klasik' : 'Jawi Moden';
+        }
+        if (Array.isArray(d.hijri_colophon_dates) && d.hijri_colophon_dates.length && hijriEl) {
+          var h0 = d.hijri_colophon_dates[0];
+          hijriEl.style.display = 'inline-flex';
+          hijriEl.textContent = h0.hijri_date + ' → ' + h0.gregorian_date_masihi;
+        }
+      } catch (_) {}
+    }
+
+    function schedulePreview() {
+      stateJ.rumiManual = false;
+      clearTimeout(stateJ.previewTimer);
+      stateJ.previewTimer = setTimeout(runPreview, 260);
+    }
+
+    // If a Canvas OCR session ID exists in the reply, hydrate full Jawi + Rumi + title automatically!
+    if (stateJ.sessionId && stateJ.sessionId !== 'new') {
+      fetch(CHAT_API_ORIGIN + '/canvas/api/session/ocr/' + encodeURIComponent(stateJ.sessionId), { credentials: 'include' })
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (d) {
+          if (!d) return;
+          if (d.jawi_text && !jawiTa.value.trim()) {
+            stateJ.jawiText = d.jawi_text;
+            jawiTa.value = d.jawi_text;
+          }
+          if (d.rumi_text && (!rumiTa.value.trim() || stateJ.jawiText)) {
+            stateJ.rumiText = d.rumi_text;
+            rumiTa.value = d.rumi_text;
+          }
+          if (d.title && titleIn && !titleIn.value.trim()) titleIn.value = d.title;
+          if (jawiTa.value.trim()) runPreview();
+        })
+        .catch(function () {});
+    } else if (stateJ.jawiText.trim()) {
+      runPreview();
+    }
+
+    jawiTa.addEventListener('input', schedulePreview);
+    rumiTa.addEventListener('input', function () {
+      stateJ.rumiText = rumiTa.value;
+      stateJ.rumiManual = true;
+    });
+
+    container.querySelectorAll('[data-jw-key]').forEach(function (kbtn) {
+      kbtn.onclick = function () {
+        var ch = kbtn.getAttribute('data-jw-key');
+        var s = jawiTa.selectionStart || 0;
+        var e = jawiTa.selectionEnd || 0;
+        jawiTa.value = jawiTa.value.slice(0, s) + ch + jawiTa.value.slice(e);
+        jawiTa.focus();
+        jawiTa.selectionStart = jawiTa.selectionEnd = s + ch.length;
+        schedulePreview();
+      };
+    });
+
+    container.querySelector('#' + uid + '_copy_j').onclick = function () {
+      if (navigator.clipboard) navigator.clipboard.writeText(jawiTa.value || '').then(function () { setStatus('Teks Jawi disalin', false); }).catch(function () {});
+    };
+    container.querySelector('#' + uid + '_copy_r').onclick = function () {
+      if (navigator.clipboard) navigator.clipboard.writeText(rumiTa.value || '').then(function () { setStatus('Teks Rumi disalin', false); }).catch(function () {});
+    };
+
+    container.querySelector('#' + uid + '_open_canvas').onclick = function () {
+      if (typeof window.ArkibOpenCanvas === 'function') {
+        window.ArkibOpenCanvas('ocr', stateJ.sessionId || 'new', false);
+      }
+    };
+
+    function drawLexChips() {
+      lexList.innerHTML = stateJ.lexiconPairs.map(function (p, i) {
+        return '<span class="a2ui-jawi-lex-chip">' + escHtml(p.jawi) + ' → ' + escHtml(p.rumi) +
+          ' <b data-jw-rm="' + i + '" title="Buang">×</b></span>';
+      }).join('');
+      lexList.querySelectorAll('[data-jw-rm]').forEach(function (rm) {
+        rm.onclick = function () {
+          stateJ.lexiconPairs.splice(parseInt(rm.getAttribute('data-jw-rm'), 10), 1);
+          drawLexChips();
+        };
+      });
+    }
+
+    container.querySelector('#' + uid + '_lex_add').onclick = function () {
+      var j = (lexJ.value || '').trim();
+      var r = (lexR.value || '').trim();
+      if (!j || !r) {
+        setStatus('Masukkan kedua-dua perkataan Jawi dan ejaan Rumi DBP.', true);
+        (!j ? lexJ : lexR).focus();
+        return;
+      }
+      stateJ.lexiconPairs.push({ jawi: j, rumi: r });
+      lexJ.value = '';
+      lexR.value = '';
+      drawLexChips();
+      setStatus('Pasangan kamus ditambah (' + stateJ.lexiconPairs.length + '). Klik Simpan untuk rekod.', false);
+    };
+
+    async function exportFile(fmt) {
+      var jv = jawiTa.value.trim();
+      var rv = rumiTa.value.trim();
+      if (!jv && !rv) { setStatus('Masukkan teks Jawi atau Rumi dahulu.', true); return; }
+      var tVal = (titleIn && titleIn.value.trim()) || 'Transkripsi Manuskrip Jawi';
+      var nVal = (notesIn && notesIn.value.trim()) || '';
+      setStatus('Menjana fail ' + fmt.toUpperCase() + '…', false);
+      try {
+        var resp = await fetch(CHAT_API_ORIGIN + '/canvas/api/export-transcription/' + fmt, {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ title: tVal, jawi_text: jv, rumi_text: rv, notes: nVal })
+        });
+        if (!resp.ok) { setStatus('Gagal muat turun (' + resp.status + ')', true); return; }
+        var blob = await resp.blob();
+        var url = URL.createObjectURL(blob);
+        var a = document.createElement('a');
+        a.href = url;
+        a.download = tVal.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') + '.' + fmt;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(function () { URL.revokeObjectURL(url); }, 1500);
+        setStatus('Fail ' + fmt.toUpperCase() + ' dimuat turun.', false);
+      } catch (err) {
+        setStatus('Ralat eksport: ' + err.message, true);
+      }
+    }
+
+    container.querySelector('#' + uid + '_pdf').onclick = function () { exportFile('pdf'); };
+    container.querySelector('#' + uid + '_docx').onclick = function () { exportFile('docx'); };
+
+    var saveBtn = container.querySelector('#' + uid + '_save');
+    saveBtn.onclick = async function () {
+      var jv = jawiTa.value.trim();
+      var rv = rumiTa.value.trim();
+      if (!jv && !rv) { setStatus('Masukkan teks Jawi atau Rumi sebelum menyimpan.', true); return; }
+      saveBtn.disabled = true;
+      setStatus('Menyimpan transkripsi…', false);
+      try {
+        var resp = await fetch(CHAT_API_ORIGIN + '/canvas/api/submit-ocr-edit', {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            session_id: stateJ.sessionId || 'new',
+            document_slug: null,
+            document_title: (titleIn && titleIn.value.trim()) || null,
+            edited_jawi_text: jv,
+            edited_rumi_text: rv,
+            lexicon_suggestions: stateJ.lexiconPairs,
+            notes: (notesIn && notesIn.value.trim()) || null
+          })
+        });
+        var data = await resp.json().catch(function () { return {}; });
+        if (resp.ok && data) {
+          if (data.status === 'saved_by_admin') {
+            setStatus('Disimpan ke arkib (' + (data.document_slug || 'dokumen') + ', +' + (data.lexicon_added || 0) + ' kamus DBP).', false);
+          } else {
+            setStatus('Dihantar untuk kelulusan Admin: ' + (data.request_id || 'REQ'), false);
+          }
+        } else {
+          setStatus('Gagal simpan: ' + (data.reason || resp.status), true);
+        }
+      } catch (err) {
+        setStatus('Ralat rangkaian: ' + err.message, true);
+      } finally {
+        saveBtn.disabled = false;
+      }
+    };
+
+    container.querySelector('#' + uid + '_summarize').onclick = function () {
+      var rv = rumiTa.value.trim();
+      var jv = jawiTa.value.trim();
+      var body = rv || jv;
+      if (!body) { setStatus('Tiada teks untuk diringkaskan.', true); return; }
+      dispatchPromptToLibreChat(
+        'Berikut ialah teks transkripsi yang telah saya semak dan sunting:\n\n' + body +
+        '\n\nSila hasilkan ringkasan arkib yang kemas dalam Bahasa Melayu (DBP) serta senaraikan nama, tarikh, dan lokasi penting jika ada.'
+      );
+    };
+  }
+
   function renderA2UISurface(container, spec) {
-    if (!container || !spec || !spec.choicePicker) return;
+    if (!container || !spec) return;
+    if (spec.kind === 'jawi_editor') {
+      renderA2UIJawiEditor(container, spec);
+      return;
+    }
+    if (!spec.choicePicker) return;
     var picker = spec.choicePicker;
     var isSingle = picker.selectionMode === 'single';
     var groupName = 'a2ui_' + (spec.surfaceId || 's') + '_' + Math.random().toString(36).slice(2, 8);

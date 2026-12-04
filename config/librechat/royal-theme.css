@@ -5964,3 +5964,309 @@ html:not(.dark) .arkib-notif-close:hover {
   from { opacity: 0; transform: translateX(16px); }
   to { opacity: 1; transform: translateX(0); }
 }
+
+/* ─── Inline Interactive A2UI Jawi & OCR Editor Workbench Inside Chat ─────── */
+.a2ui-jawi-card {
+  border-radius: 12px;
+  border: 1px solid rgba(59, 130, 246, 0.28);
+  background: #0f172a;
+  color: #f8fafc;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  margin-top: 8px;
+}
+html:not(.dark) .a2ui-jawi-card {
+  background: #ffffff;
+  color: #0f172a;
+  border-color: rgba(37, 99, 235, 0.26);
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.05);
+}
+.a2ui-jawi-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.a2ui-jawi-badges {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.a2ui-jawi-pill {
+  font-size: 0.68rem;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(59, 130, 246, 0.16);
+  color: #93c5fd;
+  border: 1px solid rgba(59, 130, 246, 0.28);
+}
+.a2ui-jawi-pill.is-ok {
+  background: rgba(16, 185, 129, 0.16);
+  color: #34d399;
+  border-color: rgba(16, 185, 129, 0.32);
+}
+.a2ui-jawi-pill.is-gold {
+  background: rgba(245, 158, 11, 0.16);
+  color: #fbbf24;
+  border-color: rgba(245, 158, 11, 0.32);
+}
+html:not(.dark) .a2ui-jawi-pill {
+  background: #eff6ff;
+  color: #1d4ed8;
+  border-color: rgba(37, 99, 235, 0.26);
+}
+html:not(.dark) .a2ui-jawi-pill.is-ok {
+  background: #ecfdf5;
+  color: #047857;
+  border-color: rgba(5, 150, 105, 0.26);
+}
+html:not(.dark) .a2ui-jawi-pill.is-gold {
+  background: #fffbeb;
+  color: #b45309;
+  border-color: rgba(217, 119, 6, 0.28);
+}
+.a2ui-jawi-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+@media (max-width: 720px) {
+  .a2ui-jawi-grid { grid-template-columns: 1fr; }
+}
+.a2ui-jawi-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.a2ui-jawi-pane-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: #cbd5e1;
+}
+html:not(.dark) .a2ui-jawi-pane-head {
+  color: #334155;
+}
+.a2ui-jawi-keys {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.a2ui-jawi-key {
+  min-width: 24px;
+  height: 22px;
+  padding: 0 5px;
+  border-radius: 5px;
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  background: rgba(30, 41, 59, 0.85);
+  color: #f8fafc;
+  font-size: 0.82rem;
+  cursor: pointer;
+  line-height: 1;
+}
+.a2ui-jawi-key:hover {
+  background: #2563eb;
+  border-color: #3b82f6;
+  color: #ffffff;
+}
+html:not(.dark) .a2ui-jawi-key {
+  background: #f1f5f9;
+  border-color: rgba(15, 23, 42, 0.16);
+  color: #0f172a;
+}
+html:not(.dark) .a2ui-jawi-key:hover {
+  background: #2563eb;
+  color: #ffffff;
+}
+.a2ui-jawi-ta {
+  width: 100%;
+  min-height: 112px;
+  resize: vertical;
+  padding: 9px 11px;
+  border-radius: 8px;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  background: #0b1220;
+  color: #f8fafc;
+  font-size: 0.84rem;
+  line-height: 1.55;
+  outline: none;
+  font-family: inherit;
+}
+.a2ui-jawi-ta:focus {
+  border-color: #3b82f6;
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.20);
+}
+.a2ui-jawi-ta.is-rtl {
+  direction: rtl;
+  text-align: right;
+  font-size: 1rem;
+  line-height: 1.8;
+}
+html:not(.dark) .a2ui-jawi-ta {
+  background: #f8fafc;
+  color: #0f172a;
+  border-color: rgba(15, 23, 42, 0.16);
+}
+html:not(.dark) .a2ui-jawi-ta:focus {
+  background: #ffffff;
+}
+.a2ui-jawi-mini-btn {
+  background: transparent;
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  color: #cbd5e1;
+  font-size: 0.7rem;
+  font-weight: 500;
+  padding: 2px 7px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.a2ui-jawi-mini-btn:hover {
+  background: rgba(59, 130, 246, 0.18);
+  border-color: rgba(59, 130, 246, 0.45);
+  color: #ffffff;
+}
+html:not(.dark) .a2ui-jawi-mini-btn {
+  color: #475569;
+  border-color: rgba(15, 23, 42, 0.16);
+}
+html:not(.dark) .a2ui-jawi-mini-btn:hover {
+  background: #eff6ff;
+  border-color: #2563eb;
+  color: #1d4ed8;
+}
+.a2ui-jawi-lex-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr auto;
+  gap: 6px;
+  align-items: center;
+}
+@media (max-width: 640px) {
+  .a2ui-jawi-lex-row { grid-template-columns: 1fr; }
+}
+.a2ui-jawi-inp {
+  width: 100%;
+  padding: 6px 9px;
+  border-radius: 7px;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  background: #0b1220;
+  color: #f8fafc;
+  font-size: 0.78rem;
+  outline: none;
+}
+.a2ui-jawi-inp:focus {
+  border-color: #3b82f6;
+}
+html:not(.dark) .a2ui-jawi-inp {
+  background: #f8fafc;
+  color: #0f172a;
+  border-color: rgba(15, 23, 42, 0.16);
+}
+.a2ui-jawi-lex-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.a2ui-jawi-lex-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  background: rgba(59, 130, 246, 0.16);
+  color: #dbeafe;
+  border: 1px solid rgba(59, 130, 246, 0.30);
+}
+html:not(.dark) .a2ui-jawi-lex-chip {
+  background: #eff6ff;
+  color: #1e3a8a;
+  border-color: rgba(37, 99, 235, 0.25);
+}
+.a2ui-jawi-lex-chip b {
+  cursor: pointer;
+  color: #f87171;
+  font-weight: 700;
+}
+.a2ui-jawi-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-top: 8px;
+  border-top: 1px solid rgba(148, 163, 184, 0.14);
+}
+html:not(.dark) .a2ui-jawi-foot {
+  border-top-color: rgba(15, 23, 42, 0.10);
+}
+.a2ui-jawi-btns {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.a2ui-jawi-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 11px;
+  border-radius: 8px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  cursor: pointer;
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  background: rgba(30, 41, 59, 0.85);
+  color: #e2e8f0;
+  transition: background 140ms ease, border-color 140ms ease;
+}
+.a2ui-jawi-btn:hover:not(:disabled) {
+  background: rgba(51, 65, 85, 0.95);
+}
+.a2ui-jawi-btn.is-primary {
+  background: #2563eb;
+  border-color: #3b82f6;
+  color: #ffffff;
+}
+.a2ui-jawi-btn.is-primary:hover:not(:disabled) {
+  background: #1d4ed8;
+}
+.a2ui-jawi-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+html:not(.dark) .a2ui-jawi-btn {
+  background: #f8fafc;
+  color: #1e293b;
+  border-color: rgba(15, 23, 42, 0.16);
+}
+html:not(.dark) .a2ui-jawi-btn:hover:not(:disabled) {
+  background: #f1f5f9;
+}
+html:not(.dark) .a2ui-jawi-btn.is-primary {
+  background: #2563eb;
+  border-color: #2563eb;
+  color: #ffffff;
+}
+.a2ui-jawi-status {
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: #34d399;
+}
+.a2ui-jawi-status.is-err {
+  color: #f87171;
+}
+html:not(.dark) .a2ui-jawi-status {
+  color: #047857;
+}
+html:not(.dark) .a2ui-jawi-status.is-err {
+  color: #b91c1c;
+}
