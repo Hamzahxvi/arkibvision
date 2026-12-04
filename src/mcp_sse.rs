@@ -493,64 +493,11 @@ pub fn tool_definitions() -> Vec<Value> {
                     }
                 }),
                 json!({
-                    "name": "arkib_enroll_named_identity",
-                    "description": "Admin direct face enrollment (auto-stages for Guests).",
-                    "inputSchema": {
-                        "type": "object",
-                        "required": ["identity"],
-                        "properties": {
-                            "identity": { "type": "string" },
-                            "image_path": { "type": "string" },
-                            "admin_key": { "type": "string" },
-                            "proposed_metadata": { "type": "string" }
-                        }
-                    }
-                }),
-                json!({
-                    "name": "arkib_enroll_or_learn",
-                    "description": "Admin batch face learning.",
-                    "inputSchema": {
-                        "type": "object",
-                        "properties": {
-                            "image_path": { "type": "string" },
-                            "threshold": { "type": "number" },
-                            "admin_key": { "type": "string" }
-                        }
-                    }
-                }),
-                json!({
                     "name": "arkib_list_pending_requests",
                     "description": "List pending enrollment/metadata/OCR requests.",
                     "inputSchema": {
                         "type": "object",
                         "properties": { "status": { "type": "string", "default": "pending" } }
-                    }
-                }),
-                json!({
-                    "name": "arkib_review_pending_request",
-                    "description": "Admin approve/reject pending request by ID, index, name, or 'latest'.",
-                    "inputSchema": {
-                        "type": "object",
-                        "required": ["request_id", "action"],
-                        "properties": {
-                            "request_id": { "type": "string" },
-                            "action": { "type": "string" },
-                            "admin_key": { "type": "string" },
-                            "comment": { "type": "string" }
-                        }
-                    }
-                }),
-                json!({
-                    "name": "arkib_rename_identity",
-                    "description": "Admin rename an enrolled person.",
-                    "inputSchema": {
-                        "type": "object",
-                        "required": ["old_identity", "new_identity"],
-                        "properties": {
-                            "old_identity": { "type": "string" },
-                            "new_identity": { "type": "string" },
-                            "admin_key": { "type": "string" }
-                        }
                     }
                 }),
                 json!({
@@ -568,20 +515,7 @@ pub fn tool_definitions() -> Vec<Value> {
                             "identity": { "type": "string" },
                             "query": { "type": "string" },
                             "limit": { "type": "integer" },
-                            "photos_only": { "type": "boolean", "default": false, "description": "Set true ONLY if user asks for photos only without profile details." }
-                        }
-                    }
-                }),
-                json!({
-                    "name": "arkib_delete_identity",
-                    "description": "Admin delete enrolled person and vectors.",
-                    "inputSchema": {
-                        "type": "object",
-                        "required": ["identity"],
-                        "properties": {
-                            "identity": { "type": "string" },
-                            "purge_files": { "type": "boolean", "default": true },
-                            "admin_key": { "type": "string" }
+                            "photos_only": { "type": "boolean", "default": false }
                         }
                     }
                 }),
@@ -689,7 +623,7 @@ mod tests {
     #[test]
     fn test_mcp_tool_catalog_and_host_guard() {
         let tools = tool_definitions();
-        assert_eq!(tools.len(), 25);
+        assert_eq!(tools.len(), 20);
         for t in &tools {
             assert!(t["name"].as_str().unwrap_or("").starts_with("arkib_"));
             assert_eq!(t["inputSchema"]["type"].as_str(), Some("object"));

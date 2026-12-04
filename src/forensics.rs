@@ -20,8 +20,61 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::io::{Cursor, Read};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+use std::time::UNIX_EPOCH;
 use walkdir::WalkDir;
+
+#[derive(Clone)]
+struct CachedArchiveHash {
+    size: u64,
+    mtime_secs: u64,
+    sha256: String,
+    ahash: Option<String>,
+}
+
+fn cached_archive_file_hashes(path: &Path, need_ahash: bool) -> Option<(String, Option<String>)> {
+    static CACHE: OnceLock<Mutex<HashMap<PathBuf, CachedArchiveHash>>> = OnceLock::new();
+    let meta = fs::metadata(path).ok()?;
+    let size = meta.len();
+    let mtime_secs = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(guard) = cache.lock()
+        && let Some(hit) = guard.get(path)
+        && hit.size == size
+        && hit.mtime_secs == mtime_secs
+        && (!need_ahash || hit.ahash.is_some())
+    {
+        return Some((hit.sha256.clone(), hit.ahash.clone()));
+    }
+    let bytes = fs::read(path).ok()?;
+    let sha256 = sha256_bytes(&bytes);
+    let ahash = if need_ahash {
+        perceptual_hash_from_bytes(&bytes).ok()
+    } else {
+        None
+    };
+    if let Ok(mut guard) = cache.lock() {
+        if guard.len() > 8_000 {
+            guard.clear();
+        }
+        guard.insert(
+            path.to_path_buf(),
+            CachedArchiveHash {
+                size,
+                mtime_secs,
+                sha256: sha256.clone(),
+                ahash: ahash.clone(),
+            },
+        );
+    }
+    Some((sha256, ahash))
+}
 
 const AI_SOFTWARE_MARKERS: &[&str] = &[
     "stable diffusion",
@@ -824,8 +877,8 @@ pub fn analyze_authenticity(path: &Path, archive_roots: &[&Path]) -> Result<Valu
             if fname.ends_with(".json") || fname.ends_with(".jsonl") {
                 continue;
             }
-            if let Ok(other_bytes) = fs::read(p) {
-                let other_sha = sha256_bytes(&other_bytes);
+            let need_ahash = is_img && is_image_ext(p) && target_ahash.is_some();
+            if let Some((other_sha, other_ahash)) = cached_archive_file_hashes(p, need_ahash) {
                 if other_sha == target_sha {
                     exact_copies.push(json!({
                         "matched_file": normalized_manifest_key(p),
@@ -834,12 +887,8 @@ pub fn analyze_authenticity(path: &Path, archive_roots: &[&Path]) -> Result<Valu
                     }));
                     continue;
                 }
-                if is_img
-                    && is_image_ext(p)
-                    && let (Some(h1), Ok(h2)) =
-                        (&target_ahash, perceptual_hash_from_bytes(&other_bytes))
-                {
-                    let dist = hash_distance(h1, &h2);
+                if let (Some(h1), Some(h2)) = (&target_ahash, &other_ahash) {
+                    let dist = hash_distance(h1, h2);
                     if dist <= PERCEPTUAL_HASH_DISTANCE {
                         near_copies.push(json!({
                             "matched_file": normalized_manifest_key(p),

@@ -1570,6 +1570,26 @@ impl ArkibService {
     /// Layer 3: Pixel-level ELA splice check, local noise CV, 8x8 blockiness, lossless LSB probe
     /// Layer 4: Dedicated zero-temperature local Vision-AI forensic audit fused into the verdict
     /// Layers 1–3 (CPU/disk) run concurrently with Layer 4 (Ollama HTTP) via `tokio::join!`.
+    /// Fast deterministic 3-layer forensics (SHA-256 + cached perceptual duplicate check +
+    /// EXIF/C2PA/watermark + JPEG/ELA/LSB pixel forensics) with ZERO nested Ollama LLM calls.
+    /// Used by conservation, document summary, and general image analysis for ~5-10x faster latency.
+    pub async fn analyze_authenticity_fast(&self, path: &Path) -> Result<Value, String> {
+        let p = path.to_path_buf();
+        let profile_dir = self.cfg.profile_dir.clone();
+        let locations_dir = self.cfg.locations_dir.clone();
+        let documents_dir = self.cfg.documents_dir.clone();
+        tokio::task::spawn_blocking(move || {
+            let roots = [
+                profile_dir.as_path(),
+                locations_dir.as_path(),
+                documents_dir.as_path(),
+            ];
+            analyze_authenticity(&p, &roots)
+        })
+        .await
+        .map_err(|e| format!("Forensics task failed: {e}"))?
+    }
+
     pub async fn analyze_authenticity_deep(&self, path: &Path) -> Result<Value, String> {
         let p = path.to_path_buf();
         let profile_dir = self.cfg.profile_dir.clone();
@@ -1636,7 +1656,7 @@ impl ArkibService {
         });
 
         let (auth_res, vision_res) =
-            tokio::join!(self.analyze_authenticity_deep(&resolved), vision_task);
+            tokio::join!(self.analyze_authenticity_fast(&resolved), vision_task);
         let authenticity = auth_res.unwrap_or_else(|e| json!({ "error": e }));
         let metadata = authenticity
             .get("metadata")
@@ -1645,13 +1665,23 @@ impl ArkibService {
             .unwrap_or_else(|| {
                 extract_file_metadata(&resolved).unwrap_or_else(|e| json!({ "error": e }))
             });
+        let auth_compact = json!({
+            "verdict": authenticity["verdict"],
+            "plain_language_verdict": authenticity["plain_language_verdict"],
+            "fraud_risk": authenticity["fraud_risk"],
+            "confidence": authenticity["confidence"],
+            "is_exact_copy": authenticity["is_exact_copy"],
+            "is_near_duplicate_copy": authenticity["is_near_duplicate_copy"],
+            "c2pa_present": authenticity["c2pa_present"],
+            "camera_exif_present": authenticity["camera_exif_present"],
+        });
         let (matched_locations, faces_detected, conservation) =
             vision_res.unwrap_or_else(|e| (Vec::new(), 0, json!({ "error": e.to_string() })));
 
         json!({
             "file": resolved.file_name().and_then(|s| s.to_str()).unwrap_or(""),
             "file_metadata": metadata,
-            "authenticity_analysis": authenticity,
+            "authenticity_analysis": auth_compact,
             "conservation_assessment": conservation,
             "matched_archival_locations": matched_locations,
             "faces_detected": faces_detected,
@@ -1683,7 +1713,7 @@ impl ArkibService {
         let cons_fut =
             tokio::task::spawn_blocking(move || analyze_image_quality_and_conservation(&rp));
         let (cons_res, auth_res) =
-            tokio::join!(cons_fut, self.analyze_authenticity_deep(&resolved));
+            tokio::join!(cons_fut, self.analyze_authenticity_fast(&resolved));
         let mut report = match cons_res {
             Ok(Ok(r)) => r,
             Ok(Err(reason)) => return json!({ "status": "error", "reason": reason }),
@@ -1703,12 +1733,6 @@ impl ArkibService {
                     "is_near_duplicate_copy": auth["is_near_duplicate_copy"],
                     "c2pa_present": auth["c2pa_present"],
                     "camera_exif_present": auth["camera_exif_present"],
-                    "watermark_and_provenance": auth["watermark_and_provenance"],
-                    "jpeg_structure": auth["jpeg_structure"],
-                    "pixel_forensics": auth["pixel_forensics"],
-                    "visual_forensic_audit": auth["visual_forensic_audit"],
-                    "forensic_signals": auth["forensic_signals"],
-                    "sha256": auth["metadata"]["sha256"],
                 }),
             );
         }
@@ -2019,7 +2043,7 @@ impl ArkibService {
             };
             file_meta = summarize_file_info(&resolved).unwrap_or(Value::Null);
             authenticity = self
-                .analyze_authenticity_deep(&resolved)
+                .analyze_authenticity_fast(&resolved)
                 .await
                 .unwrap_or(Value::Null);
             if is_image_ext(&resolved) {
@@ -2952,7 +2976,6 @@ impl ArkibService {
                 "photos_only": photos_only,
                 "matched_image_count": matched_count,
                 "formatted_markdown": formatted_md,
-                "profile_metadata": display_profile,
                 "display_instruction": instruction,
             });
         }
