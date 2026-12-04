@@ -7139,11 +7139,15 @@
     var m;
     while ((m = re.exec(str)) !== null) {
       var k = m[1].toLowerCase();
-      // Strip glued "in" from LibreChat's "Ran <tool>in <server>" span concatenation
-      if (!PIPELINES[k] && /in$/.test(k)) {
-        var stripped = k.slice(0, -2);
-        var afterMatch = lower.slice(m.index + m[0].length);
-        if (PIPELINES[stripped] || /^\s+arkib-tools\b/.test(afterMatch)) {
+      // Skip if this token is simply a known key glued to adjacent span text (e.g. "arkib_list_identitiesran", "arkib_enhance_imagein")
+      var gluedKnown = KNOWN_PIPELINE_KEYS.some(function (known) {
+        return k.indexOf(known) === 0 && k.length > known.length;
+      });
+      if (gluedKnown) continue;
+      // Strip glued LibreChat suffixes like "in", "ran", "running", "failed", "cancelled"
+      if (!PIPELINES[k]) {
+        var stripped = k.replace(/(?:in|ran|running|failed|cancelled)$/i, '');
+        if (stripped && stripped !== k && (PIPELINES[stripped] || /^\s+arkib-tools\b/.test(lower.slice(m.index + m[0].length)))) {
           k = stripped;
         }
       }
@@ -8328,11 +8332,11 @@
 
     turns.forEach(function (turnEl) {
       var md = turnEl.querySelector('.markdown.prose.message-content');
-      var isCancelled = turnEl.getAttribute('data-arkib-cancelled') === '1' ||
-        !!(turnEl.querySelector('[data-a2ui-cancel-card="1"]'));
-      var hasFlow = !!turnEl.querySelector('[data-arkib-flow-card]');
+      var hasFlow = !!turnEl.querySelector('.arkib-flow-card:not(.arkib-raw-tool-hidden)');
       var isStreaming = !!(md && (md.classList.contains('result-streaming') || md.classList.contains('submitting')));
-      var isRunning = !isCancelled && (isStreaming || !!turnEl.querySelector('.arkib-flow-card.is-running') || (turnEl === lastTurn && etaState.generating));
+      var stopBtnLive = !!root.querySelector('button[data-testid="composer-stop-button"], button[aria-label="Stop generating"]');
+      var isRunning = isStreaming || !!turnEl.querySelector('.arkib-flow-card.is-running') || (turnEl === lastTurn && (etaState.generating || stopBtnLive));
+      var isCancelled = !isRunning && (turnEl.getAttribute('data-arkib-cancelled') === '1' || !!(turnEl.querySelector('[data-a2ui-cancel-card="1"]')));
       var hasContent = !!(md && (md.textContent || '').trim().length > 0);
       if (!hasFlow && !hasContent && !isRunning && !isCancelled) return;
 
@@ -8537,6 +8541,7 @@
   var etaState = {
     generating: false,
     startedAt: 0,
+    lastSendAt: 0,
     etaKey: '__chat_text__',
     lastPrompt: '',
     lastHasFile: false,
@@ -8738,8 +8743,6 @@
     turns.forEach(function (turnEl) {
       var md = turnEl.querySelector('.markdown.prose.message-content, .markdown, .prose');
       var isStreaming = !!(md && (md.classList.contains('result-streaming') || md.classList.contains('submitting')));
-      if (isStreaming) return;
-
       var mdText = md ? (md.textContent || '').trim() : '';
       var hasMedia = !!(md && md.querySelector('img, table, pre, [data-a2ui-ba-grid]'));
 
@@ -8763,12 +8766,43 @@
         });
       }
 
-      // 2. User just clicked Stop generating on this turn
+      // Active running / recently sent / real content -> NEVER treat as cancelled, and clear any stale cancelled state!
+      var hasNonCancelledFlow = false;
+      turnEl.querySelectorAll('.arkib-flow-card:not(.arkib-raw-tool-hidden)').forEach(function (fc) {
+        var cid = fc.getAttribute('data-arkib-flow-card');
+        var bound = cid ? turnEl.querySelector('[data-arkib-flow-bound="' + cid + '"]') : null;
+        var st = bound && flowStateMap.get(bound);
+        if (!st || !st.info || st.info.phase !== 'cancelled') {
+          hasNonCancelledFlow = true;
+        }
+      });
+
+      var isActivelyRunning = isStreaming ||
+        !!turnEl.querySelector('.arkib-flow-card.is-running') ||
+        (turnEl === lastTurn && (stopBtnVisible || etaState.generating || (etaState.lastSendAt > 0 && (Date.now() - etaState.lastSendAt) < 10000)));
+
+      if (isActivelyRunning || (hasNonCancelledFlow && !cancelledNodes.length) || mdText.length >= 24 || hasMedia) {
+        if (turnEl.getAttribute('data-arkib-cancelled') === '1') {
+          turnEl.removeAttribute('data-arkib-cancelled');
+        }
+        var staleCard = turnEl.querySelector('[data-a2ui-cancel-card="1"]');
+        if (staleCard) staleCard.remove();
+        if (md && md.classList.contains('a2ui-empty-md-hidden') && (mdText.length > 0 || hasMedia)) {
+          md.classList.remove('a2ui-empty-md-hidden');
+        }
+        if (turnEl === lastTurn && (mdText.length >= 24 || hasMedia) && savedConv && savedConv.status === 'cancelled') {
+          saveChatStatusEntry(convId, { status: 'done' });
+        }
+        return;
+      }
+
+      // 2. User explicitly clicked Stop generating on this turn
       var userStoppedThisTurn = (
         turnEl === lastTurn &&
         etaState.lastCancelledAt > 0 &&
         (Date.now() - etaState.lastCancelledAt) < 15000 &&
         !stopBtnVisible &&
+        !etaState.generating &&
         mdText.length < 24 &&
         !hasMedia
       );
@@ -8778,26 +8812,25 @@
         turnEl === lastTurn &&
         !!(savedConv && savedConv.status === 'cancelled') &&
         !stopBtnVisible &&
+        !etaState.generating &&
         mdText.length < 24 &&
         !hasMedia
       );
 
-      // 4. Blank / interrupted assistant turn rescue (when user returns to an empty cancelled turn)
-      var hasActiveFlow = !!turnEl.querySelector('.arkib-flow-card:not(.arkib-raw-tool-hidden)');
-      var isBlankInterruptedTurn = (
-        !stopBtnVisible &&
-        mdText.length === 0 &&
-        !hasMedia &&
-        !hasActiveFlow &&
-        !turnEl.querySelector('[data-arkib-flow-card].is-running') &&
-        (turnEl === lastTurn ? !etaState.generating : true)
-      );
+      // 4. Settled blank / interrupted assistant turn rescue (only if empty & idle > 2s, never on brand-new turns)
+      var isBlankInterruptedTurn = false;
+      if (!stopBtnVisible && !etaState.generating && mdText.length === 0 && !hasMedia && !hasNonCancelledFlow) {
+        var firstSeenBlank = Number(turnEl.getAttribute('data-arkib-blank-since') || '0');
+        if (!firstSeenBlank) {
+          turnEl.setAttribute('data-arkib-blank-since', String(Date.now()));
+        } else if ((Date.now() - firstSeenBlank) >= 2200) {
+          isBlankInterruptedTurn = true;
+        }
+      } else {
+        turnEl.removeAttribute('data-arkib-blank-since');
+      }
 
       if (!cancelledNodes.length && !userStoppedThisTurn && !savedCancelledTurn && !isBlankInterruptedTurn) {
-        // If a previously cancelled conversation now has a real completed reply, clear its cancelled mark
-        if (turnEl === lastTurn && mdText.length >= 24 && savedConv && savedConv.status === 'cancelled') {
-          saveChatStatusEntry(convId, { status: 'done' });
-        }
         return;
       }
 
@@ -8987,6 +9020,12 @@
     etaState.lastHasFile = !!(form && form.querySelector('img, [data-testid*="file"], [aria-label*="Remove" i]'));
     etaState.etaKey = inferEtaKeyFromPrompt(etaState.lastPrompt, etaState.lastHasFile);
     etaState.cancelledByUser = false;
+    etaState.lastCancelledAt = 0;
+    etaState.lastSendAt = Date.now();
+    var cid = getCurrentConvId();
+    if (cid) {
+      saveChatStatusEntry(cid, { status: 'running', title: getActiveChatTitle(), taskKey: etaState.etaKey, prompt: etaState.lastPrompt });
+    }
   }
 
   document.addEventListener('keydown', function (ev) {
