@@ -6040,6 +6040,9 @@
     };
   }
 
+  window.ArkibOpenCanvas = openCanvas;
+  window.ArkibCloseCanvas = closeCanvas;
+
   // ─── Rail Quick-Toggle Button & Global #arkib-canvas:<mode>:<id> Router ───
   function createCanvasRailButton() {
     var btn = document.createElement('button');
@@ -7243,9 +7246,31 @@
     return true;
   }
 
-  function buildA2UISpecForTools(toolKeys) {
+  function prefillComposerPrompt(promptText) {
+    var clean = String(promptText || '');
+    var ta = document.getElementById('prompt-textarea') ||
+      document.querySelector('form textarea:not(#rf-admin-stage textarea):not(#ac-drawer textarea)');
+    if (!ta) return false;
+    if (ta.tagName === 'TEXTAREA' || ta.tagName === 'INPUT') {
+      var setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value');
+      if (setter && setter.set) setter.set.call(ta, clean);
+      else ta.value = clean;
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+      ta.dispatchEvent(new Event('change', { bubbles: true }));
+      ta.focus();
+      try { ta.setSelectionRange(clean.length, clean.length); } catch (_) {}
+    } else if (ta.isContentEditable) {
+      ta.textContent = clean;
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+      ta.focus();
+    }
+    return true;
+  }
+
+  function buildA2UISpecForTools(toolKeys, turnText) {
     if (!Array.isArray(toolKeys) || !toolKeys.length) return null;
     var primary = toolKeys[toolKeys.length - 1];
+    var bodyTxt = String(turnText || '');
 
     if (primary === 'arkib_enhance_image') {
       return {
@@ -7369,38 +7394,143 @@
       };
     }
 
-    if (primary === 'arkib_identify_faces') {
+    if (primary === 'arkib_identify_faces' || primary === 'arkib_detect_faces') {
+      var notFound = /not found|unrecognized|belum didaftar|tidak dijumpai|tiada padanan|no match|unknown/i.test(bodyTxt);
+      if (notFound) {
+        return {
+          surfaceId: 'face-unrecognized-followup',
+          breadcrumb: ['Arkib', 'Pengecaman Wajah', 'Langkah Seterusnya'],
+          title: 'Wajah Belum Didaftarkan — Pilih Tindakan',
+          subtitle: 'Individu ini belum ada dalam direktori arkib. Pilih langkah seterusnya dengan 1 klik.',
+          badge: 'Pilihan Tunggal',
+          choicePicker: {
+            selectionMode: 'single',
+            defaultValue: 'open_enroll',
+            options: [
+              {
+                id: 'open_enroll',
+                label: 'Daftar individu baru di Arkib Canvas',
+                description: 'Buka borang pendaftaran wajah untuk simpan gambar dan maklumat profil terus',
+                openCanvasMode: 'enroll'
+              },
+              {
+                id: 'enhance_retry',
+                label: 'Pulih & tajamkan gambar dahulu, kemudian cam semula',
+                description: 'Sesuai jika gambar asal kabur, gelap, atau beresolusi rendah',
+                prompt: 'Pulihkan dan tajamkan gambar potret yang dimuat naik, kemudian kenal pasti wajahnya semula.'
+              },
+              {
+                id: 'auth',
+                label: 'Semak ketulenan & kualiti gambar ini',
+                description: 'Periksa sama ada gambar asli dan kesan sebarang suntingan',
+                prompt: 'Semak ketulenan dan kualiti gambar yang dimuat naik.'
+              }
+            ]
+          },
+          primaryButton: 'Teruskan'
+        };
+      }
       return {
         surfaceId: 'face-followup',
-        breadcrumb: ['Archive', 'Biometrics', 'Next Action'],
-        title: 'Identity Follow-Up Action',
-        subtitle: 'Choose what you would like to do next with this photo.',
-        badge: 'Single Choice',
+        breadcrumb: ['Arkib', 'Pengecaman Wajah', 'Tindakan Susulan'],
+        title: 'Tindakan Susulan Identiti',
+        subtitle: 'Pilih tindakan seterusnya yang ingin dijalankan ke atas gambar atau profil ini.',
+        badge: 'Pilihan Tunggal',
         choicePicker: {
           selectionMode: 'single',
-          defaultValue: 'auth',
+          defaultValue: 'enhance',
           options: [
             {
-              id: 'auth',
-              label: 'Check photo authenticity & quality',
-              description: 'Verify whether the portrait is genuine and inspect scan sharpness',
-              prompt: 'Check the authenticity and image quality of the last uploaded portrait photo.'
-            },
-            {
               id: 'enhance',
-              label: 'Enhance & sharpen portrait clarity',
-              description: 'Improve facial detail and resolution for archival preservation',
-              prompt: 'Enhance and sharpen the last uploaded portrait photo for clearer archival preservation.'
+              label: 'Pulih & tajamkan gambar potret (2×)',
+              description: 'Tingkatkan kejelasan wajah dan paparkan perbandingan sebelum & selepas',
+              prompt: 'Pulihkan dan tajamkan gambar potret terakhir ini (2×) serta paparkan perbandingan sebelum dan selepas.'
             },
             {
-              id: 'enroll',
-              label: 'Prepare enrollment request for approval',
-              description: 'Ask me for the person name and folder so I can submit for admin review',
-              prompt: 'I would like to submit this person for archive enrollment approval. Please ask me for the required name and details.'
+              id: 'auth',
+              label: 'Semak ketulenan & forensik gambar',
+              description: 'Sahkan ketulenan gambar dan periksa tanda suntingan atau manipulasi',
+              prompt: 'Semak ketulenan dan analisis forensik gambar potret terakhir yang dimuat naik.'
+            },
+            {
+              id: 'add_photo_canvas',
+              label: 'Tambah gambar ini ke profil sedia ada (Arkib Canvas)',
+              description: 'Buka Arkib Canvas untuk menambah sudut wajah baru pada profil tanpa mengubah maklumat lama',
+              openCanvasMode: 'enroll'
             }
           ]
         },
-        primaryButton: 'Continue'
+        primaryButton: 'Teruskan'
+      };
+    }
+
+    if (primary === 'arkib_search_identity' || primary === 'arkib_list_identities') {
+      return {
+        surfaceId: 'identity-dir-followup',
+        breadcrumb: ['Arkib', 'Direktori Identiti', 'Tindakan Susulan'],
+        title: 'Cadangan Langkah Seterusnya',
+        subtitle: 'Pilih tindakan pantas berkaitan rekod identiti arkib.',
+        badge: 'Pilihan Tunggal',
+        choicePicker: {
+          selectionMode: 'single',
+          defaultValue: 'open_enroll',
+          options: [
+            {
+              id: 'open_enroll',
+              label: 'Daftar individu baru atau tambah foto di Arkib Canvas',
+              description: 'Buka panel pendaftaran wajah untuk muat naik dan daftar gambar',
+              openCanvasMode: 'enroll'
+            },
+            {
+              id: 'list_all',
+              label: 'Paparkan semua profil identiti dalam arkib',
+              description: 'Lihat senarai lengkap individu yang berdaftar dalam direktori',
+              prompt: 'Senaraikan semua profil identiti yang berdaftar dalam arkib.'
+            },
+            {
+              id: 'integrity',
+              label: 'Semak integriti keselamatan arkib (SHA-256)',
+              description: 'Sahkan semua rekod dan gambar arkib kekal utuh tanpa pengubahsuaian',
+              prompt: 'Semak integriti keselamatan semua fail dan rekod dalam arkib.'
+            }
+          ]
+        },
+        primaryButton: 'Jalankan'
+      };
+    }
+
+    if (primary === 'arkib_search_documents' || primary === 'arkib_summarize_document' || primary === 'arkib_search_locations') {
+      return {
+        surfaceId: 'records-followup',
+        breadcrumb: ['Arkib', 'Rekod & Lokasi', 'Tindakan Susulan'],
+        title: 'Cadangan Tindakan Rekod',
+        subtitle: 'Pilih tindakan susulan untuk meneruskan semakan arkib anda.',
+        badge: 'Pilihan Tunggal',
+        choicePicker: {
+          selectionMode: 'single',
+          defaultValue: 'open_ocr',
+          options: [
+            {
+              id: 'open_ocr',
+              label: 'Buka Workbench Jawi & Transkripsi (Arkib Canvas)',
+              description: 'Semak, sunting, dan eksport transkripsi rasmi ke PDF atau DOCX',
+              openCanvasMode: 'ocr'
+            },
+            {
+              id: 'open_compare',
+              label: 'Bandingkan versi dokumen sebelum & selepas',
+              description: 'Buka Studio Perbandingan untuk semak perbezaan gambar atau dokumen',
+              openCanvasMode: 'compare'
+            },
+            {
+              id: 'integrity',
+              label: 'Semak integriti fail arkib',
+              description: 'Jalankan pengesahan semakan integriti SHA-256 bagi simpanan arkib',
+              prompt: 'Semak integriti keselamatan semua fail dan rekod dalam arkib.'
+            }
+          ]
+        },
+        primaryButton: 'Teruskan'
       };
     }
 
@@ -7482,6 +7612,12 @@
         subBtn.onclick = function () {
           var chosenOpts = (picker.options || []).filter(function (o) { return selected[o.id]; });
           if (!chosenOpts.length) return;
+          if (isSingle && chosenOpts[0].openCanvasMode && typeof window.ArkibOpenCanvas === 'function') {
+            window.ArkibOpenCanvas(chosenOpts[0].openCanvasMode, 'new', false);
+            submittedText = 'Arkib Canvas dibuka';
+            draw();
+            return;
+          }
           var finalPrompt = '';
           if (isSingle) {
             finalPrompt = chosenOpts[0].prompt || chosenOpts[0].label;
@@ -7904,15 +8040,15 @@
     });
     if (!latestCompleted) return;
 
-    var spec = buildA2UISpecForTools(latestCompleted.toolKeys);
-    if (!spec) return;
-
     var targetEl = latestCompleted.el;
     var msgContainer = targetEl.closest('[data-testid="message-item"], .agent-turn, .message-render') || targetEl.parentElement;
     if (!msgContainer) return;
 
     // Wait until assistant markdown text has rendered in the turn before appending follow-up card
     var mdBody = msgContainer.querySelector('.markdown, .prose');
+    if (msgContainer.getAttribute('data-arkib-cancelled') === '1') return;
+    var spec = buildA2UISpecForTools(latestCompleted.toolKeys, mdBody ? mdBody.textContent : '');
+    if (!spec) return;
     var anchorParent = (mdBody && mdBody.parentNode) ? mdBody.parentNode : targetEl.parentNode;
     if (!anchorParent) return;
 
@@ -7978,16 +8114,20 @@
       }
     });
 
-    // 4. Humanize any leaked internal variables/constants inside assistant chat prose
+    // 4. Handle any cancelled tool calls / user-stopped turns with clear explanation & recovery
+    syncCancelledTurns(root);
+
+    // 5. Humanize any leaked internal variables/constants inside assistant chat prose
     humanizeChatBubbles(root);
 
-    // 5. Attach interactive A2UI follow-up surface (Radio / Checkbox) to latest completed turn
+    // 6. Attach interactive A2UI follow-up surface (Radio / Checkbox) to latest completed turn
     syncLatestA2UISurface(root, latestCompleted);
 
-    // 6. Sync live Estimated Reply Duration bar above the chat composer for ALL replies
+    // 7. Sync live Estimated Reply Duration bar & Context-Aware Quick Action Dock above the chat composer
     syncReplyEtaBar(root);
+    syncQuickActionDock(root);
 
-    // 7. Sync A2UI Turn Status + Estimate Time headers & File Attachment rows on all .agent-turn blocks
+    // 8. Sync A2UI Turn Status + Estimate Time headers & File Attachment rows on all .agent-turn blocks
     syncAgentTurnHeaders(root);
     syncA2UIFileAttachments(root);
   }
@@ -8033,11 +8173,13 @@
 
     turns.forEach(function (turnEl) {
       var md = turnEl.querySelector('.markdown.prose.message-content');
+      var isCancelled = turnEl.getAttribute('data-arkib-cancelled') === '1' ||
+        !!(turnEl.querySelector('[data-a2ui-cancel-card="1"]'));
       var hasFlow = !!turnEl.querySelector('[data-arkib-flow-card]');
       var isStreaming = !!(md && (md.classList.contains('result-streaming') || md.classList.contains('submitting')));
-      var isRunning = isStreaming || !!turnEl.querySelector('.arkib-flow-card.is-running') || (turnEl === lastTurn && etaState.generating);
+      var isRunning = !isCancelled && (isStreaming || !!turnEl.querySelector('.arkib-flow-card.is-running') || (turnEl === lastTurn && etaState.generating));
       var hasContent = !!(md && (md.textContent || '').trim().length > 0);
-      if (!hasFlow && !hasContent && !isRunning) return;
+      if (!hasFlow && !hasContent && !isRunning && !isCancelled) return;
 
       var meta = turnMetaMap.get(turnEl);
       if (!meta) {
@@ -8074,10 +8216,12 @@
       }
 
       var pair = TURN_TITLES[meta.toolKey] || ['Preparing archival response…', 'Prepared archival response'];
-      var label = isRunning ? pair[0] : pair[1];
+      var label = isCancelled ? 'Proses dibatalkan' : (isRunning ? pair[0] : pair[1]);
       var rightLabel = '';
 
-      if (isRunning) {
+      if (isCancelled) {
+        rightLabel = 'Dihentikan oleh anda';
+      } else if (isRunning) {
         var elSec = Math.max(0, (Date.now() - meta.startedAt) / 1000);
         var eta = getEstimatedInfo(meta.toolKey);
         var elFloor = Math.floor(elSec);
@@ -8093,10 +8237,10 @@
       }
 
       var isCollapsed = !!(tInfo.flowState && tInfo.flowState.collapsed);
-      var sig = label + '|' + rightLabel + '|' + isRunning + '|' + isCollapsed + '|' + (!!tInfo.flowState);
+      var sig = label + '|' + rightLabel + '|' + isRunning + '|' + isCancelled + '|' + isCollapsed + '|' + (!!tInfo.flowState);
       if (meta.lastSig !== sig) {
         meta.lastSig = sig;
-        meta.el.className = 'a2ui-turn-status' + (isRunning ? ' is-running' : '') + (isCollapsed ? ' is-collapsed' : '');
+        meta.el.className = 'a2ui-turn-status' + (isCancelled ? ' is-cancelled' : '') + (isRunning ? ' is-running' : '') + (isCollapsed ? ' is-collapsed' : '');
         meta.el.innerHTML =
           '<span class="a2ui-turn-status-left">' +
           '<span class="a2ui-turn-bolt">' + BOLT_SVG + '</span>' +
@@ -8228,17 +8372,162 @@
     });
   }
 
-  // ─── Global Live Estimated Reply Duration Bar (All Chat Replies) ──────────
+  // ─── Global Live Estimated Reply Duration Bar, Cancelled UX & Quick Dock ──
   var etaState = {
     generating: false,
     startedAt: 0,
     etaKey: '__chat_text__',
     lastPrompt: '',
     lastHasFile: false,
+    cancelledByUser: false,
+    lastCancelledAt: 0,
+    lastCancelledKey: '__chat_text__',
+    lastCancelledPrompt: '',
     tickTimer: null,
     hideTimer: null,
-    barEl: null
+    barEl: null,
+    dockEl: null,
+    dockCollapsed: (function () {
+      try { return localStorage.getItem('arkib_quick_dock_collapsed') === '1'; } catch (_) { return false; }
+    })(),
+    lastDockSig: ''
   };
+
+  var CANCEL_TASK_BM = {
+    arkib_identify_faces: 'pengecaman wajah',
+    arkib_detect_faces: 'pengesanan wajah',
+    arkib_enhance_image: 'pemuliharaan dan penajaman imej',
+    arkib_decode_jawi: 'transkripsi tulisan Jawi',
+    arkib_ocr_document: 'pengimbasan teks dokumen (OCR)',
+    arkib_decode_ancient_script: 'analisis skrip klasik',
+    arkib_assess_conservation: 'penilaian pemuliharaan imej',
+    arkib_detect_authenticity: 'semakan ketulenan gambar',
+    arkib_analyze_image: 'analisis imej arkib',
+    arkib_compare_before_after: 'perbandingan sebelum dan selepas',
+    arkib_search_identity: 'carian profil identiti',
+    arkib_list_identities: 'paparan senarai identiti',
+    arkib_search_documents: 'carian dokumen arkib',
+    arkib_summarize_document: 'ringkasan dokumen arkib',
+    arkib_search_locations: 'carian lokasi warisan',
+    arkib_verify_integrity: 'semakan integriti arkib',
+    __chat_image__: 'analisis gambar',
+    __chat_text__: 'penjanaan jawapan arkib'
+  };
+
+  var CANCEL_ICO_SVG = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/></svg>';
+  var RETRY_SM_SVG = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg>';
+
+  function buildCancelledCard(taskKey, retryPrompt) {
+    var taskLabel = CANCEL_TASK_BM[taskKey] || 'pemprosesan arkib';
+    var card = document.createElement('div');
+    card.className = 'a2ui-cancel-card';
+    card.setAttribute('data-a2ui-cancel-card', '1');
+    card.innerHTML =
+      '<div class="a2ui-cancel-head">' +
+      '<span class="a2ui-cancel-ico">' + CANCEL_ICO_SVG + '</span>' +
+      '<div>' +
+      '<h4 class="a2ui-cancel-title">Anda telah membatalkan proses ' + escHtml(taskLabel) + '</h4>' +
+      '<p class="a2ui-cancel-desc">Proses ini telah dihentikan sebelum selesai. Tiada rekod, profil, atau gambar yang diubah dalam pangkalan data arkib. Anda boleh cuba semula atau pilih tindakan lain di bawah.</p>' +
+      '</div></div>' +
+      '<div class="a2ui-cancel-actions">' +
+      (retryPrompt
+        ? '<button type="button" class="a2ui-cancel-btn is-primary" data-cancel-retry="1">' + RETRY_SM_SVG + '<span>Cuba Semula</span></button>'
+        : '') +
+      '<button type="button" class="a2ui-cancel-btn" data-cancel-pick="1"><span>Pilih Tindakan Lain</span></button>' +
+      '</div>';
+
+    var retryBtn = card.querySelector('[data-cancel-retry]');
+    if (retryBtn) {
+      retryBtn.onclick = function () {
+        dispatchPromptToLibreChat(retryPrompt);
+      };
+    }
+    var pickBtn = card.querySelector('[data-cancel-pick]');
+    if (pickBtn) {
+      pickBtn.onclick = function () {
+        etaState.dockCollapsed = false;
+        try { localStorage.setItem('arkib_quick_dock_collapsed', '0'); } catch (_) {}
+        etaState.lastDockSig = '';
+        var rt = document.getElementById('root');
+        if (rt) syncQuickActionDock(rt);
+        var ta = document.getElementById('prompt-textarea');
+        if (ta) ta.focus();
+      };
+    }
+    return card;
+  }
+
+  function syncCancelledTurns(root) {
+    var turns = Array.prototype.slice.call(root.querySelectorAll('.agent-turn')).filter(function (el) {
+      return !el.closest('#rf-admin-stage') && !el.closest('#ac-drawer');
+    });
+    if (!turns.length) return;
+    var lastTurn = turns[turns.length - 1];
+
+    turns.forEach(function (turnEl) {
+      // Detect any raw LibreChat "Cancelled in arkib-tools" blocks (even when tool name is stripped)
+      var cancelledNodes = [];
+      turnEl.querySelectorAll('[data-testid="tool-call"], [data-fold-root]').forEach(function (el) {
+        var txt = (el.textContent || '').trim();
+        if (/\bCancelled\b/i.test(txt)) {
+          cancelledNodes.push(el);
+        }
+      });
+
+      // Fallback: some LibreChat builds render cancelled tool call as a plain button/div containing "Cancelled" + "arkib-tools"
+      if (!cancelledNodes.length) {
+        turnEl.querySelectorAll('div, button').forEach(function (el) {
+          if (el.closest('[data-a2ui-cancel-card]') || el.closest('[data-arkib-flow-card]') || el.classList.contains('arkib-raw-tool-hidden')) return;
+          if (el.children.length > 4) return;
+          var txt = (el.textContent || '').trim();
+          if (txt.length > 0 && txt.length < 90 && /^Cancelled\b/i.test(txt) && /arkib-tools/i.test(txt)) {
+            cancelledNodes.push(el);
+          }
+        });
+      }
+
+      var userStoppedThisTurn = (
+        turnEl === lastTurn &&
+        etaState.lastCancelledAt > 0 &&
+        (Date.now() - etaState.lastCancelledAt) < 12000 &&
+        !etaState.generating &&
+        !(turnEl.querySelector('.markdown.prose.message-content') && (turnEl.querySelector('.markdown.prose.message-content').textContent || '').trim().length > 20)
+      );
+
+      if (!cancelledNodes.length && !userStoppedThisTurn) return;
+
+      turnEl.setAttribute('data-arkib-cancelled', '1');
+
+      // Hide raw "Cancelled in arkib-tools" nodes (React-safe!)
+      var anchorNode = null;
+      cancelledNodes.forEach(function (el) {
+        if (!anchorNode) anchorNode = el;
+        el.classList.add('arkib-raw-tool-hidden');
+        var boundId = el.getAttribute('data-arkib-flow-bound');
+        if (boundId) {
+          var fc = turnEl.querySelector('[data-arkib-flow-card="' + boundId + '"]');
+          if (fc) fc.classList.add('arkib-raw-tool-hidden');
+        }
+      });
+
+      if (turnEl.querySelector('[data-a2ui-cancel-card="1"]')) return;
+
+      var tInfo = getTurnToolInfo(turnEl);
+      var taskKey = (tInfo && tInfo.key && tInfo.key !== '__chat_text__')
+        ? tInfo.key
+        : (etaState.lastCancelledKey || etaState.etaKey || '__chat_text__');
+      var retryPrompt = (turnEl === lastTurn) ? (etaState.lastCancelledPrompt || etaState.lastPrompt || '') : '';
+      var cancelCard = buildCancelledCard(taskKey, retryPrompt);
+
+      if (anchorNode && anchorNode.parentNode) {
+        anchorNode.parentNode.insertBefore(cancelCard, anchorNode);
+      } else {
+        var md = turnEl.querySelector('.markdown.prose.message-content');
+        if (md && md.parentNode) md.parentNode.insertBefore(cancelCard, md.nextSibling);
+        else turnEl.appendChild(cancelCard);
+      }
+    });
+  }
 
   function captureComposerIntent() {
     var ta = document.getElementById('prompt-textarea');
@@ -8246,6 +8535,7 @@
     if (ta) etaState.lastPrompt = ta.value || ta.textContent || '';
     etaState.lastHasFile = !!(form && form.querySelector('img, [data-testid*="file"], [aria-label*="Remove" i]'));
     etaState.etaKey = inferEtaKeyFromPrompt(etaState.lastPrompt, etaState.lastHasFile);
+    etaState.cancelledByUser = false;
   }
 
   document.addEventListener('keydown', function (ev) {
@@ -8254,6 +8544,14 @@
     }
   }, true);
   document.addEventListener('click', function (ev) {
+    var stopBtn = ev.target && ev.target.closest && ev.target.closest('button[data-testid="composer-stop-button"], button[aria-label="Stop generating"]');
+    if (stopBtn) {
+      etaState.cancelledByUser = true;
+      etaState.lastCancelledAt = Date.now();
+      etaState.lastCancelledKey = etaState.etaKey || '__chat_text__';
+      etaState.lastCancelledPrompt = etaState.lastPrompt || '';
+      return;
+    }
     var btn = ev.target && ev.target.closest && ev.target.closest('button[data-testid="send-button"]');
     if (btn && !btn.closest('#rf-admin-stage') && !btn.closest('#ac-drawer')) captureComposerIntent();
   }, true);
@@ -8283,19 +8581,28 @@
       return;
     }
     bar.style.display = 'flex';
+    if (mode === 'cancelled') {
+      var cLabel = CANCEL_TASK_BM[etaState.lastCancelledKey] || 'pemprosesan arkib';
+      bar.className = 'arkib-eta-bar is-cancelled';
+      bar.innerHTML =
+        '<span class="arkib-eta-left"><span class="arkib-eta-ico">' + CANCEL_ICO_SVG + '</span><span>Anda telah membatalkan proses ' + escHtml(cLabel) + '</span></span>' +
+        '<span class="arkib-eta-right">Tiada perubahan disimpan</span>' +
+        '<div class="arkib-eta-track"><div class="arkib-eta-fill" style="width:100%"></div></div>';
+      return;
+    }
     if (mode === 'done') {
       bar.className = 'arkib-eta-bar is-done';
       bar.innerHTML =
-        '<span class="arkib-eta-left"><span class="arkib-eta-ico">' + CHECK_SM_SVG + '</span><span>Reply ready</span></span>' +
-        '<span class="arkib-eta-right">Completed in ' + elapsedSec.toFixed(1) + 's</span>' +
+        '<span class="arkib-eta-left"><span class="arkib-eta-ico">' + CHECK_SM_SVG + '</span><span>Jawapan sedia</span></span>' +
+        '<span class="arkib-eta-right">Selesai dalam ' + elapsedSec.toFixed(1) + 's</span>' +
         '<div class="arkib-eta-track"><div class="arkib-eta-fill" style="width:100%"></div></div>';
       return;
     }
     var info = getEstimatedInfo(etaState.etaKey);
     var elRounded = Math.floor(elapsedSec);
     var rightTxt = elRounded > info.max
-      ? (elRounded + 's elapsed · Finalizing reply…')
-      : (elRounded + 's elapsed · ' + formatEtaRange(info));
+      ? (elRounded + 's · Sedang menyiapkan… (klik butang merah untuk batal)')
+      : (elRounded + 's · ' + formatEtaRange(info));
     var pct = calcEtaProgress(elapsedSec, info.max);
     bar.className = 'arkib-eta-bar is-running';
     bar.innerHTML =
@@ -8323,6 +8630,7 @@
 
     if (isGen && !etaState.generating) {
       etaState.generating = true;
+      etaState.cancelledByUser = false;
       etaState.startedAt = Date.now();
       if (etaState.hideTimer) { clearTimeout(etaState.hideTimer); etaState.hideTimer = null; }
       renderEtaBar('running', 0);
@@ -8342,12 +8650,222 @@
       etaState.generating = false;
       if (etaState.tickTimer) { clearInterval(etaState.tickTimer); etaState.tickTimer = null; }
       var totalSec = Math.max(0.2, (Date.now() - etaState.startedAt) / 1000);
-      recordObservedDuration(etaState.etaKey, totalSec);
-      renderEtaBar('done', totalSec);
-      etaState.hideTimer = setTimeout(function () {
-        if (!etaState.generating) renderEtaBar('hidden', 0);
-      }, 4000);
+      if (etaState.cancelledByUser) {
+        etaState.cancelledByUser = false;
+        renderEtaBar('cancelled', totalSec);
+        etaState.hideTimer = setTimeout(function () {
+          if (!etaState.generating) renderEtaBar('hidden', 0);
+        }, 5500);
+      } else {
+        recordObservedDuration(etaState.etaKey, totalSec);
+        renderEtaBar('done', totalSec);
+        etaState.hideTimer = setTimeout(function () {
+          if (!etaState.generating) renderEtaBar('hidden', 0);
+        }, 4000);
+      }
     }
+  }
+
+  // ─── Context-Aware Quick Action Dock Above Chat Composer ──────────────────
+  var DOCK_ICONS = {
+    spark: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2l2.4 7.2L22 12l-7.6 2.8L12 22l-2.4-7.2L2 12l7.6-2.8z"/></svg>',
+    face: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>',
+    doc: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>',
+    wand: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 4V2"/><path d="M15 16v-2"/><path d="M8 9h2"/><path d="M20 9h2"/><path d="M17.8 11.8 19 13"/><path d="M15 9h0"/><path d="M17.8 6.2 19 5"/><path d="m3 21 9-9"/><path d="M12.2 6.2 11 5"/></svg>',
+    shield: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>',
+    search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>',
+    pin: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>',
+    canvas: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M12 3v18"/></svg>'
+  };
+
+  var QUICK_ACTIONS_IMAGE = [
+    {
+      id: 'img_face',
+      icon: 'face',
+      label: 'Cam Wajah',
+      title: 'Kenal pasti individu dalam gambar daripada direktori arkib',
+      mode: 'send',
+      prompt: 'Kenal pasti wajah dalam gambar yang dimuat naik dan paparkan profil arkib yang sepadan.'
+    },
+    {
+      id: 'img_jawi',
+      icon: 'doc',
+      label: 'Baca Jawi / OCR',
+      title: 'Transkripsikan tulisan Jawi atau dokumen kepada Bahasa Melayu (DBP)',
+      mode: 'send',
+      prompt: 'Baca dan transkripsikan teks atau tulisan Jawi dalam gambar ini ke Bahasa Melayu (DBP).'
+    },
+    {
+      id: 'img_enhance',
+      icon: 'wand',
+      label: 'Pulih & Tajamkan (2×)',
+      title: 'Tingkatkan kualiti gambar & tunjukkan perbandingan sebelum dan selepas',
+      mode: 'send',
+      prompt: 'Pulihkan, tajamkan, dan tingkatkan kualiti gambar ini (2×) serta paparkan perbandingan sebelum dan selepas.'
+    },
+    {
+      id: 'img_deyellow',
+      icon: 'wand',
+      label: 'Buang Kesan Kuning',
+      title: 'Hilangkan kekuningan pada gambar lama dan seimbangkan warna asal',
+      mode: 'send',
+      prompt: 'Hilangkan kesan kuning dan pulihkan warna asal gambar arkib ini serta paparkan perbandingan sebelum dan selepas.'
+    },
+    {
+      id: 'img_auth',
+      icon: 'shield',
+      label: 'Semak Ketulenan',
+      title: 'Kesan sebarang suntingan, manipulasi, atau anomali imej',
+      mode: 'send',
+      prompt: 'Semak ketulenan gambar ini dan analisis sebarang tanda suntingan atau manipulasi.'
+    },
+    {
+      id: 'img_damage',
+      icon: 'doc',
+      label: 'Nilai Kerosakan',
+      title: 'Nilai tahap kerosakan, kejelasan, dan keutamaan pemuliharaan',
+      mode: 'send',
+      prompt: 'Nilai tahap kerosakan, kualiti imej, dan keutamaan pemuliharaan bagi gambar arkib ini.'
+    }
+  ];
+
+  var QUICK_ACTIONS_IDLE = [
+    {
+      id: 'idle_profile',
+      icon: 'face',
+      label: 'Cari Profil Individu',
+      title: 'Isi draf soalan — anda cuma perlu taip nama individu',
+      mode: 'prefill',
+      prompt: 'Tunjukkan profil arkib untuk '
+    },
+    {
+      id: 'idle_list',
+      icon: 'search',
+      label: 'Senarai Semua Identiti',
+      title: 'Paparkan semua profil individu yang berdaftar dalam arkib',
+      mode: 'send',
+      prompt: 'Senaraikan semua profil identiti yang berdaftar dalam arkib.'
+    },
+    {
+      id: 'idle_doc',
+      icon: 'doc',
+      label: 'Cari Dokumen / Rekod',
+      title: 'Isi draf carian — taip tajuk atau kata kunci dokumen',
+      mode: 'prefill',
+      prompt: 'Cari dokumen arkib berkaitan '
+    },
+    {
+      id: 'idle_loc',
+      icon: 'pin',
+      label: 'Cari Lokasi Warisan',
+      title: 'Isi draf carian — taip nama tempat atau bangunan bersejarah',
+      mode: 'prefill',
+      prompt: 'Cari maklumat lokasi arkib '
+    },
+    {
+      id: 'idle_integrity',
+      icon: 'shield',
+      label: 'Semak Integriti Arkib',
+      title: 'Sahkan keutuhan SHA-256 semua fail simpanan arkib',
+      mode: 'send',
+      prompt: 'Semak integriti keselamatan semua fail dan rekod dalam arkib.'
+    },
+    {
+      id: 'idle_canvas',
+      icon: 'canvas',
+      label: 'Buka Arkib Canvas',
+      title: 'Buka ruang kerja Transkripsi Jawi, Daftar Identiti & Perbandingan',
+      mode: 'canvas',
+      canvasMode: 'ocr'
+    }
+  ];
+
+  function ensureQuickDock(form) {
+    if (!form || !form.parentNode) return null;
+    if (!etaState.dockEl || !document.body.contains(etaState.dockEl)) {
+      var dock = document.createElement('div');
+      dock.className = 'arkib-quick-dock';
+      dock.setAttribute('data-arkib-quick-dock', '1');
+      form.parentNode.insertBefore(dock, etaState.barEl && etaState.barEl.parentNode === form.parentNode ? etaState.barEl : form);
+      etaState.dockEl = dock;
+    } else {
+      var ref = (etaState.barEl && etaState.barEl.parentNode === form.parentNode) ? etaState.barEl : form;
+      if (etaState.dockEl.parentNode !== form.parentNode || etaState.dockEl.nextSibling !== ref) {
+        form.parentNode.insertBefore(etaState.dockEl, ref);
+      }
+    }
+    return etaState.dockEl;
+  }
+
+  function syncQuickActionDock(root) {
+    var ta = document.getElementById('prompt-textarea');
+    var form = ta && ta.closest && ta.closest('form');
+    if (!form || form.closest('#rf-admin-stage') || form.closest('#ac-drawer')) return;
+    var dock = ensureQuickDock(form);
+    if (!dock) return;
+
+    // Hide cleanly while generating so the Live ETA bar takes this space
+    if (etaState.generating) {
+      if (dock.style.display !== 'none') dock.style.display = 'none';
+      return;
+    }
+    if (dock.style.display === 'none') dock.style.display = 'flex';
+
+    var hasAttachment = !!form.querySelector('img, [data-testid*="file"], [aria-label*="Remove" i]');
+    var collapsed = !hasAttachment && etaState.dockCollapsed;
+    var sig = (hasAttachment ? 'img' : 'idle') + '|' + (collapsed ? 'c' : 'o');
+    if (etaState.lastDockSig === sig) return;
+    etaState.lastDockSig = sig;
+
+    var actions = hasAttachment ? QUICK_ACTIONS_IMAGE : QUICK_ACTIONS_IDLE;
+    dock.className = 'arkib-quick-dock' +
+      (hasAttachment ? ' is-attachment-mode' : '') +
+      (collapsed ? ' is-collapsed' : '');
+
+    var headingText = hasAttachment
+      ? 'Gambar dimuat naik — pilih tindakan (1 klik):'
+      : 'Cadangan Pantas Arkib (klik untuk mula):';
+
+    dock.innerHTML =
+      '<div class="arkib-quick-head">' +
+      '<span class="arkib-quick-label">' + DOCK_ICONS.spark + '<span>' + escHtml(headingText) + '</span></span>' +
+      (!hasAttachment
+        ? '<button type="button" class="arkib-quick-toggle" data-quick-toggle="1">' + (collapsed ? 'Papar' : 'Sembunyi') + '</button>'
+        : '') +
+      '</div>' +
+      '<div class="arkib-quick-chips">' +
+      actions.map(function (act) {
+        return '<button type="button" class="arkib-quick-chip" data-quick-id="' + escHtml(act.id) + '" title="' + escHtml(act.title) + '">' +
+          (DOCK_ICONS[act.icon] || '') + '<span>' + escHtml(act.label) + '</span></button>';
+      }).join('') +
+      '</div>';
+
+    var togBtn = dock.querySelector('[data-quick-toggle]');
+    if (togBtn) {
+      togBtn.onclick = function () {
+        etaState.dockCollapsed = !etaState.dockCollapsed;
+        try { localStorage.setItem('arkib_quick_dock_collapsed', etaState.dockCollapsed ? '1' : '0'); } catch (_) {}
+        etaState.lastDockSig = '';
+        syncQuickActionDock(root);
+      };
+    }
+
+    dock.querySelectorAll('[data-quick-id]').forEach(function (btn) {
+      btn.onclick = function () {
+        var id = btn.getAttribute('data-quick-id');
+        var act = actions.filter(function (x) { return x.id === id; })[0];
+        if (!act) return;
+        if (act.mode === 'canvas') {
+          if (typeof window.ArkibOpenCanvas === 'function') {
+            window.ArkibOpenCanvas(act.canvasMode || 'ocr', 'new', false);
+          }
+        } else if (act.mode === 'prefill') {
+          prefillComposerPrompt(act.prompt);
+        } else {
+          dispatchPromptToLibreChat(act.prompt);
+        }
+      };
+    });
   }
 
   var rafPending = false;

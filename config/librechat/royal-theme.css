@@ -5341,3 +5341,344 @@ html:not(.dark) #root .markdown th:not(#rf-admin-stage *):not(#ac-drawer *) {
 html:not(.dark) #root .markdown td:not(#rf-admin-stage *):not(#ac-drawer *) {
   border-bottom-color: rgba(15, 23, 42, 0.08);
 }
+
+/* ─── High-Contrast Composer Stop & Send Buttons (Dark & Light Mode) ───────── */
+button[data-testid="composer-stop-button"],
+button[aria-label="Stop generating"] {
+  background: #dc2626 !important;
+  color: #ffffff !important;
+  border: 1px solid rgba(254, 202, 202, 0.35) !important;
+  box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.24), 0 4px 12px rgba(220, 38, 38, 0.32) !important;
+  transition: background 150ms ease, transform 120ms ease, box-shadow 150ms ease !important;
+}
+button[data-testid="composer-stop-button"]:hover,
+button[aria-label="Stop generating"]:hover {
+  background: #ef4444 !important;
+  box-shadow: 0 0 0 4px rgba(239, 68, 68, 0.30), 0 6px 16px rgba(220, 38, 38, 0.42) !important;
+  transform: scale(1.04);
+}
+html:not(.dark) button[data-testid="composer-stop-button"],
+html:not(.dark) button[aria-label="Stop generating"] {
+  background: #dc2626 !important;
+  color: #ffffff !important;
+  border-color: #b91c1c !important;
+  box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.16), 0 3px 10px rgba(220, 38, 38, 0.26) !important;
+}
+html:not(.dark) button[data-testid="composer-stop-button"]:hover,
+html:not(.dark) button[aria-label="Stop generating"]:hover {
+  background: #b91c1c !important;
+}
+button[data-testid="composer-stop-button"] svg,
+button[data-testid="composer-stop-button"] svg *,
+button[aria-label="Stop generating"] svg,
+button[aria-label="Stop generating"] svg * {
+  color: #ffffff !important;
+  fill: #ffffff !important;
+  stroke: #ffffff !important;
+}
+
+button[data-testid="send-button"]:not(:disabled) {
+  background: #2563eb !important;
+  color: #ffffff !important;
+  border: 1px solid rgba(96, 165, 250, 0.45) !important;
+  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.28) !important;
+  transition: background 150ms ease, transform 120ms ease !important;
+}
+button[data-testid="send-button"]:not(:disabled):hover {
+  background: #1d4ed8 !important;
+  transform: scale(1.03);
+}
+button[data-testid="send-button"]:not(:disabled) svg,
+button[data-testid="send-button"]:not(:disabled) svg * {
+  color: #ffffff !important;
+  stroke: #ffffff !important;
+}
+button[data-testid="send-button"]:disabled {
+  background: #1e293b !important;
+  color: #64748b !important;
+  border: 1px solid rgba(148, 163, 184, 0.16) !important;
+  opacity: 0.78 !important;
+}
+html:not(.dark) button[data-testid="send-button"]:disabled {
+  background: #e2e8f0 !important;
+  color: #94a3b8 !important;
+  border-color: rgba(15, 23, 42, 0.10) !important;
+}
+
+/* ─── Cancelled Process States (Turn Header, ETA Bar & A2UI Cancelled Card) ── */
+.a2ui-turn-status.is-cancelled {
+  color: #fbbf24;
+}
+.a2ui-turn-status.is-cancelled .a2ui-turn-bolt {
+  color: #f59e0b;
+}
+html:not(.dark) .a2ui-turn-status.is-cancelled {
+  color: #b45309;
+}
+html:not(.dark) .a2ui-turn-status.is-cancelled .a2ui-turn-bolt {
+  color: #d97706;
+}
+
+.arkib-eta-bar.is-cancelled {
+  border-color: rgba(245, 158, 11, 0.40);
+  background: rgba(245, 158, 11, 0.08);
+  color: #fde68a;
+}
+.arkib-eta-bar.is-cancelled .arkib-eta-ico {
+  color: #f59e0b;
+}
+.arkib-eta-bar.is-cancelled .arkib-eta-fill {
+  background: #f59e0b;
+}
+html:not(.dark) .arkib-eta-bar.is-cancelled {
+  background: #fffbeb;
+  border-color: rgba(217, 119, 6, 0.34);
+  color: #92400e;
+}
+html:not(.dark) .arkib-eta-bar.is-cancelled .arkib-eta-right {
+  color: #b45309;
+}
+
+.a2ui-cancel-card {
+  margin: 8px 0 10px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  border: 1px solid rgba(245, 158, 11, 0.34);
+  background: linear-gradient(180deg, rgba(245, 158, 11, 0.10), rgba(15, 23, 42, 0.92));
+  color: #f8fafc;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+html:not(.dark) .a2ui-cancel-card {
+  background: #fffbeb;
+  border-color: rgba(217, 119, 6, 0.32);
+  color: #0f172a;
+}
+.a2ui-cancel-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+.a2ui-cancel-ico {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: rgba(245, 158, 11, 0.18);
+  color: #fbbf24;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+html:not(.dark) .a2ui-cancel-ico {
+  background: rgba(217, 119, 6, 0.14);
+  color: #b45309;
+}
+.a2ui-cancel-title {
+  margin: 0;
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: #fef3c7;
+  line-height: 1.35;
+}
+html:not(.dark) .a2ui-cancel-title {
+  color: #92400e;
+}
+.a2ui-cancel-desc {
+  margin: 3px 0 0;
+  font-size: 0.8rem;
+  line-height: 1.5;
+  color: #cbd5e1;
+}
+html:not(.dark) .a2ui-cancel-desc {
+  color: #475569;
+}
+.a2ui-cancel-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding-top: 2px;
+}
+.a2ui-cancel-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  background: rgba(30, 41, 59, 0.75);
+  color: #e2e8f0;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+.a2ui-cancel-btn:hover {
+  background: rgba(51, 65, 85, 0.9);
+  border-color: rgba(148, 163, 184, 0.42);
+}
+.a2ui-cancel-btn.is-primary {
+  background: #2563eb;
+  border-color: #3b82f6;
+  color: #ffffff;
+}
+.a2ui-cancel-btn.is-primary:hover {
+  background: #1d4ed8;
+}
+html:not(.dark) .a2ui-cancel-btn {
+  background: #ffffff;
+  border-color: rgba(15, 23, 42, 0.16);
+  color: #1e293b;
+}
+html:not(.dark) .a2ui-cancel-btn:hover {
+  background: #f1f5f9;
+}
+html:not(.dark) .a2ui-cancel-btn.is-primary {
+  background: #2563eb;
+  border-color: #2563eb;
+  color: #ffffff;
+}
+html:not(.dark) .a2ui-cancel-btn.is-primary:hover {
+  background: #1d4ed8;
+}
+
+/* ─── Context-Aware Chat Quick Action Dock (Above Composer) ────────────────── */
+.arkib-quick-dock {
+  width: 100%;
+  max-width: 48rem;
+  margin: 0 auto 8px;
+  padding: 8px 12px;
+  border-radius: 11px;
+  background: rgba(15, 23, 42, 0.88);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  transition: border-color 180ms ease, background 180ms ease;
+}
+html:not(.dark) .arkib-quick-dock {
+  background: #f8fafc;
+  border-color: rgba(15, 23, 42, 0.12);
+}
+.arkib-quick-dock.is-attachment-mode {
+  border-color: rgba(59, 130, 246, 0.50);
+  background: rgba(30, 58, 138, 0.18);
+}
+html:not(.dark) .arkib-quick-dock.is-attachment-mode {
+  border-color: rgba(37, 99, 235, 0.42);
+  background: #eff6ff;
+}
+.arkib-quick-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.arkib-quick-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: #94a3b8;
+}
+.arkib-quick-dock.is-attachment-mode .arkib-quick-label {
+  color: #93c5fd;
+}
+html:not(.dark) .arkib-quick-label {
+  color: #475569;
+}
+html:not(.dark) .arkib-quick-dock.is-attachment-mode .arkib-quick-label {
+  color: #1d4ed8;
+}
+.arkib-quick-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: transparent;
+  border: none;
+  padding: 2px 6px;
+  border-radius: 6px;
+  font-size: 0.72rem;
+  font-weight: 500;
+  color: #94a3b8;
+  cursor: pointer;
+}
+.arkib-quick-toggle:hover {
+  background: rgba(148, 163, 184, 0.12);
+  color: #e2e8f0;
+}
+html:not(.dark) .arkib-quick-toggle {
+  color: #64748b;
+}
+html:not(.dark) .arkib-quick-toggle:hover {
+  background: rgba(15, 23, 42, 0.06);
+  color: #0f172a;
+}
+.arkib-quick-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.arkib-quick-dock.is-collapsed .arkib-quick-chips {
+  display: none;
+}
+.arkib-quick-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  font-size: 0.76rem;
+  font-weight: 500;
+  line-height: 1.25;
+  cursor: pointer;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  background: rgba(30, 41, 59, 0.72);
+  color: #e2e8f0;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease, transform 100ms ease;
+}
+.arkib-quick-chip:hover {
+  background: #2563eb;
+  border-color: #3b82f6;
+  color: #ffffff;
+  transform: translateY(-1px);
+}
+.arkib-quick-chip svg {
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
+  opacity: 0.85;
+}
+.arkib-quick-dock.is-attachment-mode .arkib-quick-chip {
+  border-color: rgba(59, 130, 246, 0.34);
+  background: rgba(15, 23, 42, 0.75);
+  color: #dbeafe;
+}
+.arkib-quick-dock.is-attachment-mode .arkib-quick-chip:hover {
+  background: #2563eb;
+  border-color: #60a5fa;
+  color: #ffffff;
+}
+html:not(.dark) .arkib-quick-chip {
+  background: #ffffff;
+  border-color: rgba(15, 23, 42, 0.14);
+  color: #1e293b;
+}
+html:not(.dark) .arkib-quick-chip:hover {
+  background: #2563eb;
+  border-color: #2563eb;
+  color: #ffffff;
+}
+html:not(.dark) .arkib-quick-dock.is-attachment-mode .arkib-quick-chip {
+  background: #ffffff;
+  border-color: rgba(37, 99, 235, 0.28);
+  color: #1e3a8a;
+}
+html:not(.dark) .arkib-quick-dock.is-attachment-mode .arkib-quick-chip:hover {
+  background: #2563eb;
+  border-color: #2563eb;
+  color: #ffffff;
+}
