@@ -1,0 +1,26 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# ArkibVision Image & Archival Tools — Drop-In LibreChat MCP Plugin Config
+# Merge the `mcpSettings` and `mcpServers` blocks below into your Arkib Negara
+# server's `librechat.yaml`, then attach `arkib-tools` to your desired modelSpec.
+# ─────────────────────────────────────────────────────────────────────────────
+
+mcpSettings:
+  allowedAddresses:
+    - "arkibvision-tools:8005"      # When running via Docker Compose on same network
+    - "host.docker.internal:8005"   # When running arkib-server on the Docker host
+    - "127.0.0.1:8005"              # Same-host Linux deployment
+
+mcpServers:
+  arkib-tools:
+    type: sse
+    # Change host to `host.docker.internal:8005` or your internal server IP if not on the same Docker network
+    url: "http://arkibvision-tools:8005/sse"
+    timeout: 120000
+    requiresOAuth: false
+
+# Example: Enable this plugin on a modelSpec inside your server's librechat.yaml:
+# modelSpecs:
+#   list:
+#     - name: "arkib-assistant"
+#       mcpServers:
+#         - "arkib-tools"

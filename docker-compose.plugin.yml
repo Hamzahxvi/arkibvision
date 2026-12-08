@@ -1,0 +1,34 @@
+# Standalone ArkibVision Image & Archival MCP Plugin Service
+# Run alongside ANY existing LibreChat deployment on the Arkib Negara server:
+#   docker compose -f docker-compose.plugin.yml up -d --build
+#
+# Then paste plugin/librechat-mcp.yaml into your server's librechat.yaml.
+
+services:
+  arkibvision-tools:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: arkibvision-tools
+    restart: unless-stopped
+    ports:
+      - "${ARKIB_PORT:-8005}:8005"
+    environment:
+      - ARKIB_HOST=0.0.0.0
+      - ARKIB_PORT=8005
+      - OLLAMA_URL=${OLLAMA_URL:-http://host.docker.internal:11434/api/chat}
+      - OLLAMA_VISION_MODEL=${OLLAMA_VISION_MODEL:-qwen3-vl:4b-instruct-16k}
+      - LIBRECHAT_URL=${LIBRECHAT_URL:-http://localhost:3080}
+      - LIBRECHAT_DIR=/librechat-shared
+    volumes:
+      - ./data:/app/data
+      - ./models:/app/models:ro
+      # Optional: mount LibreChat's uploaded images folder so tools can read chat-attached files directly
+      - ${LIBRECHAT_IMAGES_HOST_DIR:-./data/uploads}:/librechat-shared/images
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8005/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
