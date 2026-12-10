@@ -674,8 +674,8 @@ pub fn analyze_layout_and_route(
     })
 }
 
-/// Optional HTTP POST helper for external GPU OCR/HTR microservices (PaddleOCR / Kraken).
-async fn call_http_ocr_service(url: &str, image_path: &Path, track_id: &str) -> Option<String> {
+/// PaddleOCR HTTP call with `PP-DocLayout`, `use_textline_orientation` (Rumi), and `lang="ar"` RTL (Jawi).
+async fn call_paddleocr_service(url: &str, image_path: &Path, track: OcrTrack) -> Option<String> {
     let p = image_path.to_path_buf();
     let b64 = tokio::task::spawn_blocking(move || encode_image_b64(&p, 2048))
         .await
@@ -685,9 +685,15 @@ async fn call_http_ocr_service(url: &str, image_path: &Path, track_id: &str) -> 
         .timeout(std::time::Duration::from_secs(90))
         .build()
         .ok()?;
+    let is_jawi = track == OcrTrack::TrackBPrintedJawi;
     let payload = json!({
         "image_base64": b64,
-        "track": track_id,
+        "track": track.id(),
+        "use_doc_layout": true,
+        "layout_model": "PP-DocLayout",
+        "use_textline_orientation": !is_jawi,
+        "lang": if is_jawi { "ar" } else { "en" },
+        "reading_order": if is_jawi { "RTL" } else { "LTR" },
     });
     let resp = client.post(url).json(&payload).send().await.ok()?;
     if !resp.status().is_success() {
@@ -702,37 +708,78 @@ async fn call_http_ocr_service(url: &str, image_path: &Path, track_id: &str) -> 
         .filter(|s| !s.is_empty())
 }
 
-/// Kraken HTR HTTP response: supports both whole-page `text` and structured per-line `lines`
-/// (`[{ text, confidence }]`) for Stage 5 low-confidence (< 0.75) VLM fallback gating.
+struct KrakenHtrLine {
+    text: String,
+    confidence: f64,
+    polygon: Option<Value>,
+}
+
+struct KrakenHtrResponse {
+    joined_text: String,
+    lines: Vec<KrakenHtrLine>,
+    alto_xml: Option<String>,
+}
+
+/// Kraken `blla` + CRNN `.mlmodel` HTTP service call:
+/// - Sends dual-branch ImageMagick strips (`branch_a_recognition_b64` grayscale + `branch_b_segmentation_b64` adaptive `-lat 30x30-12%`)
+/// - Enforces explicit reading direction (`horizontal-rl` with `bidi_reordering="L"` for Jawi, `horizontal-lr` for Rumi)
+/// - Requests `ALTO/PageXML` coordinates and per-line `confidences` for `< 0.75` human verification / VLM fallback
 async fn call_kraken_htr_service(
     url: &str,
-    image_path: &Path,
+    branch_a_path: &Path,
+    branch_b_path: &Path,
     checkpoint_model: &str,
-    reading_order: &str,
+    is_rtl: bool,
     line_height: u32,
-) -> Option<(String, Vec<(String, f64)>)> {
-    let p = image_path.to_path_buf();
-    let b64 = tokio::task::spawn_blocking(move || encode_image_b64(&p, 2048))
-        .await
-        .ok()?
-        .ok()?;
+) -> Option<KrakenHtrResponse> {
+    let pa = branch_a_path.to_path_buf();
+    let pb = branch_b_path.to_path_buf();
+    let (b64_a, b64_b) = tokio::task::spawn_blocking(move || {
+        let a = encode_image_b64(&pa, 2048).ok()?;
+        let b = if pb == pa {
+            a.clone()
+        } else {
+            encode_image_b64(&pb, 2048).unwrap_or_else(|_| a.clone())
+        };
+        Some((a, b))
+    })
+    .await
+    .ok()??;
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(120))
         .build()
         .ok()?;
+    let text_direction = if is_rtl {
+        "horizontal-rl"
+    } else {
+        "horizontal-lr"
+    };
     let payload = json!({
-        "image_base64": b64,
+        "image_base64": b64_a,
+        "branch_a_recognition_b64": b64_a,
+        "branch_b_segmentation_b64": b64_b,
         "model": checkpoint_model,
-        "reading_order": reading_order,
-        "line_height": line_height,
         "segmenter": "blla",
+        "baseline": true,
+        "text_direction": text_direction,
+        "bidi_reordering": if is_rtl { "L" } else { "N" },
+        "suppress_borders_and_seals": true,
+        "line_height": line_height,
+        "return_alto_xml": true,
     });
     let resp = client.post(url).json(&payload).send().await.ok()?;
     if !resp.status().is_success() {
         return None;
     }
     let body: Value = resp.json().await.ok()?;
-    let mut parsed_lines: Vec<(String, f64)> = Vec::new();
+    let alto_xml = body
+        .get("alto_xml")
+        .or_else(|| body.get("pagexml"))
+        .and_then(Value::as_str)
+        .map(|s| s.to_string())
+        .filter(|s| !s.trim().is_empty());
+
+    let mut parsed_lines: Vec<KrakenHtrLine> = Vec::new();
     if let Some(arr) = body.get("lines").and_then(Value::as_array) {
         for item in arr {
             let txt = item
@@ -745,18 +792,30 @@ async fn call_kraken_htr_service(
                 .get("confidence")
                 .and_then(Value::as_f64)
                 .unwrap_or(1.0);
+            let polygon = item
+                .get("polygon")
+                .or_else(|| item.get("boundary"))
+                .cloned();
             if !txt.is_empty() {
-                parsed_lines.push((txt, conf));
+                parsed_lines.push(KrakenHtrLine {
+                    text: txt,
+                    confidence: conf,
+                    polygon,
+                });
             }
         }
     }
     if !parsed_lines.is_empty() {
         let joined = parsed_lines
             .iter()
-            .map(|(t, _)| t.as_str())
+            .map(|l| l.text.as_str())
             .collect::<Vec<_>>()
             .join("\n");
-        return Some((joined, parsed_lines));
+        return Some(KrakenHtrResponse {
+            joined_text: joined,
+            lines: parsed_lines,
+            alto_xml,
+        });
     }
     let fallback_txt = body
         .get("text")
@@ -765,7 +824,11 @@ async fn call_kraken_htr_service(
         .and_then(Value::as_str)
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())?;
-    Some((fallback_txt, Vec::new()))
+    Some(KrakenHtrResponse {
+        joined_text: fallback_txt,
+        lines: Vec::new(),
+        alto_xml,
+    })
 }
 
 /// Optional dedicated GPU Jawi VLM endpoint (`budaya-lab/Jawi-OCR-Qwen-v2` via Ollama / OpenAI-compatible API).
@@ -820,31 +883,34 @@ async fn call_dedicated_jawi_vlm(
     call_dedicated_jawi_vlm_b64(cfg, &b64, url, model, false).await
 }
 
-/// Mandatory ImageMagick (`magick`) pre-processing hook for both OCR and HTR tracks.
-/// Runs `magick <in> -auto-orient -deskew 40% -normalize <out.png>` (OCR) or
-/// `magick <in> -auto-orient -deskew 40% -lat 25x25+10% <out.png>` (HTR) when ImageMagick
-/// is installed on PATH or configured via `ARKIB_IMAGEMAGICK_BIN`, falling back cleanly
-/// to the built-in Native Rust pre-processor if absent on a dev laptop.
-pub fn preprocess_with_imagemagick(image_path: &Path, is_htr: bool) -> (PathBuf, &'static str) {
+/// OCR ImageMagick Archival-Safe Pre-Processing Profile:
+/// `-density 300 -colorspace sRGB -alpha off -auto-orient -deskew 40% -lat 25x25-10%`
+/// CRITICAL FOR JAWI: NEVER runs `-despeckle` or `-morphology open` so single-dot *titik* (ب ن ف ذ) survive.
+pub fn preprocess_ocr_with_imagemagick(image_path: &Path) -> (PathBuf, &'static str) {
     let bin = std::env::var("ARKIB_IMAGEMAGICK_BIN").unwrap_or_else(|_| "magick".to_string());
-    let out_path = std::env::temp_dir().join(format!(
-        "arkib_im_{}_{}.png",
-        if is_htr { "htr" } else { "ocr" },
-        std::process::id()
-    ));
+    let out_path = std::env::temp_dir().join(format!("arkib_im_ocr_{}.png", std::process::id()));
     let mut cmd = Command::new(&bin);
-    cmd.arg(image_path).arg("-auto-orient").arg("-deskew").arg("40%");
-    if is_htr {
-        cmd.arg("-normalize");
-    } else {
-        cmd.arg("-normalize").arg("-sharpen").arg("0x1.0");
-    }
-    cmd.arg(&out_path);
+    cmd.arg("-density")
+        .arg("300")
+        .arg(image_path)
+        .arg("-colorspace")
+        .arg("sRGB")
+        .arg("-alpha")
+        .arg("off")
+        .arg("-auto-orient")
+        .arg("-deskew")
+        .arg("40%")
+        .arg("-lat")
+        .arg("25x25-10%")
+        .arg(&out_path);
     if let Ok(output) = cmd.output()
         && output.status.success()
         && out_path.is_file()
     {
-        return (out_path, "ImageMagick CLI (magick)");
+        return (
+            out_path,
+            "ImageMagick CLI (-density 300 -colorspace sRGB -alpha off -deskew 40% -lat 25x25-10%; titik-safe)",
+        );
     }
     (
         image_path.to_path_buf(),
@@ -852,14 +918,72 @@ pub fn preprocess_with_imagemagick(image_path: &Path, is_htr: bool) -> (PathBuf,
     )
 }
 
-/// Optional PyMuPDF (`fitz`) PDF-to-PNG page renderer hook for OCR PDF inputs (`ARKIB_PYMUPDF_URL`).
-async fn render_pdf_with_pymupdf_if_needed(input_path: &Path) -> (PathBuf, &'static str) {
+/// HTR Dual-Branch ImageMagick Preparation:
+/// - Branch A (Kraken Recognition): `-auto-orient -colorspace Gray -normalize -sharpen 0x1`
+/// - Branch B (Kraken `blla` Segmentation): `-auto-orient -colorspace Gray -lat 30x30-12%`
+pub fn prepare_htr_dual_branch_imagemagick(image_path: &Path) -> (PathBuf, PathBuf, &'static str) {
+    let bin = std::env::var("ARKIB_IMAGEMAGICK_BIN").unwrap_or_else(|_| "magick".to_string());
+    let pid = std::process::id();
+    let branch_a = std::env::temp_dir().join(format!("arkib_im_htr_a_{pid}.png"));
+    let branch_b = std::env::temp_dir().join(format!("arkib_im_htr_b_{pid}.png"));
+
+    let ok_a = Command::new(&bin)
+        .arg(image_path)
+        .arg("-auto-orient")
+        .arg("-colorspace")
+        .arg("Gray")
+        .arg("-normalize")
+        .arg("-sharpen")
+        .arg("0x1")
+        .arg(&branch_a)
+        .output()
+        .is_ok_and(|o| o.status.success() && branch_a.is_file());
+
+    let ok_b = Command::new(&bin)
+        .arg(image_path)
+        .arg("-auto-orient")
+        .arg("-colorspace")
+        .arg("Gray")
+        .arg("-lat")
+        .arg("30x30-12%")
+        .arg(&branch_b)
+        .output()
+        .is_ok_and(|o| o.status.success() && branch_b.is_file());
+
+    if ok_a && ok_b {
+        return (
+            branch_a,
+            branch_b,
+            "ImageMagick Dual-Branch (Branch A Grayscale -normalize -sharpen 0x1 + Branch B -lat 30x30-12%)",
+        );
+    }
+    let _ = std::fs::remove_file(&branch_a);
+    let _ = std::fs::remove_file(&branch_b);
+    (
+        image_path.to_path_buf(),
+        image_path.to_path_buf(),
+        "Native Rust fallback (install ImageMagick 'magick' or set ARKIB_IMAGEMAGICK_BIN)",
+    )
+}
+
+enum PyMuPdfOutcome {
+    NativeTextFastPath(String, &'static str),
+    ImagePath(PathBuf, &'static str),
+}
+
+/// Stage 1 OCR Gate — PyMuPDF (`fitz`) Native Text & Embedded Image Fast Path (`ARKIB_PYMUPDF_URL`):
+/// 1. Checks `page.get_text("blocks")` first: if clean selectable text exists, returns immediately (Zero-OCR Fast Path).
+/// 2. For scanned pages, extracts raw embedded images via `page.get_images()` at native DPI (no resampling blur).
+async fn run_pymupdf_gate_if_pdf(input_path: &Path) -> PyMuPdfOutcome {
     let is_pdf = input_path
         .extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| e.eq_ignore_ascii_case("pdf"));
     if !is_pdf {
-        return (input_path.to_path_buf(), "not_a_pdf (PyMuPDF ready for PDF inputs)");
+        return PyMuPdfOutcome::ImagePath(
+            input_path.to_path_buf(),
+            "not_a_pdf (PyMuPDF gate active for PDF inputs)",
+        );
     }
     if let Ok(url) = std::env::var("ARKIB_PYMUPDF_URL")
         && !url.trim().is_empty()
@@ -871,32 +995,53 @@ async fn render_pdf_with_pymupdf_if_needed(input_path: &Path) -> (PathBuf, &'sta
             .build()
             && let Ok(resp) = client
                 .post(url.trim())
-                .json(&json!({ "pdf_base64": b64, "dpi": 300, "page": 0 }))
+                .json(&json!({
+                    "pdf_base64": b64,
+                    "check_native_text": true,
+                    "extract_embedded_images": true,
+                    "page": 0
+                }))
                 .send()
                 .await
             && resp.status().is_success()
             && let Ok(body) = resp.json::<Value>().await
-            && let Some(img_b64) = body.get("image_base64").and_then(Value::as_str)
-            && let Ok(png_bytes) = base64::engine::general_purpose::STANDARD.decode(img_b64)
         {
-            let out_path = std::env::temp_dir()
-                .join(format!("arkib_pymupdf_{}.png", std::process::id()));
-            if std::fs::write(&out_path, png_bytes).is_ok() {
-                return (out_path, "PyMuPDF (fitz HTTP 300 DPI)");
+            if let Some(native_txt) = body
+                .get("native_text")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| s.len() >= 12)
+            {
+                return PyMuPdfOutcome::NativeTextFastPath(
+                    native_txt.to_string(),
+                    "PyMuPDF Zero-OCR Fast Path (page.get_text blocks)",
+                );
+            }
+            if let Some(img_b64) = body.get("image_base64").and_then(Value::as_str)
+                && let Ok(png_bytes) = base64::engine::general_purpose::STANDARD.decode(img_b64)
+            {
+                let out_path =
+                    std::env::temp_dir().join(format!("arkib_pymupdf_{}.png", std::process::id()));
+                if std::fs::write(&out_path, png_bytes).is_ok() {
+                    return PyMuPdfOutcome::ImagePath(
+                        out_path,
+                        "PyMuPDF Raw Embedded Image Extract (page.get_images native DPI)",
+                    );
+                }
             }
         }
     }
-    (
+    PyMuPdfOutcome::ImagePath(
         input_path.to_path_buf(),
         "PyMuPDF service not configured (set ARKIB_PYMUPDF_URL on server)",
     )
 }
 
 /// Stages 4–6: Strictly enforces mandatory toolchain:
-/// - OCR (Track A & B): PyMuPDF + ImageMagick + PaddleOCR
-/// - HTR (Track C): ImageMagick + Kraken CRNN (`.mlmodel`), enhanced with Stage 5 `< 0.75`
-///   low-confidence fallback to `budaya-lab/Jawi-OCR-Qwen-v2` on 64 px dewarped strips,
-///   and Stage 6 Unicode normalization, dropped-dot (*titik*) DBP lexicon repair, & Hijri colophon dates.
+/// - OCR (Track A & B): PyMuPDF Native Text/Image Gate + Archival-Safe ImageMagick + PaddleOCR (`PP-DocLayout`)
+/// - HTR (Track C): Dual-Branch ImageMagick + Kraken `blla` (`horizontal-rl`/`horizontal-lr`) + `.mlmodel`
+///   + `< 0.75` Confidence Gate (`low_confidence_lines` for Canvas human verification + optional VLM fallback)
+///   + `ALTO/PageXML` polygon retention + Stage 6 Unicode, *titik* DBP FST & Hijri colophon extraction.
 pub async fn run_specialized_recognition_and_postcorrect(
     cfg: &AppConfig,
     image_path: &Path,
@@ -905,16 +1050,6 @@ pub async fn run_specialized_recognition_and_postcorrect(
 ) -> Value {
     let t0 = Instant::now();
     let is_htr = track == OcrTrack::TrackCHandwrittenManuscript;
-    let (pdf_resolved_path, pymupdf_status) = render_pdf_with_pymupdf_if_needed(image_path).await;
-    let p_for_im = pdf_resolved_path.clone();
-    let (work_path, imagemagick_status) =
-        tokio::task::spawn_blocking(move || preprocess_with_imagemagick(&p_for_im, is_htr))
-            .await
-            .unwrap_or_else(|_| (pdf_resolved_path.clone(), "Native Rust fallback"));
-
-    let mut engine_used = "chat_vlm_chunk_fallback";
-    let mut raw_text: Option<String> = None;
-    let mut stage5_fallback_lines = 0usize;
     let conf_threshold: f64 = std::env::var("ARKIB_HTR_CONF_THRESHOLD")
         .ok()
         .and_then(|v| v.parse().ok())
@@ -925,13 +1060,66 @@ pub async fn run_specialized_recognition_and_postcorrect(
         .unwrap_or(64)
         .clamp(48, 64);
 
+    // Stage 1 OCR Fast Path: PyMuPDF native text gate before any rasterization
+    let (pdf_resolved_path, pymupdf_status) = match run_pymupdf_gate_if_pdf(image_path).await {
+        PyMuPdfOutcome::NativeTextFastPath(native_txt, status_lbl) => {
+            let post = post_correct_jawi_ocr(&native_txt);
+            let norm_jawi = post["normalized_jawi"]
+                .as_str()
+                .unwrap_or(&native_txt)
+                .to_string();
+            let decoded = decode_jawi_text(norm_jawi.clone()).ok();
+            let colophon_dates = extract_hijri_colophon_dates(&norm_jawi);
+            return json!({
+                "mode": "pymupdf_zero_ocr_fast_path",
+                "mandatory_toolchain": track.mandatory_toolchain(),
+                "pymupdf_status": status_lbl,
+                "imagemagick_status": "skipped (native selectable PDF text)",
+                "engine_used": "PyMuPDF Native Text Fast Path (Zero-OCR)",
+                "elapsed_ms": t0.elapsed().as_millis() as u64,
+                "raw_ocr_text": native_txt,
+                "stage6_post_correction": post,
+                "stage6_colophon_hijri_dates": colophon_dates,
+                "jawi_decode": decoded,
+            });
+        }
+        PyMuPdfOutcome::ImagePath(p, st) => (p, st),
+    };
+
+    // Stage 2: ImageMagick Preparation (Archival-Safe OCR vs Dual-Branch HTR)
+    let p_for_im = pdf_resolved_path.clone();
+    let (branch_a_path, branch_b_path, imagemagick_status) = if is_htr {
+        tokio::task::spawn_blocking(move || prepare_htr_dual_branch_imagemagick(&p_for_im))
+            .await
+            .unwrap_or_else(|_| {
+                (
+                    pdf_resolved_path.clone(),
+                    pdf_resolved_path.clone(),
+                    "Native Rust fallback",
+                )
+            })
+    } else {
+        let (p_out, st) =
+            tokio::task::spawn_blocking(move || preprocess_ocr_with_imagemagick(&p_for_im))
+                .await
+                .unwrap_or_else(|_| (pdf_resolved_path.clone(), "Native Rust fallback"));
+        (p_out.clone(), p_out, st)
+    };
+
+    let mut engine_used = "chat_vlm_chunk_fallback";
+    let mut raw_text: Option<String> = None;
+    let mut stage5_fallback_lines = 0usize;
+    let mut low_confidence_lines: Vec<Value> = Vec::new();
+    let mut alto_xml: Option<String> = None;
+    let mut alto_line_coordinates: Vec<Value> = Vec::new();
+
     match track {
         OcrTrack::TrackAPrintedRumi => {
             if let Ok(url) = std::env::var("ARKIB_PADDLEOCR_URL")
                 && !url.trim().is_empty()
-                && let Some(txt) = call_http_ocr_service(url.trim(), &work_path, track.id()).await
+                && let Some(txt) = call_paddleocr_service(url.trim(), &branch_a_path, track).await
             {
-                engine_used = "PyMuPDF + ImageMagick + PaddleOCR (PP-OCRv5/v6)";
+                engine_used = "PyMuPDF + ImageMagick + PaddleOCR (PP-DocLayout + PP-OCRv5/v6)";
                 raw_text = Some(txt);
             }
         }
@@ -939,9 +1127,9 @@ pub async fn run_specialized_recognition_and_postcorrect(
             if let Ok(url) = std::env::var("ARKIB_PADDLEOCR_JAWI_URL")
                 .or_else(|_| std::env::var("ARKIB_PADDLEOCR_URL"))
                 && !url.trim().is_empty()
-                && let Some(txt) = call_http_ocr_service(url.trim(), &work_path, track.id()).await
+                && let Some(txt) = call_paddleocr_service(url.trim(), &branch_a_path, track).await
             {
-                engine_used = "PyMuPDF + ImageMagick + PaddleOCR (Arabic/Jawi)";
+                engine_used = "PyMuPDF + ImageMagick + PaddleOCR (PP-DocLayout + Arabic/Jawi RTL)";
                 raw_text = Some(txt);
             }
         }
@@ -951,61 +1139,92 @@ pub async fn run_specialized_recognition_and_postcorrect(
             {
                 let checkpoint = std::env::var("ARKIB_KRAKEN_JAWI_MODEL")
                     .or_else(|_| std::env::var("ARKIB_KRAKEN_RUMI_MODEL"))
-                    .unwrap_or_else(|_| "jawi_classical_rtl.mlmodel".to_string());
-                if let Some((joined, mut kraken_lines)) =
-                    call_kraken_htr_service(url.trim(), &work_path, &checkpoint, "RTL", target_strip_h)
-                        .await
+                    .unwrap_or_else(|_| "budaya-lab/Jawi-OCR-Kraken-v1".to_string());
+                let is_rtl = std::env::var("ARKIB_KRAKEN_JAWI_MODEL").is_ok()
+                    || std::env::var("ARKIB_KRAKEN_RUMI_MODEL").is_err();
+                if let Some(mut kresp) = call_kraken_htr_service(
+                    url.trim(),
+                    &branch_a_path,
+                    &branch_b_path,
+                    &checkpoint,
+                    is_rtl,
+                    target_strip_h,
+                )
+                .await
                 {
-                    engine_used = "ImageMagick + Kraken HTR CRNN (.mlmodel)";
-                    // Stage 5 (Additive): Trigger GPU VLM fallback ONLY for low-confidence lines (< 0.75)
+                    engine_used = "ImageMagick Dual-Branch + Kraken blla & CRNN (.mlmodel)";
+                    alto_xml = kresp.alto_xml;
+
                     let jawi_vlm_model = std::env::var("ARKIB_JAWI_VLM_MODEL").unwrap_or_default();
                     let jawi_vlm_url = std::env::var("ARKIB_JAWI_VLM_URL").unwrap_or_default();
-                    if !jawi_vlm_model.trim().is_empty() && !kraken_lines.is_empty() {
-                        let p_img = work_path.clone();
-                        let rgb_opt = tokio::task::spawn_blocking(move || {
+                    let rgb_opt = if !jawi_vlm_model.trim().is_empty() && !kresp.lines.is_empty() {
+                        let p_img = branch_a_path.clone();
+                        tokio::task::spawn_blocking(move || {
                             load_rgb_image(&p_img).ok().map(|d| d.to_rgb8())
                         })
                         .await
                         .ok()
-                        .flatten();
+                        .flatten()
+                    } else {
+                        None
+                    };
 
-                        if let Some(rgb) = rgb_opt {
-                            for (idx, (line_txt, conf)) in kraken_lines.iter_mut().enumerate() {
-                                if should_trigger_vlm_fallback(*conf, conf_threshold)
-                                    && let Some(seg) = segmented_lines.get(idx)
-                                {
-                                    let strip =
-                                        dewarp_and_normalize_line_strip(&rgb, seg, target_strip_h);
-                                    if let Ok(jpg) = encode_jpeg(&DynamicImage::ImageRgb8(strip), 90) {
-                                        let b64 =
-                                            base64::engine::general_purpose::STANDARD.encode(&jpg);
-                                        if let Some(vlm_line) = call_dedicated_jawi_vlm_b64(
-                                            cfg,
-                                            &b64,
-                                            jawi_vlm_url.trim(),
-                                            jawi_vlm_model.trim(),
-                                            true,
-                                        )
-                                        .await
-                                        {
-                                            *line_txt = vlm_line;
-                                            stage5_fallback_lines += 1;
-                                        }
+                    for (idx, line) in kresp.lines.iter_mut().enumerate() {
+                        let is_low = should_trigger_vlm_fallback(line.confidence, conf_threshold);
+                        alto_line_coordinates.push(json!({
+                            "line_index": idx,
+                            "text": line.text,
+                            "confidence": (line.confidence * 1000.0).round() / 1000.0,
+                            "polygon": line.polygon,
+                            "needs_human_verification": is_low,
+                        }));
+                        if is_low {
+                            let mut vlm_repaired: Option<String> = None;
+                            if let Some(ref rgb) = rgb_opt
+                                && let Some(seg) = segmented_lines.get(idx)
+                            {
+                                let strip =
+                                    dewarp_and_normalize_line_strip(rgb, seg, target_strip_h);
+                                if let Ok(jpg) = encode_jpeg(&DynamicImage::ImageRgb8(strip), 90) {
+                                    let b64 =
+                                        base64::engine::general_purpose::STANDARD.encode(&jpg);
+                                    if let Some(vlm_line) = call_dedicated_jawi_vlm_b64(
+                                        cfg,
+                                        &b64,
+                                        jawi_vlm_url.trim(),
+                                        jawi_vlm_model.trim(),
+                                        true,
+                                    )
+                                    .await
+                                    {
+                                        line.text = vlm_line.clone();
+                                        vlm_repaired = Some(vlm_line);
+                                        stage5_fallback_lines += 1;
                                     }
                                 }
                             }
-                            raw_text = Some(
-                                kraken_lines
-                                    .iter()
-                                    .map(|(t, _)| t.as_str())
-                                    .collect::<Vec<_>>()
-                                    .join("\n"),
-                            );
-                        } else {
-                            raw_text = Some(joined);
+                            low_confidence_lines.push(json!({
+                                "line_index": idx,
+                                "confidence": (line.confidence * 1000.0).round() / 1000.0,
+                                "text": line.text,
+                                "polygon": line.polygon,
+                                "vlm_fallback_applied": vlm_repaired.is_some(),
+                                "needs_human_verification": true,
+                            }));
                         }
+                    }
+
+                    if !kresp.lines.is_empty() {
+                        raw_text = Some(
+                            kresp
+                                .lines
+                                .iter()
+                                .map(|l| l.text.as_str())
+                                .collect::<Vec<_>>()
+                                .join("\n"),
+                        );
                     } else {
-                        raw_text = Some(joined);
+                        raw_text = Some(kresp.joined_text);
                     }
                 }
             } else if let Ok(model) = std::env::var("ARKIB_JAWI_VLM_MODEL")
@@ -1013,7 +1232,7 @@ pub async fn run_specialized_recognition_and_postcorrect(
             {
                 let url = std::env::var("ARKIB_JAWI_VLM_URL").unwrap_or_default();
                 if let Some(txt) =
-                    call_dedicated_jawi_vlm(cfg, &work_path, url.trim(), model.trim()).await
+                    call_dedicated_jawi_vlm(cfg, &branch_a_path, url.trim(), model.trim()).await
                 {
                     engine_used = "ImageMagick + Dedicated Jawi VLM (Jawi-OCR-Qwen-v2)";
                     raw_text = Some(txt);
@@ -1022,10 +1241,16 @@ pub async fn run_specialized_recognition_and_postcorrect(
         }
     }
 
-    if work_path != image_path {
-        let _ = std::fs::remove_file(&work_path);
+    if branch_a_path != image_path && branch_a_path != pdf_resolved_path {
+        let _ = std::fs::remove_file(&branch_a_path);
     }
-    if pdf_resolved_path != image_path && pdf_resolved_path != work_path {
+    if branch_b_path != image_path
+        && branch_b_path != pdf_resolved_path
+        && branch_b_path != branch_a_path
+    {
+        let _ = std::fs::remove_file(&branch_b_path);
+    }
+    if pdf_resolved_path != image_path {
         let _ = std::fs::remove_file(&pdf_resolved_path);
     }
 
@@ -1046,8 +1271,13 @@ pub async fn run_specialized_recognition_and_postcorrect(
             "imagemagick_status": imagemagick_status,
             "engine_used": engine_used,
             "elapsed_ms": elapsed_ms,
-            "stage5_low_conf_threshold": conf_threshold,
+            "confidence_gate_threshold": conf_threshold,
+            "low_confidence_lines_count": low_confidence_lines.len(),
+            "low_confidence_lines": low_confidence_lines,
             "stage5_vlm_fallback_lines": stage5_fallback_lines,
+            "alto_xml_retained": alto_xml.is_some(),
+            "alto_xml": alto_xml,
+            "alto_line_coordinates": alto_line_coordinates,
             "raw_ocr_text": extracted,
             "stage6_post_correction": post,
             "stage6_colophon_hijri_dates": colophon_dates,
@@ -1061,7 +1291,7 @@ pub async fn run_specialized_recognition_and_postcorrect(
             "imagemagick_status": imagemagick_status,
             "engine_used": engine_used,
             "elapsed_ms": elapsed_ms,
-            "stage5_low_conf_threshold": conf_threshold,
+            "confidence_gate_threshold": conf_threshold,
             "dewarped_strip_target_height_px": target_strip_h,
             "note": format!(
                 "Strict required stack for {}: {:?}. Set ARKIB_PYMUPDF_URL / ARKIB_IMAGEMAGICK_BIN / ARKIB_PADDLEOCR_URL (OCR) or ARKIB_KRAKEN_URL + ARKIB_KRAKEN_JAWI_MODEL (HTR) on the production server. Local titik-safe strips are ready below for VLM fallback.",

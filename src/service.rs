@@ -1492,6 +1492,17 @@ impl ArkibService {
                     sess.insert("layout_analysis".to_string(), lr.layout_json.clone());
                     sess.insert("script_modality_routing".to_string(), lr.routing_json.clone());
                 }
+                if let Some(ref s34) = stage34 {
+                    if let Some(alto) = s34.get("alto_xml").filter(|v| !v.is_null()) {
+                        sess.insert("alto_xml".to_string(), alto.clone());
+                    }
+                    if let Some(coords) = s34.get("alto_line_coordinates").filter(|v| !v.is_null()) {
+                        sess.insert("alto_line_coordinates".to_string(), coords.clone());
+                    }
+                    if let Some(low_c) = s34.get("low_confidence_lines").filter(|v| !v.is_null()) {
+                        sess.insert("low_confidence_lines".to_string(), low_c.clone());
+                    }
+                }
                 if let Some(obj) = v.as_object_mut() {
                     if let Some(lr) = layout_routing {
                         obj.insert("layout_analysis".to_string(), lr.layout_json);
