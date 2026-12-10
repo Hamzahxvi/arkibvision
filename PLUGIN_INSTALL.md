@@ -9,7 +9,7 @@ LibreChat itself is **not** included in this repository — once LibreChat is se
 
 ### Step A — Start the Standalone Plugin Server
 
-**Option 1: Native Rust Binary (No Docker / Zero Python)**
+**Option 1: Native Server Binary (No Docker)**
 ```bash
 git clone https://github.com/Hamzahxvi/arkibvision.git
 cd arkibvision

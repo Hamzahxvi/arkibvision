@@ -153,7 +153,7 @@ async fn main() {
         return;
     }
 
-    // CLI mode: `--enroll-dir <dir>` for pure-Rust batch enrollment from `<dir>/<Name>/*.jpg`.
+    // CLI mode: `--enroll-dir <dir>` for batch enrollment from `<dir>/<Name>/*.jpg`.
     if args.len() >= 3 && args[1] == "--enroll-dir" {
         match service.enroll_directory(&PathBuf::from(&args[2])) {
             Ok(out) => println!(
@@ -211,7 +211,7 @@ async fn main() {
     let ident_count = service.store.list_counts().len();
     let vec_count = service.store.total_vectors();
     println!(
-        "ArkibVision Pure-Rust MCP Server v{} listening on http://{}/sse (0% Python, {} identities / {} vectors)",
+        "ArkibVision MCP Server v{} listening on http://{}/sse ({} identities / {} vectors)",
         env!("CARGO_PKG_VERSION"),
         addr,
         ident_count,

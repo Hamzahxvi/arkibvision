@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-//! Archival Image Quality Analysis, Damage Classification & Restoration Engine (Pure Safe Rust):
+//! Archival Image Quality Analysis, Damage Classification & Restoration Engine (Native Rust):
 //! - Image Quality: Resolution, Lighting/Exposure, Readability/Sharpness
 //! - Archival Damage Detection: Tear, Faded, Mold, Aging (classified as none / light / medium / heavy)
 //! - Physical Conservation / Healing Recommendations (fungal removal, controlled drying, coating, Kozo mending, deacidification)
@@ -529,7 +529,7 @@ fn find_restormer_onnx_model(cfg: &AppConfig) -> Option<PathBuf> {
     None
 }
 
-/// Stage 1: Pure-Rust tiled ONNX Restormer deblurring & denoising (1:1 scale, 8px-aligned tiles).
+/// Stage 1: Native Rust tiled ONNX Restormer deblurring & denoising (1:1 scale, 8px-aligned tiles).
 fn run_restormer_onnx_deblur(
     cfg: &AppConfig,
     model_path: &Path,
@@ -894,13 +894,13 @@ fn run_onnx_sr_upscale(
         .file_name()
         .and_then(|s| s.to_str())
         .unwrap_or("onnx-sr");
-    Ok((dyn_img, format!("Pure-Rust ONNX Runtime ({mname})")))
+    Ok((dyn_img, format!("Native Rust ONNX Runtime ({mname})")))
 }
 
 /// Hybrid 3-Tier Neural Super-Resolution:
 /// 1) Real-ESRGAN / Upscayl Vulkan GPU (`tools/upscaler/realesrgan-ncnn-vulkan.exe` or installed Upscayl)
-/// 2) In-process Pure-Rust ONNX Super-Resolution (`models/realesr*.onnx` via `ort`)
-/// 3) Clean Pure-Rust Lanczos3 + Unsharp detail fallback
+/// 2) In-process Native Rust ONNX Super-Resolution (`models/realesr*.onnx` via `ort`)
+/// 3) Clean Native Rust Lanczos3 + Unsharp detail fallback
 fn run_hybrid_upscale(
     cfg: &AppConfig,
     orig: &DynamicImage,
@@ -926,12 +926,12 @@ fn run_hybrid_upscale(
     let sharpened = unsharp_mask_rgb(&resized, 1.55);
     (
         DynamicImage::ImageRgb8(sharpened),
-        "Pure-Rust Lanczos3 Fallback".to_string(),
+        "Native Rust Lanczos3 Fallback".to_string(),
         vec!["lanczos3_upscale", "unsharp_mask_detail_boost"],
     )
 }
 
-/// Pure-Rust archival image enhancement & hybrid neural AI super-resolution pipeline.
+/// Native Rust archival image enhancement & hybrid neural AI super-resolution pipeline.
 pub fn enhance_archival_image(
     cfg: &AppConfig,
     image_path: &Path,
@@ -980,7 +980,7 @@ pub fn enhance_archival_image(
                     let pre = unsharp_mask_rgb(&orig.to_rgb8(), 1.15);
                     all_steps.push("archival_pre_deblur_filter");
                     pipeline_stages.push(
-                        "Stage 1 · Pure-Rust Pre-Deblur (drop models/restormer_deblur.onnx to enable neural Restormer)"
+                        "Stage 1 · Native Rust Pre-Deblur (drop models/restormer_deblur.onnx to enable neural Restormer)"
                             .to_string(),
                     );
                     DynamicImage::ImageRgb8(pre)
@@ -997,13 +997,13 @@ pub fn enhance_archival_image(
             engine_parts.push(sr_label.clone());
             pipeline_stages.push(format!("Stage 2 · {sr_label} ({}× super-resolution)", spec.scale));
 
-            // Stage 3: Final Contrast & Sharpness Polish (OpenCV-equivalent in Pure-Rust, <15ms)
+            // Stage 3: Final Contrast & Sharpness Polish (OpenCV-equivalent in Native Rust, <15ms)
             let mut polished = autocontrast_rgb(&up_img.to_rgb8(), 0.6);
             polished = unsharp_mask_rgb(&polished, 0.38);
             all_steps.push("archival_contrast_sharpness_polish");
             engine_parts.push("Archival Contrast & Sharpen".to_string());
             pipeline_stages
-                .push("Stage 3 · Archival Contrast & Sharpness Adjustment (Pure-Rust)".to_string());
+                .push("Stage 3 · Archival Contrast & Sharpness Adjustment (Native Rust)".to_string());
 
             (
                 DynamicImage::ImageRgb8(polished),
@@ -1061,7 +1061,7 @@ pub fn enhance_archival_image(
 
             (
                 DynamicImage::ImageRgb8(rgb),
-                "Pure-Rust Archival Pipeline".to_string(),
+                "Native Rust Archival Pipeline".to_string(),
                 steps,
                 1u32,
             )
@@ -1399,7 +1399,7 @@ fn detect_jawi_red_ink_mask(rgb: &RgbImage) -> Vec<bool> {
     mask
 }
 
-/// Step 4: Fast Pure-Rust 3x3 edge-preserving bilateral filter (removes paper grain without blurring *titik*).
+/// Step 4: Fast Native Rust 3x3 edge-preserving bilateral filter (removes paper grain without blurring *titik*).
 fn bilateral_filter_3x3(rgb: &RgbImage) -> RgbImage {
     let (w, h) = rgb.dimensions();
     if w < 3 || h < 3 {

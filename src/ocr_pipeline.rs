@@ -1,8 +1,8 @@
-//! 4-Stage Multi-Track Archival OCR / HTR Pipeline (100% Pure Safe Rust, 0% Python)
+//! 4-Stage Multi-Track Archival OCR / HTR Pipeline (Native Rust)
 //!
 //! Stage 1: Document Pre-Processing & Layout Analysis
 //!   • Deskew estimation + illumination flattening + titik-safe Sauvola + red-ink rubrication check
-//!   • Fast Pure-Rust layout region detector: text lines, tables, marginalia, and stamps/seals
+//!   • Fast Native Rust layout region detector: text lines, tables, marginalia, and stamps/seals
 //! Stage 2: Script & Modality Router (Fast Heuristic Classifier, < 15 ms CPU)
 //!   • Track A: Printed Rumi / English / Numbers & Tables
 //!   • Track B: Printed Jawi / Arabic Script
@@ -118,7 +118,7 @@ pub struct LayoutAndRoutingResult {
     pub segmented_lines: Vec<SegmentedLine>,
 }
 
-/// Stage 3 (Pure Rust, < 1 ms/line): Flattens a wavy handwritten baseline into a straight horizontal
+/// Stage 3 (Native Rust, < 1 ms/line): Flattens a wavy handwritten baseline into a straight horizontal
 /// strip using piecewise linear vertical column shifting along `baseline_points`, then rescales the
 /// strip height to `target_height` (48 px or 64 px) while preserving aspect ratio.
 pub fn dewarp_and_normalize_line_strip(
@@ -197,7 +197,7 @@ pub fn should_trigger_vlm_fallback(confidence: f64, threshold: f64) -> bool {
     confidence.is_finite() && confidence < threshold
 }
 
-/// Stages 1 & 2 (Pure Rust, < 40 ms on CPU):
+/// Stages 1 & 2 (Native Rust, < 40 ms on CPU):
 /// Analyzes document layout (text lines, tables, marginalia, stamps/seals, rubrication)
 /// and routes the page to Track A, B, or C using fast geometric & diacritic heuristics.
 pub fn analyze_layout_and_route(
@@ -634,7 +634,7 @@ pub fn analyze_layout_and_route(
 
     let elapsed_ms = t0.elapsed().as_millis() as u64;
     let layout_json = json!({
-        "engine": "Pure-Rust Layout, Curved-Baseline & Dewarp Analyzer (deskew + illumination + titik-safe Sauvola)",
+        "engine": "Native Rust Layout, Curved-Baseline & Dewarp Analyzer (deskew + illumination + titik-safe Sauvola)",
         "original_dimensions": [orig_w, orig_h],
         "text_line_count": segmented_lines.len(),
         "reading_order": reading_order,
@@ -824,7 +824,7 @@ async fn call_dedicated_jawi_vlm(
 /// Runs `magick <in> -auto-orient -deskew 40% -normalize <out.png>` (OCR) or
 /// `magick <in> -auto-orient -deskew 40% -lat 25x25+10% <out.png>` (HTR) when ImageMagick
 /// is installed on PATH or configured via `ARKIB_IMAGEMAGICK_BIN`, falling back cleanly
-/// to the built-in Pure-Rust pre-processor if absent on a dev laptop.
+/// to the built-in Native Rust pre-processor if absent on a dev laptop.
 pub fn preprocess_with_imagemagick(image_path: &Path, is_htr: bool) -> (PathBuf, &'static str) {
     let bin = std::env::var("ARKIB_IMAGEMAGICK_BIN").unwrap_or_else(|_| "magick".to_string());
     let out_path = std::env::temp_dir().join(format!(
@@ -848,7 +848,7 @@ pub fn preprocess_with_imagemagick(image_path: &Path, is_htr: bool) -> (PathBuf,
     }
     (
         image_path.to_path_buf(),
-        "Pure-Rust fallback (install ImageMagick 'magick' or set ARKIB_IMAGEMAGICK_BIN)",
+        "Native Rust fallback (install ImageMagick 'magick' or set ARKIB_IMAGEMAGICK_BIN)",
     )
 }
 
@@ -910,7 +910,7 @@ pub async fn run_specialized_recognition_and_postcorrect(
     let (work_path, imagemagick_status) =
         tokio::task::spawn_blocking(move || preprocess_with_imagemagick(&p_for_im, is_htr))
             .await
-            .unwrap_or_else(|_| (pdf_resolved_path.clone(), "Pure-Rust fallback"));
+            .unwrap_or_else(|_| (pdf_resolved_path.clone(), "Native Rust fallback"));
 
     let mut engine_used = "chat_vlm_chunk_fallback";
     let mut raw_text: Option<String> = None;

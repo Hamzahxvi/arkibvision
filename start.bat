@@ -11,7 +11,7 @@ if not exist "%SERVER_EXE%" (
         pause
         exit /b 1
     )
-    echo Building ArkibVision Pure-Rust server ^(cargo build --release^)...
+    echo Building ArkibVision server ^(cargo build --release^)...
     cargo build --release
     if errorlevel 1 (
         echo [ERROR] Cargo build failed.
@@ -22,7 +22,7 @@ if not exist "%SERVER_EXE%" (
 
 for %%I in ("%~dp0..\LibreChat") do set "LIBRECHAT_DIR=%%~fI"
 
-echo Starting ArkibVision Pure-Rust MCP Server ^& LibreChat workspace...
+echo Starting ArkibVision MCP Server ^& LibreChat workspace...
 
 REM 1. Ensure Ollama is running with memory-efficient Flash Attention + q8_0 KV cache
 set "OLLAMA_FLASH_ATTENTION=1"
@@ -42,10 +42,10 @@ if errorlevel 1 (
     echo Ollama is already running on port 11434.
 )
 
-REM 2. Start ArkibVision Pure-Rust MCP & Admin Server (port 8005)
+REM 2. Start ArkibVision MCP & Admin Server (port 8005)
 powershell -NoProfile -Command "try { $c = New-Object System.Net.Sockets.TcpClient('127.0.0.1', 8005); $c.Close(); exit 0 } catch { exit 1 }"
 if errorlevel 1 (
-    echo Starting ArkibVision Pure-Rust MCP Service ^(port 8005^)...
+    echo Starting ArkibVision MCP Service ^(port 8005^)...
     powershell -NoProfile -Command "Start-Process -FilePath '%SERVER_EXE%' -WorkingDirectory '%~dp0.' -WindowStyle Minimized"
 ) else (
     echo ArkibVision MCP Service is already running on port 8005.

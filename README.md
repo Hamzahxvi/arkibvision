@@ -1,6 +1,6 @@
-# ArkibVision Enterprise Archival Vision, Biometrics, Forensics & Governance Platform (Pure Rust)
+# ArkibVision Enterprise Archival Vision, Biometrics, Forensics & Governance Platform (Native Rust)
 
-An **air-gapped, 100% on-premise multimodal AI & archival governance platform** written in **100% Pure Safe Rust (`#![forbid(unsafe_code)]`, 0% Python)** that integrates **Biometric Face Recognition**, **Privacy-Aware Identity & Visual Photo Retrieval**, **Historical Script OCR (Jawi, Pallava, Kawi, Rencong) + FST DBP Lexicon & Hijri→Masihi Colophon Parsing**, **4-Layer Deep Authenticity & AI Watermark Forensics**, **Archival Conservation / Damage Healing & Enhancement**, **Split-Screen Arkib Canvas (Jawi OCR Workbench, Identity Enrollment, Interactive Before/After Comparison Studio)**, **Pure-Rust DOCX/PDF Export**, **Audit Rules Engine & Outlier Detection**, **Before/After Revision Tracking**, and **User Behavior & Hot-Topics SVG Analytics** natively inside **LibreChat** (`http://localhost:3080`) — powered by a single compiled **Rust Axum + Tokio MCP SSE & Headless JSON API Server** (`http://0.0.0.0:8005/sse`).
+An **air-gapped, 100% on-premise multimodal AI & archival governance platform** written in **Native Rust (`#![forbid(unsafe_code)]`)** that integrates **Biometric Face Recognition**, **Privacy-Aware Identity & Visual Photo Retrieval**, **Historical Script OCR (Jawi, Pallava, Kawi, Rencong) + FST DBP Lexicon & Hijri→Masihi Colophon Parsing**, **4-Layer Deep Authenticity & AI Watermark Forensics**, **Archival Conservation / Damage Healing & Enhancement**, **Split-Screen Arkib Canvas (Jawi OCR Workbench, Identity Enrollment, Interactive Before/After Comparison Studio)**, **Native Rust DOCX/PDF Export**, **Audit Rules Engine & Outlier Detection**, **Before/After Revision Tracking**, and **User Behavior & Hot-Topics SVG Analytics** natively inside **LibreChat** (`http://localhost:3080`) — powered by a single compiled **Rust Axum + Tokio MCP SSE & Headless JSON API Server** (`http://0.0.0.0:8005/sse`).
 
 ![ArkibVision Pipeline Architecture Diagram](reports/arkibvision_architecture.jpg)
 
@@ -8,7 +8,7 @@ An **air-gapped, 100% on-premise multimodal AI & archival governance platform** 
 
 ## Table of Contents
 1. [Key Features](#1-key-features)
-2. [Pure-Rust Architecture & Performance Optimizations](#2-pure-rust-architecture--performance-optimizations)
+2. [System Architecture & Performance Optimizations](#2-system-architecture--performance-optimizations)
 3. [Split-Screen Arkib Canvas (3 Interactive Modes)](#3-split-screen-arkib-canvas-3-interactive-modes)
 4. [4-Layer Deep Authenticity & AI Watermark Engine](#4-4-layer-deep-authenticity--ai-watermark-engine)
 5. [Audit Management, Anomaly Detection & User Insights](#5-audit-management-anomaly-detection--user-insights)
@@ -26,15 +26,15 @@ An **air-gapped, 100% on-premise multimodal AI & archival governance platform** 
 
 ## 1. Key Features
 
-- **100% Pure Safe Rust Backend (`#![forbid(unsafe_code)]`, Zero Python Runtime)**: Compiles to a single ~9 MB optimized release binary (`arkib-server.exe`) with `opt-level = 3`, `lto = "thin"`, `codegen-units = 1`, `strip = true`, sub-second startup, graceful `Ctrl+C` shutdown, bounded auto-compacting telemetry logs, and a `GET /health` endpoint.
+- **Native Rust Backend (`#![forbid(unsafe_code)]`)**: Compiles to a single ~9 MB optimized release binary (`arkib-server.exe`) with `opt-level = 3`, `lto = "thin"`, `codegen-units = 1`, `strip = true`, sub-second startup, graceful `Ctrl+C` shutdown, bounded auto-compacting telemetry logs, and a `GET /health` endpoint.
 - **100% Air-Gapped Local AI (Zero Cloud Dependencies)**: Runs locally via **Ollama (`qwen3-vl:4b-instruct-16k`, Flash Attention + Q8_0 KV cache)**, native **ONNX Runtime (`ort`, `GraphOptimizationLevel::Level3`)** for **YuNet** 5-point face detection + **MobileFaceNet 512-D** (`w600k_mbf.onnx`, optional drop-in) or **CLIP ViT-B/32 768-D** (`patch32_v1.onnx`), and a **Pre-Normalized Zero-Clone Top-K SIMD Cosine Vector Store** with versioned model/dimension guards.
-- **Biometric Face Recognition & Auto-Gallery Capture**: Detects faces with 5-point YuNet landmarks + pure-Rust Umeyama similarity affine alignment, enforces anti-false-positive cosine thresholds (`>= 0.45` MobileFaceNet / `>= 0.88` CLIP), and auto-captures non-duplicate face angles via unified 16×16 perceptual `aHash`.
+- **Biometric Face Recognition & Auto-Gallery Capture**: Detects faces with 5-point YuNet landmarks + Native Rust Umeyama similarity affine alignment, enforces anti-false-positive cosine thresholds (`>= 0.45` MobileFaceNet / `>= 0.88` CLIP), and auto-captures non-duplicate face angles via unified 16×16 perceptual `aHash`.
 - **Public vs. Private Data Governance**: Two-tier role boundary (**Guest** default in chat vs. authenticated **Admin**). Private fields (`ic`, `nric`, `no_kp`, `passport`, `phone`, `email`, `dob`, `tarikh_lahir`, etc.) are strictly hidden from chat and editable only in the Admin Portal; Guest submissions stage as `REQ-*` requests for Admin approval.
 - **Historical Malay & Ancient Script OCR + Build-Time FST DBP Lexicon**:
   - **Adaptive 3–4 Line Chunker** (`arkib_ocr_document`): Detects red-ink rubrication (*dakwat merah*), applies $O(1)$ integral-image Sauvola adaptive thresholding blended 70/30, and slices dense manuscripts cleanly into 1024px-capped strips.
   - **Deterministic Modern + Classical Jawi Decoder** (`arkib_decode_jawi`): Unicode NFKC + Presentation Forms-A/B normalization, zero-copy build-time compiled `fst::Map` DBP lexicon (`build.rs` + `data/lexicon/dbp_jawi_rumi.tsv`), 3-dot Jawi restoration (`چ ڠ ڤ ݢ ڽ ۏ`), and deterministic **Hijri → Masihi colophon date conversion**.
   - **Ancient Scripts** (`arkib_decode_ancient_script`): Auto-detects and transliterates **Jawi**, **Pallava**, **Kawi** (`U+11F00–U+11F5F`), and **Rencong / Surat Ulu** (`U+A930–U+A95F`).
-- **Pure-Rust Archival Export (`DOCX` & `PDF`)**: Exports verified Jawi + Rumi documents (with native Word `<w:bidi/><w:rtl/>` RTL Jawi paragraphs and multi-page A4 `lopdf` PDFs) and formal **Audit Inspection Reports** directly from the Admin Portal and Arkib Canvas.
+- **Native Rust Archival Export (`DOCX` & `PDF`)**: Exports verified Jawi + Rumi documents (with native Word `<w:bidi/><w:rtl/>` RTL Jawi paragraphs and multi-page A4 `lopdf` PDFs) and formal **Audit Inspection Reports** directly from the Admin Portal and Arkib Canvas.
 - **AI Upload Auto-Fill, Maintainable Categories & Click Preference Learning**:
   - Upload any image, PDF, DOCX, or text file to auto-suggest **Category**, **Subject / Title**, **Year**, **Source**, **Script**, and **Summary** (`POST /admin/api/analyze-upload`).
   - Maintainable **Categories CRUD** (`categories.json`) with cascade rename/reassignment across documents, **Group Folder dropdowns** across People/Locations/Documents, and sorting by **Category, Year, Source, Title, Newest, or ⭐ For You (Preferences)**.
@@ -44,7 +44,7 @@ An **air-gapped, 100% on-premise multimodal AI & archival governance platform** 
 
 ---
 
-## 2. Pure-Rust Architecture & Performance Optimizations
+## 2. System Architecture & Performance Optimizations
 
 ```mermaid
 flowchart TD
@@ -53,7 +53,7 @@ flowchart TD
     Canvas(["Split-Screen Arkib Canvas & Admin Portal\n(0 LLM Tokens · OCR · Enroll · Compare · 8 Tabs)"])
 
     User --> VLM["Local Ollama (:11434) or GPU Server\nQwen3-VL · TranslateGemma · PaddleOCR · Kraken · Jawi-OCR-Qwen-v2"]
-    VLM --> Router{"Pure-Rust Axum MCP Server (:8005/sse)\n22 MCP Tools · Standalone UI · Admin & Canvas API · 0% Python"}
+    VLM --> Router{"ArkibVision Axum MCP Server (:8005/sse)\n22 MCP Tools · Standalone UI · Admin & Canvas API"}
     Standalone -->|"Direct Browser Access"| Router
     Canvas -->|"Host-Guarded JSON / HttpOnly Cookie + Audit"| Router
 
@@ -77,16 +77,16 @@ flowchart TD
 | [src/config.rs](src/config.rs) | Environment config, archive & telemetry path bootstrapping, persistent `.arkib_admin_key`, and ONNX Runtime / model auto-discovery. |
 | [src/biometrics.rs](src/biometrics.rs) | Dynamic ONNX Runtime (`ort` Level3), YuNet 640×640 + 5-point Umeyama similarity affine alignment (`112×112` warp), MobileFaceNet 512-D with automatic CLIP ViT-B/32 768-D fallback. |
 | [src/vector_store.rs](src/vector_store.rs) | Versioned (`embedding_model`, `embedding_dim`) pre-normalized unit-vector store with cross-dim mismatch guard, zero-clone top-K scoring, and atomic temp+rename saves. |
-| [src/vision_ops.rs](src/vision_ops.rs) | Pure-Rust EXIF orientation, 16×16 perceptual `aHash`, red-ink rubrication detection (*dakwat merah*), $O(1)$ integral-image Sauvola thresholding (70/30 blend), and 3–4 line OCR chunking. |
+| [src/vision_ops.rs](src/vision_ops.rs) | Native Rust EXIF orientation, 16×16 perceptual `aHash`, red-ink rubrication detection (*dakwat merah*), $O(1)$ integral-image Sauvola thresholding (70/30 blend), and 3–4 line OCR chunking. |
 | [src/jawi.rs](src/jawi.rs) | Zero-`unsafe` Modern + Classical Jawi decoder: NFKC + Lam-Alif/Kaf/Yeh/Ga Unicode normalization, dotless *rasm* skeleton dropped-dot (*titik*) repair, FST DBP lexicon lookup, morphology, and Hijri→Masihi colophon converter. |
-| [src/ocr_pipeline.rs](src/ocr_pipeline.rs) | Strict **OCR (`PyMuPDF` + `ImageMagick` + `PaddleOCR`)** & **HTR (`ImageMagick` + `Kraken`)** multi-track pipeline: Pure-Rust layout analyzer (`matan`, `marginalia`, `colophon`, `table`, `stamp_or_seal`), Track A/B/C script router, 48/64 px curved-baseline line dewarper, and additive `< 0.75` `Jawi-OCR-Qwen-v2` fallback gate. |
+| [src/ocr_pipeline.rs](src/ocr_pipeline.rs) | Strict **OCR (`PyMuPDF` + `ImageMagick` + `PaddleOCR`)** & **HTR (`ImageMagick` + `Kraken`)** multi-track pipeline: Native Rust layout analyzer (`matan`, `marginalia`, `colophon`, `table`, `stamp_or_seal`), Track A/B/C script router, 48/64 px curved-baseline line dewarper, and additive `< 0.75` `Jawi-OCR-Qwen-v2` fallback gate. |
 | [src/translate.rs](src/translate.rs) | 4-Step Regionalized `ms-MY` (DBP) translation engine: deterministic archival glossary lock, `TranslateGemma` / VLM translation, Indonesian leakage detection gate (lexicon + optional FastText `lid.176.bin`), and Tier A/B automated rewrite (also wired into Jawi decoding). |
 | [src/ancient_scripts.rs](src/ancient_scripts.rs) | Auto-detects & transliterates **Jawi**, **Pallava**, **Kawi** (`U+11F00–U+11F5F`), and **Rencong / Surat Ulu** (`U+A930–U+A95F`) with Old Malay / Srivijaya archival glossary notes. |
-| [src/export.rs](src/export.rs) | 100% pure-Rust OOXML **DOCX** (`zip` + native `<w:bidi/><w:rtl/>` Jawi + Rumi) and multi-page A4 **PDF** (`lopdf`) generator for archival documents and audit reports. |
+| [src/export.rs](src/export.rs) | 100% Native Rust OOXML **DOCX** (`zip` + native `<w:bidi/><w:rtl/>` Jawi + Rumi) and multi-page A4 **PDF** (`lopdf`) generator for archival documents and audit reports. |
 | [src/forensics.rs](src/forensics.rs) | Single-read/single-decode 4-layer authenticity engine (C2PA/JUMBF, IPTC, XMP, PNG chunks, raw JPEG segments, 8×8 ELA/noise/blockiness/LSB, Vision-AI fusion), duplicate guard, and SHA-256 manifest audit. |
-| [src/conservation.rs](src/conservation.rs) | Pure-Rust quality scoring, 4-class damage classifier (`tear`, `faded`, `mold`, `aging`), **3-Stage Smart-Routed Photo Restoration** (`Restormer ONNX -> Real-ESRGAN 2x/4x/Anime -> Archival Contrast`), and **5-Step Jawi Manuscript Enhancement** (Deskew, Illumination Flattening, Red-Ink Split, Bilateral/NAFNet, Dual Visual + Titik-Safe Sauvola Output). |
+| [src/conservation.rs](src/conservation.rs) | Native Rust quality scoring, 4-class damage classifier (`tear`, `faded`, `mold`, `aging`), **3-Stage Smart-Routed Photo Restoration** (`Restormer ONNX -> Real-ESRGAN 2x/4x/Anime -> Archival Contrast`), and **5-Step Jawi Manuscript Enhancement** (Deskew, Illumination Flattening, Red-Ink Split, Bilateral/NAFNet, Dual Visual + Titik-Safe Sauvola Output). |
 | [src/compare.rs](src/compare.rs) | Before vs. After engine: Conservation & Integrity delta metrics, `lopdf` real-page & text page-filtered LCS word diff (returning **changed pages only** with side-by-side & unified tokens), Intake Metadata table, and Format Migration Fidelity check. |
-| [src/archives.rs](src/archives.rs) | Managed Locations, Documents (`year`/`subject`/`category`/`source`), Group Folders CRUD, pure-Rust PDF (`lopdf`)/DOCX/HTML/TXT extraction, AI Upload Auto-Fill (`analyze_file_for_suggestions`), and archival summarization. |
+| [src/archives.rs](src/archives.rs) | Managed Locations, Documents (`year`/`subject`/`category`/`source`), Group Folders CRUD, Native Rust PDF (`lopdf`)/DOCX/HTML/TXT extraction, AI Upload Auto-Fill (`analyze_file_for_suggestions`), and archival summarization. |
 | [src/categories.rs](src/categories.rs) | Maintainable Archival Categories CRUD (`categories.json`) with cascade rename & reassignment across documents. |
 | [src/revisions.rs](src/revisions.rs) | Full lifecycle change tracker (`created`, `file_added`, `metadata_edit`, `image_edited`, `file_replaced`, `deleted`) with before/after JSON field diffs, preserved image/file snapshots (`aHash` & SHA-256), and external on-disk tamper scanning. |
 | [src/audit.rs](src/audit.rs) | Auto-compacting `audit_log.jsonl`, 8-rule deterministic Rules Engine (CRUD bursts, auth brute-force, off-hours writes, SQLi/NoSQLi/traversal, external SQL log checks), Z-score/IQR statistical outlier detector, and AI anomaly explainer. |
@@ -137,7 +137,7 @@ Every authenticity check (`arkib_detect_authenticity`, `arkib_analyze_image`, `a
 - **3-Layer Hybrid Audit Engine (`🛡️ Audit & Changes`)**:
   - **Layer 1 (Rules Engine)**: Detects suspicious delete bursts (`R001`), bulk export bursts (`R002`), login brute-force (`R003`), off-hours mutations 00:00–05:00 (`R004`), SQL injection (`R005`), NoSQL/path traversal (`R006`), abnormal external SQL queries such as `DELETE`/`UPDATE` missing `WHERE`, DDL, or unbounded `SELECT *` (`R007`), and rapid CRUD spikes (`R008`).
   - **Layer 2 (Statistical Outliers)**: Rolling Z-score + IQR detection on hourly volume spikes, heavy request latency, and abnormal deletion ratios.
-  - **Layer 3 (AI Explainer & Reports)**: Local `qwen3-vl:4b` plain-language explanation + pure-Rust **DOCX / PDF Audit Summary Reports**, plus **Created / Added / Updated / Deleted** revision history with live location pills (`📍 Documents › ...`), **`↗ Open Item`**, **`🔍 Inspect / Compare`**, and **External On-Disk SHA-256 Scan**.
+  - **Layer 3 (AI Explainer & Reports)**: Local `qwen3-vl:4b` plain-language explanation + Native Rust **DOCX / PDF Audit Summary Reports**, plus **Created / Added / Updated / Deleted** revision history with live location pills (`📍 Documents › ...`), **`↗ Open Item`**, **`🔍 Inspect / Compare`**, and **External On-Disk SHA-256 Scan**.
 - **User Behavior & Hot-Topics Analytics (`📈 User Insights`)**:
   - Collects LibreChat chatbot prompts, MCP tool calls, Admin searches, and record views into bounded `behavior_analytics.jsonl`.
   - Renders 100% air-gapped local **pure-SVG graphs**: **🔥 Hot Topics Bar Chart**, **📈 7-Day Multi-Series Trend Chart** (Chatbot vs. Searches vs. Views), **🍩 AI Capability & Interest Donut Chart**, **💡 Actionable Admin Insight Cards**, **💬 Frequently Asked Chatbot Questions**, **🔍 Search History**, and **⭐ Most Checked Records**.
@@ -158,7 +158,7 @@ Every authenticity check (`arkib_detect_authenticity`, `arkib_analyze_image`, `a
 
 ## 7. Build & Setup Guide
 
-### Step 1 — Clone & Compile the Pure-Rust Binary
+### Step 1 — Clone & Compile the Native Rust Binary
 ```powershell
 git clone https://github.com/Hamzahxvi/arkibvision.git
 cd arkibvision
@@ -287,7 +287,7 @@ Open **LibreChat (`http://localhost:3080`)** and click the **Admin Portal** shie
 
 ```text
 ├── build.rs                        # Build-time FST DBP Jawi lexicon compiler
-├── Cargo.toml                      # Pure-Rust package manifest (arkib-server v2.0.0)
+├── Cargo.toml                      # Native Rust package manifest (arkib-server v2.0.0)
 ├── Cargo.lock                      # Reproducible Rust dependency lockfile
 ├── src/                            # 100% safe Rust (#![forbid(unsafe_code)])
 │   ├── main.rs                     # Tokio + Axum server, /health, RAII InFlightGuard & CLI
@@ -297,7 +297,7 @@ Open **LibreChat (`http://localhost:3080`)** and click the **Admin Portal** shie
 │   ├── vision_ops.rs               # EXIF orientation, 16x16 aHash, rubrication, Sauvola, OCR chunker
 │   ├── jawi.rs                     # FST DBP lexicon Jawi-to-Rumi decoder & Hijri→Masihi colophon
 │   ├── ancient_scripts.rs          # Jawi, Pallava, Kawi & Rencong script decoder
-│   ├── export.rs                   # Pure-Rust RTL DOCX & multi-page A4 PDF exporter
+│   ├── export.rs                   # Native Rust RTL DOCX & multi-page A4 PDF exporter
 │   ├── forensics.rs                # 4-layer authenticity, C2PA/IPTC/JPEG/ELA/LSB & SHA-256 manifest
 │   ├── conservation.rs             # Quality scoring, tear/faded/mold/aging lab & 5-mode enhancer
 │   ├── compare.rs                  # Before/After studio: changed-pages LCS diff, metrics & migration fidelity
@@ -323,7 +323,7 @@ Open **LibreChat (`http://localhost:3080`)** and click the **Admin Portal** shie
 │   └── Modelfile                   # Ollama Modelfile for qwen3-vl:4b-instruct-16k
 ├── reports/
 │   └── pipeline_diagram.svg        # Updated ArkibVision v2.0.0 architecture diagram
-├── Dockerfile                      # Multi-stage Pure-Rust Docker image with HEALTHCHECK
+├── Dockerfile                      # Multi-stage Native Rust Docker image with HEALTHCHECK
 ├── start.bat                       # One-click launch (Ollama + arkib-server.exe + LibreChat)
 ├── stop.bat                        # One-click shutdown for arkib-server.exe
 └── README.md

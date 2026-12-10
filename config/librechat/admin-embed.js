@@ -6383,7 +6383,7 @@
 
     body.innerHTML = docSectionHtml + uploadSectionHtml + imageStageHtml + consHtml + pagesHtml + metaHtml + fidelityHtml;
     footer.innerHTML =
-      '<span class="ac-footer-note">100% Pure-Rust local analysis · 0 LLM tokens</span>' +
+      '<span class="ac-footer-note">Local archival analysis · 0 LLM tokens</span>' +
       '<button type="button" class="ac-btn ac-btn-primary" id="ac-cmp-run-btn">Compare Uploaded Files</button>';
 
     // Bind custom dropzones (click + drag-and-drop)
