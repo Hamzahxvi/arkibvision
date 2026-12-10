@@ -7693,16 +7693,44 @@
     ? ('http://' + window.location.hostname + ':8005')
     : 'http://127.0.0.1:8005';
 
+  function cleanJawiOrRumiLine(line) {
+    var s = String(line || '').trim();
+    if (!s) return '';
+    // Remove rendered Canvas CTA / Workbench banner text that may be concatenated into innerText
+    s = s.replace(/\s*Jawi OCR Workbench[\s\S]*$/i, '').trim();
+    s = s.replace(/\s*Open in Jawi OCR Workbench[\s\S]*$/i, '').trim();
+    s = s.replace(/\s*Edit Jawi\s*&\s*Rumi side-by-side[\s\S]*$/i, '').trim();
+    s = s.replace(/\s*Export DOCX\s*\/\s*PDF[\s\S]*$/i, '').trim();
+    // Strip markdown bold/heading markers & leading field labels
+    s = s.replace(/^[*_#>\-\s]+/, '').trim();
+    s = s.replace(/^(?:Teks\s+Jawi(?:\s*\([^)]*\))?|Tulisan\s+Jawi|Jawi|Transkripsi\s+Rumi(?:\s*\([^)]*\))?|Terjemahan\s+Rumi(?:\s*\([^)]*\))?|Rumi(?:\s*\([^)]*\))?)\s*:\s*/i, '').trim();
+    s = s.replace(/^\*+\s*|\s*\*+$/g, '').trim();
+    return s;
+  }
+
   function splitJawiAndRumiFromReply(rawText) {
     var lines = String(rawText || '').split(/\r?\n/).map(function (l) { return l.trim(); }).filter(Boolean);
     var jawiLines = [];
     var rumiLines = [];
     lines.forEach(function (line) {
-      if (/^\[?open\b.*canvas\]?$/i.test(line) || /^buka\b.*canvas/i.test(line)) return;
-      if (/[\u0600-\u06FF]/.test(line)) {
-        jawiLines.push(line);
+      if (/^\[?open\b.*(?:canvas|workbench)\]?$/i.test(line)
+        || /^buka\b.*(?:canvas|workbench)/i.test(line)
+        || /^jawi ocr workbench/i.test(line)
+        || /^edit jawi\s*&\s*rumi/i.test(line)
+        || /^export docx\s*\/\s*pdf/i.test(line)
+        || /^open$/i.test(line)) {
+        return;
+      }
+      var cleaned = cleanJawiOrRumiLine(line);
+      if (!cleaned) return;
+      // Skip standalone label-only lines (e.g. "Teks Jawi:" or "Transkripsi Rumi (DBP):")
+      if (/^(?:Teks\s+Jawi|Tulisan\s+Jawi|Jawi|Transkripsi\s+Rumi|Terjemahan\s+Rumi|Rumi)(?:\s*\([^)]*\))?\s*:?$/i.test(cleaned)) {
+        return;
+      }
+      if (/[\u0600-\u06FF\u0750-\u077F]/.test(cleaned)) {
+        jawiLines.push(cleaned);
       } else {
-        rumiLines.push(line);
+        rumiLines.push(cleaned);
       }
     });
     return {
@@ -7916,6 +7944,9 @@
         if (!stateJ.rumiManual && d.standard_malay_rumi_text) {
           stateJ.rumiText = d.standard_malay_rumi_text;
           rumiTa.value = stateJ.rumiText;
+          if (!stateJ.userEdited) {
+            stateJ.initialRumi = stateJ.rumiText;
+          }
         }
         if (typeof d.coverage_pct === 'number' && covEl) {
           covEl.style.display = 'inline-flex';
@@ -7935,6 +7966,7 @@
     }
 
     function schedulePreview() {
+      stateJ.userEdited = true;
       stateJ.rumiManual = false;
       updateDiffView();
       clearTimeout(stateJ.previewTimer);
