@@ -1,0 +1,669 @@
+# ArkibVision Unambiguous Indonesian -> Standard Bahasa Melayu Malaysia (DBP ms-MY) Lexical Gate
+# Format: indonesian_term<TAB>malay_dbp_term
+# Rules: ONLY unambiguous Indonesian-only terms belong here. Standard formal BM words
+# (e.g., anda, pejabat, percuma, kereta, budak, pakai, nilai, ayat, lantai) are NEVER included.
+
+# --- Multi-Word Indonesian Phrases (Matched First) ---
+rumah sakit	hospital
+pusat kesehatan masyarakat	klinik kesihatan
+pegawai negeri sipil	penjawat awam
+aparatur sipil negara	penjawat awam
+kartu tanda penduduk	kad pengenalan
+akta kelahiran	sijil kelahiran
+akta nikah	sijil nikah
+surat izin mengemudi	lesen memandu
+bandar udara	lapangan terbang
+sepeda motor	motosikal
+sekolah dasar	sekolah rendah
+sekolah menengah pertama	sekolah menengah rendah
+peraturan pemerintah	peraturan kerajaan
+dasar hukum	asas perundangan
+situs web	laman web
+kata sandi	kata laluan
+surat elektronik	e-mel
+komputer jinjing	komputer riba
+papan ketik	papan kekunci
+layar sentuh	skrin sentuh
+perangkat lunak	perisian
+perangkat keras	perkakasan
+basis data	pangkalan data
+tim dukungan	pasukan sokongan
+layanan pelanggan	khidmat pelanggan
+siap untuk membantu	sedia untuk membantu
+siap membantu	sedia membantu
+pasar swalayan	pasar raya
+kamar mandi	bilik air
+pendingin ruangan	penyaman udara
+mesin cuci	mesin basuh
+sikat gigi	berus gigi
+pasta gigi	ubat gigi
+bantuan sosial	bantuan kebajikan
+ujian nasional	peperiksaan kebangsaan
+kasih tahu	beritahu
+beneran	betul-betul
+tidak apa-apa	tidak mengapa
+bagaimana cara	bagaimanakah cara
+di mana saja	di mana-mana sahaja
+siapa saja	sesiapa sahaja
+apa saja	apa-apa sahaja
+kapan saja	bila-bila masa sahaja
+sama sekali tidak	langsung tidak
+oleh karena itu	oleh sebab itu
+karena itu	oleh itu
+pada dasarnya	pada asasnya
+secara otomatis	secara automatik
+tindak lanjut	tindakan susulan
+menindaklanjuti	mengambil tindakan susulan
+bertanggung jawab	bertanggungjawab
+tanggung jawab	tanggungjawab
+kerja sama	kerjasama
+bekerja sama	bekerjasama
+tanda tangan	tandatangan
+surat kabar	surat khabar
+kantor pos	pejabat pos
+kantor polisi	balai polis
+kantor cabang	pejabat cawangan
+kantor pusat	ibu pejabat
+uang tunai	wang tunai
+kartu kredit	kad kredit
+kartu debit	kad debit
+rekening bank	akaun bank
+biaya administrasi	yuran pentadbiran
+jam kerja	waktu bekerja
+hari libur	cuti umum
+libur nasional	cuti umum
+pelatihan kerja	latihan kerja
+rapat kerja	mesyuarat kerja
+ruang rapat	bilik mesyuarat
+ruang tunggu	bilik menunggu
+ruang baca	bilik bacaan
+
+# --- Archival, Records & Conservation ---
+arsip	arkib
+kearsipan	kearkiban
+arsiparis	pegawai arkib
+mengarsipkan	mengarkibkan
+pengarsipan	pengarkiban
+konservasi	pemuliharaan
+preservasi	pemeliharaan
+berkas	dokumen
+pemberkasan	pemfailan
+jamur	kulat
+berjamur	berkulat
+merusak	merosakkan
+kerusakan	kerosakan
+stempel	cop rasmi
+meterai	setem hasil
+fotokopi	salinan fotostat
+foto	gambar
+pemotretan	penggambaran
+dokumen asli	dokumen asal
+
+# --- IT, Digital & Communication ---
+informasi	maklumat
+informatika	informatik
+mengunduh	muat turun
+diunduh	dimuat turun
+unduh	muat turun
+unduhan	muat turun
+mengunggah	muat naik
+diunggah	dimuat naik
+unggah	muat naik
+unggahan	muat naik
+akun	akaun
+surel	e-mel
+tautan	pautan
+peramban	pelayar
+daring	dalam talian
+luring	luar talian
+peladen	pelayan
+nirkabel	tanpa wayar
+sinyal	isyarat
+ponsel	telefon bimbit
+gawai	peranti
+telepon	telefon
+menelepon	menelefon
+baterai	bateri
+listrik	elektrik
+kelistrikan	elektrik
+televisi	televisyen
+komputerisasi	pengkomputeran
+digitalisasi	pendigitalan
+
+# --- -itas / -is Indonesian Loanword Suffixes -> DBP -iti / -ik ---
+kualitas	kualiti
+berkualitas	berkualiti
+kuantitas	kuantiti
+kapasitas	kapasiti
+identitas	identiti
+komunitas	komuniti
+universitas	universiti
+fakultas	fakulti
+otoritas	autoriti
+validitas	kesahihan
+stabilitas	kestabilan
+mobilitas	mobiliti
+fasilitas	kemudahan
+legalitas	kesahan
+realitas	realiti
+aktivitas	aktiviti
+efektivitas	keberkesanan
+efisiensi	kecekapan
+produktivitas	produktiviti
+kreativitas	kreativiti
+sensitivitas	kepekaan
+konektivitas	ketersambungan
+kompleksitas	kerumitan
+integritas	integriti
+akuntabilitas	kebertanggungjawaban
+transparansi	ketelusan
+kompatibilitas	keserasian
+aksesibilitas	kebolehcapaian
+fleksibilitas	keluwesan
+kredibilitas	kredibiliti
+kapabilitas	keupayaan
+probabilitas	kebarangkalian
+usabilitas	kebolehgunaan
+skalabilitas	kebolehskalaan
+reliabilitas	kebolehpercayaan
+durabilitas	ketahanan
+komoditas	komoditi
+entitas	entiti
+mayoritas	majoriti
+minoritas	minoriti
+popularitas	populariti
+solidaritas	perpaduan
+loyalitas	kesetiaan
+mentalitas	mentaliti
+moralitas	moraliti
+kriminalitas	jenayah
+formalitas	formaliti
+objektivitas	keobjektifan
+subjektivitas	kesubjektifan
+autentisitas	ketulenan
+otomatis	automatik
+sistematis	sistematik
+dramatis	dramatik
+statis	statik
+dinamis	dinamik
+praktis	praktikal
+strategis	strategik
+logis	logik
+kronologis	kronologi
+etis	beretika
+kritis	kritikal
+analitis	analitikal
+sintetis	sintetik
+magnetis	magnetik
+elektronis	elektronik
+mekanis	mekanikal
+organis	organik
+biologis	biologi
+geologis	geologi
+arkeologis	arkeologi
+historis	bersejarah
+politis	politik
+ekonomis	menjimatkan
+teknis	teknikal
+medis	perubatan
+klinis	klinikal
+akademis	akademik
+teoretis	teoretikal
+realistis	realistik
+idealistis	idealistik
+optimistis	optimistik
+pesimistis	pesimistik
+romantis	romantik
+
+# --- Government, Legal, Administration & Finance ---
+formulir	borang
+kantor	pejabat
+perkantoran	pejabat
+karyawan	kakitangan
+pengacara	peguam
+advokat	peguam
+pajak	cukai
+perpajakan	percukaian
+polisi	polis
+kepolisian	pihak polis
+lisensi	lesen
+paspor	pasport
+pengadilan	mahkamah
+kejaksaan	pendakwaan
+jaksa	pendakwa raya
+pemerintah	kerajaan
+walikota	datuk bandar
+gubernur	gabenor
+kecamatan	daerah
+kelurahan	mukim
+anggaran	belanjawan
+keuangan	kewangan
+uang	wang
+biaya	kos
+ongkos	tambang
+diskon	diskaun
+gratis	percuma
+cicilan	ansuran
+rekening	akaun bank
+saldo	baki
+kwitansi	resit
+struk	resit
+faktur	invois
+nomor	nombor
+penomoran	penomboran
+tanggal	tarikh
+penanggalan	pentarikhan
+layanan	perkhidmatan
+pelayanan	perkhidmatan
+melayani	melayan
+konsumen	pengguna
+korban	mangsa
+evakuasi	pemindahan
+pengungsi	pelarian
+
+# --- Healthcare, Education, Transport & Daily Vocabulary ---
+puskesmas	klinik kesihatan
+apotek	farmasi
+dokter	doktor
+perawat	jururawat
+pasien	pesakit
+obat	ubat
+pengobatan	rawatan
+dosen	pensyarah
+rapor	kad laporan
+koran	surat khabar
+wisatawan	pelancong
+pariwisata	pelancongan
+bandara	lapangan terbang
+stasiun	stesen
+bensin	petrol
+mobil	kereta
+sepeda	basikal
+bis	bas
+taksi	teksi
+truk	lori
+parkir	letak kereta
+trotoar	kaki lima
+kemacetan	kesesakan lalu lintas
+macet	sesak
+tilang	saman
+toko	kedai
+pertokoan	kedai
+warung	gerai
+kamar	bilik
+toilet	tandas
+gedung	bangunan
+pabrik	kilang
+tas	beg
+sepatu	kasut
+celana	seluar
+kaus	baju-T
+kacamata	cermin mata
+sendok	sudu
+piring	pinggan
+kulkas	peti sejuk
+setrika	seterika
+kompor	dapur gas
+kasur	tilam
+handuk	tuala
+sampo	syampu
+
+# --- Discourse, Time & Colloquial Indonesian Leaks ---
+kemarin	semalam
+besok	esok
+barusan	baru sebentar tadi
+seputar	berkaitan
+setelah	selepas
+butuh	perlukan
+membutuhkan	memerlukan
+kebutuhan	keperluan
+silakan	sila
+tantangan	cabaran
+kesulitan	kesukaran
+kalian	anda semua
+kamu	anda
+gue	saya
+banget	sangat
+gimana	bagaimana
+nggak	tidak
+enggak	tidak
+gak	tidak
+udah	sudah
+belom	belum
+cuman	hanya
+doang	sahaja
+bikin	buat
+membikin	membuat
+ngomong	bercakap
+liat	lihat
+denger	dengar
+soalnya	kerana
+makanya	oleh itu
+kayak	seperti
+kayaknya	nampaknya
+gitu	begitu
+gini	begini
+emang	memang
+tetep	tetap
+bener	benar
+karena	kerana
+dikarenakan	disebabkan
+terkait	berkaitan
+berkunjung	melawat
+kunjungan	lawatan
+mendiskusikan	membincangkan
+diskusi	perbincangan
+presentasi	pembentangan
+mempresentasikan	membentangkan
+implementasi	pelaksanaan
+mengimplementasikan	melaksanakan
+koordinasi	penyelarasan
+berkoordinasi	menyelaras
+evaluasi	penilaian
+mengevaluasi	menilai
+verifikasi	pengesahan
+memverifikasi	mengesahkan
+klarifikasi	penjelasan
+mengklasifikasi	mengelaskan
+klasifikasi	pengelasan
+identifikasi	pengenalpastian
+mengidentifikasi	mengenal pasti
+modifikasi	pengubahsuaian
+memodifikasi	mengubah suai
+revisi	semakan
+merevisi	menyemak
+publikasi	penerbitan
+mempublikasikan	menerbitkan
+sosialisasi	hebahan
+dokumentasi	pendokumentasian
+konsultasi	rundingan
+berkonsultasi	berunding
+negosiasi	rundingan
+bernegosiasi	berunding
+partisipasi	penyertaan
+berpartisipasi	menyertai
+kontribusi	sumbangan
+berkontribusi	menyumbang
+kolaborasi	kerjasama
+berkolaborasi	bekerjasama
+investasi	pelaburan
+berinvestasi	melabur
+registrasi	pendaftaran
+meregistrasi	mendaftar
+reservasi	tempahan
+mereservasi	menempah
+konfirmasi	pengesahan
+mengonfirmasi	mengesahkan
+kompensasi	pampasan
+mengompensasi	membayar pampasan
+rekomendasi	syor
+merekomendasikan	mengesyorkan
+investigasi	siasatan
+menginvestigasi	menyiasat
+inspeksi	pemeriksaan
+menginspeksi	memeriksa
+observasi	pemerhatian
+mengobservasi	memerhati
+estimasi	anggaran
+mengestimasi	menganggarkan
+prediksi	ramalan
+memprediksi	meramal
+basis	asas
+dosis	dos
+fase	fasa
+zona	zon
+sekretaris	setiausaha
+notaris	notari
+bendahara	bendahari
+ketua umum	presiden
+wakil ketua	naib pengerusi
+anggota	ahli
+keanggotaan	keahlian
+pimpinan	kepimpinan
+undangan	jemputan
+mengundang	menjemput
+sambutan	ucapan alu-aluan
+pidato	ucapan
+berpidato	berucap
+lokakarya	bengkel
+pelatihan	latihan
+pembinaan	pembangunan
+pengendalian	kawalan
+mengendalikan	mengawal
+penyelenggaraan	penganjuran
+menyelenggarakan	menganjurkan
+pemanfaatan	penggunaan
+pengembangan	pembangunan
+mengembangkan	membangunkan
+perbaikan	pembaikan
+memperbaiki	membaiki
+penanganan	pengendalian
+menangani	mengendalikan
+pengiriman	penghantaran
+mengirimkan	menghantar
+pengembalian	pemulangan
+mengembalikan	memulangkan
+penagihan	pengebilan
+perpanjangan	pelanjutan
+memperpanjang	melanjutkan
+pergantian	pertukaran
+penghapusan	pemadaman
+pembagian	pembahagian
+pencarian	carian
+penelitian	penyelidikan
+meneliti	menyelidik
+pengkajian	kajian
+pencatatan	perekodan
+perekaman	rakaman
+pengamanan	keselamatan
+pengelolaan	pengurusan
+mengelola	mengurus
+penataan	penyusunan
+perencanaan	perancangan
+merencanakan	merancang
+rencana	rancangan
+pertanggungjawaban	kebertanggungjawaban
+keberlanjutan	kelestarian
+berkelanjutan	lestari
+ketentuan	peruntukan
+persyaratan	syarat
+keabsahan	kesahan
+kecepatan	kelajuan
+keamanan	keselamatan
+kenyamanan	keselesaan
+kerapian	kekemasan
+keberhasilan	kejayaan
+kemampuan	keupayaan
+keterbatasan	kekangan
+kesempatan	peluang
+kemauan	kemahuan
+kesadaran	kesedaran
+kepedulian	keprihatinan
+dukungan	sokongan
+mendukung	menyokong
+keterkaitan	perkaitan
+perbedaan	perbezaan
+berbeda	berbeza
+kondisi	keadaan
+posisi	kedudukan
+lingkungan	persekitaran
+warga negara	warganegara
+internasional	antarabangsa
+nasional	kebangsaan
+regional	serantau
+privat	swasta
+mandiri	berdikari
+otonom	autonomi
+independen	bebas
+resmi	rasmi
+tidak resmi	tidak rasmi
+ilegal	haram
+legal	sah di sisi undang-undang
+valid	sah
+invalid	tidak sah
+nonaktif	tidak aktif
+efektif	berkesan
+efisien	cekap
+informatif	bermaklumat
+edukatif	mendidik
+konstruktif	membina
+destruktif	merosakkan
+absolut	mutlak
+spesifik	khusus
+darurat	kecemasan
+permanen	kekal
+rahasia	rahsia
+kerahasiaan	kerahsiaan
+terbatas	terhad
+sebagian	sebahagian
+kurang lebih	lebih kurang
+sebaiknya	seelok-eloknya
+seharusnya	sepatutnya
+semestinya	sewajarnya
+selayaknya	sewajarnya
+pada khususnya	khususnya
+terutama	terutamanya
+yakni	iaitu
+yaitu	iaitu
+antara lain	antaranya
+selanjutnya	seterusnya
+awalnya	pada awalnya
+mulanya	pada mulanya
+pertama-tama	pertama sekali
+terbaru	terkini
+mutakhir	terkini
+modern	moden
+kontemporer	kontemporari
+virtual	maya
+fisik	fizikal
+alami	semula jadi
+sehari-hari	harian
+triwulan	suku tahun
+dekade	dekad
+periode	tempoh
+durasi	tempoh
+jadwal	jadual
+proyek	projek
+kegiatan	aktiviti
+perayaan	sambutan
+hari jadi	ulang tahun
+hari kemerdekaan	Hari Kebangsaan
+sastra	sastera
+kesusastraan	kesusasteraan
+musik	muzik
+tari	tarian
+film	filem
+perfilman	perfileman
+arsitektur	seni bina
+museum	muzium
+artefak	artifak
+prasasti	batu bersurat
+naskah	naskhah
+naskah kuno	manuskrip lama
+saran	cadangan
+masukan	maklum balas
+tanggapan	maklum balas
+riset	penyelidikan
+survei	tinjauan
+wawancara	temu bual
+kuesioner	soal selidik
+uraian	huraian
+diagram	rajah
+grafik	graf
+tabel	jadual
+bagan	carta
+sketsa	lakaran
+desain	reka bentuk
+ide	idea
+perilaku	tingkah laku
+upaya	usaha
+metode	kaedah
+tahapan	peringkat
+alur	aliran
+pola	corak
+indikator	petunjuk
+standar	piawaian
+kaidah	kaedah
+aturan	peraturan
+kebijakan	dasar
+pedoman	garis panduan
+petunjuk	panduan
+instruksi	arahan
+sanksi	hukuman
+tunjangan	elaun
+honor	honorarium
+penghasilan	pendapatan
+pemasukan	pendapatan
+pengeluaran	perbelanjaan
+belanja	perbelanjaan
+properti	hartanah
+lahan	tanah
+kavling	lot tanah
+sertifikat	sijil
+sertifikat tanah	geran tanah
+perizinan	pelesenan
+persetujuan	kelulusan
+legalisasi	pengesahan sah
+notifikasi	pemberitahuan
+validasi	pengesahan
+autentikasi	pengesahan identiti
+otorisasi	kebenaran akses
+enkripsi	penyulitan
+dekripsi	penyahsulitan
+kompresi	pemampatan
+ekstraksi	pengekstrakan
+konversi	penukaran
+sinkronisasi	penyegerakan
+otomatisasi	pengautomasian
+optimalisasi	pengoptimuman
+maksimalisasi	pemaksimuman
+minimalisasi	peminimuman
+standardisasi	penyeragaman
+modernisasi	pemodenan
+reformasi	pembaharuan
+restorasi	pemulihan
+renovasi	pengubahsuaian
+rehabilitasi	pemulihan
+rekonstruksi	pembinaan semula
+revitalisasi	penggiatan semula
+transportasi	pengangkutan
+energi	tenaga
+sumber daya	sumber
+sumber daya manusia	sumber manusia
+sumber daya alam	sumber asli
+lingkungan hidup	alam sekitar
+kehutanan	perhutanan
+perkebunan	perladangan
+peternakan	penternakan
+pertambangan	perlombongan
+ekspor	eksport
+impor	import
+bea cukai	kastam
+imigrasi	imigresen
+karantina	kuarantin
+kesehatan	kesihatan
+olahraga	sukan
+pemuda	belia
+kesejahteraan sosial	kebajikan masyarakat
+luar negeri	luar negara
+dalam negeri	dalam negara
+hubungan internasional	hubungan antarabangsa
+konferensi	persidangan
+musyawarah	mesyuarat
+rapat	mesyuarat
+komisi	suruhanjaya
+panitia	jawatankuasa
+regu	pasukan
+satuan	unit
+divisi	bahagian
+departemen	jabatan
+subbagian	subbahagian
+seksi	seksyen
+cabang	cawangan
+ranting	cawangan kecil
+pendukung	sokongan
+cadangan	simpanan
+spesial	istimewa
+unggulan	utama
+teraman	paling selamat
+terpercaya	dipercayai

@@ -9,109 +9,60 @@
 use crate::config::{AppConfig, OLLAMA_UNIFORM_NUM_CTX};
 use reqwest::Client;
 use serde_json::{Value, json};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::Command;
+use std::sync::OnceLock;
 use std::time::Duration;
 
-/// Step 1: Deterministic English -> Malaysian DBP Archival Glossary Lock-In Table.
-const DBP_GLOSSARY: &[(&str, &str)] = &[
-    ("public records", "rekod awam"),
-    ("national archives", "Arkib Negara"),
-    ("archival records", "rekod arkib"),
-    ("records", "rekod"),
-    ("record", "rekod"),
-    ("archives", "arkib"),
-    ("archive", "arkib"),
-    ("conservation", "pemuliharaan"),
-    ("preservation", "pemeliharaan"),
-    ("authenticity", "ketulenan"),
-    ("manuscript", "manuskrip"),
-    ("microfilm", "mikrofilem"),
-    ("form", "borang"),
-    ("forms", "borang"),
-    ("office", "pejabat"),
-    ("hospital", "hospital"),
-    ("information", "maklumat"),
-    ("quality", "kualiti"),
-    ("activity", "aktiviti"),
-    ("activities", "aktiviti"),
-    ("effectiveness", "keberkesanan"),
-    ("efficiency", "kecekapan"),
-    ("document", "dokumen"),
-    ("documents", "dokumen"),
-    ("file", "fail"),
-    ("files", "fail"),
-    ("download", "muat turun"),
-    ("upload", "muat naik"),
-    ("website", "laman web"),
-    ("database", "pangkalan data"),
-    ("directory", "direktori"),
-    ("catalog", "katalog"),
-    ("catalogue", "katalog"),
-    ("list", "senarai"),
-    ("yesterday", "semalam"),
-    ("mold", "kulat"),
-    ("mould", "kulat"),
-    ("fungus", "kulat"),
-    ("damage", "kerosakan"),
-    ("photo", "gambar"),
-    ("photograph", "gambar"),
-    ("digital", "digital"),
-    ("electricity", "elektrik"),
-    ("vehicle", "kenderaan"),
-    ("account", "akaun"),
-    ("legal basis", "asas perundangan"),
-    ("challenge", "cabaran"),
-];
+const EMBEDDED_DBP_GLOSSARY_TSV: &str = include_str!("../data/lexicon/dbp_glossary.tsv");
+const EMBEDDED_ID_TO_MY_GATE_TSV: &str = include_str!("../data/lexicon/id_to_my_gate.tsv");
 
-/// Step 3 & 4 (Tier A): Unambiguous Indonesian -> Standard Bahasa Melayu (DBP) lexical fixes.
-/// Note: `anda` is intentionally NOT blacklisted because it is standard formal BM (DBP).
-const ID_TO_MY_UNAMBIGUOUS: &[(&str, &str)] = &[
-    ("rumah sakit", "hospital"),
-    ("tim dukungan", "pasukan sokongan"),
-    ("siap membantu", "sedia membantu"),
-    ("siap untuk membantu", "sedia untuk membantu"),
-    ("dasar hukum", "asas perundangan"),
-    ("situs web", "laman web"),
-    ("listrik", "elektrik"),
-    ("mobil", "kereta"),
-    ("akun", "akaun"),
-    ("arsip", "arkib"),
-    ("kearsipan", "kearkiban"),
-    ("konservasi", "pemuliharaan"),
-    ("informasi", "maklumat"),
-    ("kualitas", "kualiti"),
-    ("berkualitas", "berkualiti"),
-    ("aktivitas", "aktiviti"),
-    ("efektivitas", "keberkesanan"),
-    ("efisiensi", "kecekapan"),
-    ("formulir", "borang"),
-    ("kantor", "pejabat"),
-    ("berkas", "dokumen"),
-    ("seputar", "berkaitan"),
-    ("setelah", "selepas"),
-    ("butuh", "perlukan"),
-    ("membutuhkan", "memerlukan"),
-    ("kemarin", "semalam"),
-    ("jamur", "kulat"),
-    ("merusak", "merosakkan"),
-    ("kerusakan", "kerosakan"),
-    ("mengunduh", "muat turun"),
-    ("unduh", "muat turun"),
-    ("mengunggah", "muat naik"),
-    ("unggah", "muat naik"),
-    ("silakan", "sila"),
-    ("tantangan", "cabaran"),
-    ("kesulitan", "kesukaran"),
-    ("foto", "gambar"),
-    ("kalian", "anda semua"),
-    ("kamu", "anda"),
-    ("gue", "saya"),
-    ("banget", "sangat"),
-    ("gimana", "bagaimana"),
-    ("nggak", "tidak"),
-    ("enggak", "tidak"),
-];
+fn parse_tsv_lexicon(embedded: &str, disk_rel_path: &str) -> Vec<(String, String)> {
+    let mut map: HashMap<String, (String, String)> = HashMap::new();
+    let mut ingest = |raw: &str| {
+        for line in raw.lines() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() || trimmed.starts_with('#') {
+                continue;
+            }
+            if let Some((k, v)) = trimmed.split_once('\t') {
+                let k_clean = k.trim();
+                let v_clean = v.trim();
+                if !k_clean.is_empty() && !v_clean.is_empty() {
+                    map.insert(
+                        k_clean.to_lowercase(),
+                        (k_clean.to_string(), v_clean.to_string()),
+                    );
+                }
+            }
+        }
+    };
+    ingest(embedded);
+    // Allow live overrides/additions from data/lexicon/*.tsv without recompiling
+    if let Ok(disk_raw) = std::fs::read_to_string(disk_rel_path) {
+        ingest(&disk_raw);
+    }
+    let mut pairs: Vec<(String, String)> = map.into_values().collect();
+    // Sort longest phrase first so multi-word terms match before single words
+    pairs.sort_by(|a, b| b.0.len().cmp(&a.0.len()).then_with(|| a.0.cmp(&b.0)));
+    pairs
+}
+
+fn dbp_glossary_entries() -> &'static [(String, String)] {
+    static GLOSSARY: OnceLock<Vec<(String, String)>> = OnceLock::new();
+    GLOSSARY
+        .get_or_init(|| parse_tsv_lexicon(EMBEDDED_DBP_GLOSSARY_TSV, "data/lexicon/dbp_glossary.tsv"))
+        .as_slice()
+}
+
+fn id_to_my_gate_entries() -> &'static [(String, String)] {
+    static GATE: OnceLock<Vec<(String, String)>> = OnceLock::new();
+    GATE.get_or_init(|| {
+        parse_tsv_lexicon(EMBEDDED_ID_TO_MY_GATE_TSV, "data/lexicon/id_to_my_gate.tsv")
+    })
+    .as_slice()
+}
 
 /// Step 3 (Tier B): Context-sensitive Indonesian markers that trigger a targeted LLM sentence rewrite.
 const ID_CONTEXT_MARKERS: &[&str] = &[
@@ -199,11 +150,11 @@ fn contains_whole_phrase_ci(text: &str, needle: &str) -> bool {
 }
 
 /// Step 1: Extract only the DBP archival glossary terms that appear in `source_text`.
-pub fn extract_glossary_locks(source_text: &str) -> Vec<(&'static str, &'static str)> {
+pub fn extract_glossary_locks(source_text: &str) -> Vec<(String, String)> {
     let mut locked = Vec::new();
-    for &(src, dst) in DBP_GLOSSARY {
+    for (src, dst) in dbp_glossary_entries() {
         if contains_whole_phrase_ci(source_text, src) {
-            locked.push((src, dst));
+            locked.push((src.clone(), dst.clone()));
         }
     }
     locked
@@ -213,7 +164,7 @@ pub fn extract_glossary_locks(source_text: &str) -> Vec<(&'static str, &'static 
 pub fn apply_dbp_lexical_gate(text: &str) -> (String, Vec<String>, Vec<String>) {
     let mut current = text.to_string();
     let mut auto_fixes: Vec<String> = Vec::new();
-    for &(id_word, my_word) in ID_TO_MY_UNAMBIGUOUS {
+    for (id_word, my_word) in id_to_my_gate_entries() {
         let (next, hits) = replace_whole_phrase_ci(&current, id_word, my_word);
         if hits > 0 {
             current = next;
@@ -472,6 +423,8 @@ pub async fn run_dbp_translation_pipeline(
         "model_used": model_used,
         "translated_text": final_text,
         "glossary_terms_locked": locked_terms.iter().map(|(k, v)| format!("{k} -> {v}")).collect::<Vec<_>>(),
+        "dbp_glossary_total_entries": dbp_glossary_entries().len(),
+        "id_to_my_gate_total_entries": id_to_my_gate_entries().len(),
         "auto_substitutions": auto_fixes,
         "context_flags": context_flags,
         "fasttext_id_score": fasttext_id_score,

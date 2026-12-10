@@ -1,0 +1,297 @@
+# ArkibVision Official Malaysian DBP Archival & Government Glossary (EN -> ms-MY)
+# Format: english_term<TAB>malay_dbp_term
+# Editable without recompiling arkib-server. Longest phrases are matched first.
+
+# --- Archival Science, Records & Conservation ---
+national archives of malaysia	Arkib Negara Malaysia
+national archives	Arkib Negara
+public records	rekod awam
+archival records	rekod arkib
+historical records	rekod sejarah
+official records	rekod rasmi
+vital records	rekod penting
+electronic records	rekod elektronik
+digital records	rekod digital
+records management	pengurusan rekod
+records center	pusat rekod
+records centre	pusat rekod
+record disposal	pelupusan rekod
+retention schedule	jadual pelupusan rekod
+archival appraisal	penilaian arkib
+archival acquisition	perolehan arkib
+archival description	pemerihalan arkib
+finding aid	alat pandu cari
+call number	nombor panggilan
+accession number	nombor perolehan
+reference code	kod rujukan
+provenance	provenans
+fonds	fons
+manuscript	manuskrip
+manuscripts	manuskrip
+historical manuscript	manuskrip bersejarah
+jawi manuscript	manuskrip Jawi
+colophon	kolofon
+rubrication	rubrikasi
+marginalia	catatan tepi
+watermark	tera air
+microfilm	mikrofilem
+microfiche	mikrofis
+digitization	pendigitalan
+digitisation	pendigitalan
+conservation	pemuliharaan
+preservation	pemeliharaan
+restoration	pemulihan
+deacidification	penyahasidan
+encapsulation	pengkapsulan
+lamination	pelaminan
+fumigation	pewasapan
+binding	penjilidan
+bookbinding	penjilidan buku
+authenticity	ketulenan
+integrity	integriti
+tampering	pengubahan
+forgery	pemalsuan
+checksum	hasil tambah semak
+chain of custody	rantaian jagaan
+mold	kulat
+mould	kulat
+fungus	kulat
+mildew	kulapuk
+foxing	bintik karat kertas
+yellowing	kekuningan
+fading	kepudaran
+tearing	koyakan
+brittleness	kerapuhan
+water damage	kerosakan air
+insect damage	kerosakan serangga
+acidic paper	kertas berasid
+relative humidity	kelembapan relatif
+temperature control	kawalan suhu
+archivist	pegawai arkib
+conservator	pegawai pemuliharaan
+curator	kurator
+researcher	penyelidik
+records	rekod
+record	rekod
+archives	arkib
+archive	arkib
+damage	kerosakan
+original	asal
+copy	salinan
+duplicate	pendua
+catalog	katalog
+catalogue	katalog
+inventory	inventori
+index	indeks
+register	daftar
+registry	pejabat pendaftaran
+repository	repositori
+vault	bilik kebal
+reading room	bilik penyelidikan
+
+# --- Government, Law & Administration ---
+government	kerajaan
+federal government	kerajaan persekutuan
+state government	kerajaan negeri
+local authority	pihak berkuasa tempatan
+ministry	kementerian
+department	jabatan
+agency	agensi
+statutory body	badan berkanun
+public service	perkhidmatan awam
+civil servant	penjawat awam
+civil service	perkhidmatan awam
+gazette	warta kerajaan
+circular	pekeliling
+directive	arahan
+enactment	enakmen
+ordinance	ordinan
+statute	statut
+regulation	peraturan
+legislation	perundangan
+legal basis	asas perundangan
+jurisdiction	bidang kuasa
+court	mahkamah
+high court	Mahkamah Tinggi
+federal court	Mahkamah Persekutuan
+lawyer	peguam
+attorney	peguam
+prosecutor	pendakwa raya
+police	polis
+license	lesen
+licence	lesen
+permit	permit
+certificate	sijil
+birth certificate	sijil kelahiran
+identity card	kad pengenalan
+passport	pasport
+driving license	lesen memandu
+tax	cukai
+customs	kastam
+budget	belanjawan
+audit	audit
+compliance	pematuhan
+governance	tadbir urus
+transparency	ketelusan
+accountability	kebertanggungjawaban
+policy	dasar
+procedure	prosedur
+guideline	garis panduan
+approval	kelulusan
+application	permohonan
+registration	pendaftaran
+registration form	borang pendaftaran
+official form	borang rasmi
+form	borang
+forms	borang
+office	pejabat
+main office	pejabat utama
+headquarters	ibu pejabat
+branch	cawangan
+staff	kakitangan
+employee	kakitangan
+employees	kakitangan
+officer	pegawai
+director	pengarah
+director general	ketua pengarah
+minister	menteri
+chief minister	ketua menteri
+mayor	datuk bandar
+governor	gabenor
+district	daerah
+subdistrict	mukim
+village	kampung
+
+# --- Digital, IT & Web ---
+upload	muat naik
+download	muat turun
+log in	log masuk
+login	log masuk
+log out	log keluar
+logout	log keluar
+password	kata laluan
+username	nama pengguna
+account	akaun
+profile	profil
+database	pangkalan data
+server	pelayan
+software	perisian
+hardware	perkakasan
+network	rangkaian
+wireless	tanpa wayar
+website	laman web
+webpage	halaman web
+browser	pelayar web
+link	pautan
+hyperlink	hiperpautan
+email	e-mel
+e-mail	e-mel
+attachment	lampiran
+file	fail
+files	fail
+folder	folder
+directory	direktori
+document	dokumen
+documents	dokumen
+spreadsheet	hamparan elektronik
+presentation	pembentangan
+laptop	komputer riba
+smartphone	telefon pintar
+mobile phone	telefon bimbit
+telephone	telefon
+keyboard	papan kekunci
+touchscreen	skrin sentuh
+screen	skrin
+monitor	monitor
+printer	pencetak
+scanner	pengimbas
+scan	imbasan
+scanned	diimbas
+online	dalam talian
+offline	luar talian
+digital	digital
+electronic	elektronik
+cloud storage	storan awan
+backup	sandaran
+encryption	penyulitan
+verification	pengesahan
+authentication	pengesahan identiti
+notification	pemberitahuan
+dashboard	papan pemuka
+portal	portal
+support team	pasukan sokongan
+customer service	khidmat pelanggan
+service	perkhidmatan
+services	perkhidmatan
+facility	kemudahan
+facilities	kemudahan
+information	maklumat
+quality	kualiti
+quantity	kuantiti
+activity	aktiviti
+activities	aktiviti
+effectiveness	keberkesanan
+efficiency	kecekapan
+productivity	produktiviti
+accessibility	kebolehcapaian
+compatibility	keserasian
+reliability	kebolehpercayaan
+scalability	kebolehskalaan
+security	keselamatan
+privacy	privasi
+
+# --- General Public, Infrastructure & Time ---
+hospital	hospital
+clinic	klinik
+pharmacy	farmasi
+doctor	doktor
+nurse	jururawat
+patient	pesakit
+medicine	ubat
+treatment	rawatan
+school	sekolah
+primary school	sekolah rendah
+secondary school	sekolah menengah
+university	universiti
+lecturer	pensyarah
+library	perpustakaan
+museum	muzium
+newspaper	surat khabar
+photo	gambar
+photograph	gambar
+photographs	gambar
+image	imej
+electricity	elektrik
+water supply	bekalan air
+vehicle	kenderaan
+car	kereta
+bus	bas
+taxi	teksi
+truck	lori
+lorry	lori
+motorcycle	motosikal
+bicycle	basikal
+station	stesen
+airport	lapangan terbang
+parking	tempat letak kereta
+traffic jam	kesesakan lalu lintas
+tourist	pelancong
+tourism	pelancongan
+receipt	resit
+invoice	invois
+discount	diskaun
+installment	ansuran
+bank account	akaun bank
+balance	baki
+free of charge	percuma
+yesterday	semalam
+tomorrow	esok
+date	tarikh
+number	nombor
+list	senarai
+challenge	cabaran
+difficulty	kesukaran
+victim	mangsa
+evacuation	pemindahan
+refugee	pelarian
+welfare	kebajikan
