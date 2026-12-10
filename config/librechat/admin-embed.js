@@ -6645,6 +6645,17 @@
   }
 
   var PIPELINES = {
+    arkib_translate_dbp: {
+      breadcrumb: ['Arkib', 'Terjemahan DBP', 'ms-MY'],
+      steps: [
+        'Mengunci istilah glosari rasmi DBP & arkib',
+        'Menjalankan terjemahan Bahasa Melayu Malaysia (ms-MY)',
+        'Menyaring kebocoran istilah Indonesia (Lexicon / FastText)',
+        'Mengesahkan ketepatan ejaan rasmi DBP'
+      ],
+      done: 'Terjemahan Bahasa Melayu (DBP) siap',
+      failed: 'Tidak dapat melengkapkan terjemahan DBP'
+    },
     arkib_choose_image_action: {
       breadcrumb: ['Arkib', 'Gambar Dimuat Naik', 'Pilih Tindakan'],
       steps: [
@@ -7006,6 +7017,7 @@
   var CLOCK_SM_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>';
 
   var ETA_DEFAULTS = {
+    arkib_translate_dbp: { min: 3, max: 10, label: 'Menterjemah teks ke Bahasa Melayu (DBP)…' },
     arkib_choose_image_action: { min: 1, max: 4, label: 'Menyediakan pilihan tindakan gambar…' },
     arkib_search_identity: { min: 2, max: 6, label: 'Retrieving identity profile…' },
     arkib_list_identities: { min: 2, max: 5, label: 'Loading identity directory…' },
@@ -8979,6 +8991,7 @@
   var turnMetaMap = new WeakMap();
 
   var TURN_TITLES = {
+    arkib_translate_dbp: ['Menterjemah teks (DBP)…', 'Terjemahan Bahasa Melayu (DBP) siap'],
     arkib_choose_image_action: ['Menyediakan pilihan tindakan gambar…', 'Pilihan tindakan gambar sedia'],
     arkib_enhance_image: ['Restoring archival image…', 'Restored archival image'],
     arkib_decode_jawi: ['Decoding Jawi manuscript…', 'Decoded Jawi manuscript'],

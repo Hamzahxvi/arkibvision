@@ -64,17 +64,18 @@ mcpServers:
    - **Authentication:** `None (Auto-detect)`
    - Tick **`I trust this application`** → click **`Create`**.
 
-All **21 ArkibVision Image & Archival tools** will appear automatically under `arkib-tools`.
+All **22 ArkibVision Image & Archival tools** will appear automatically under `arkib-tools`.
 
 ---
 
-## 2. Included MCP Tools (21 Tools via `/sse`)
+## 2. Included MCP Tools (22 Tools via `/sse`)
 
 | Category | MCP Tools |
 |---|---|
 | **Image Intent Router** | `arkib_choose_image_action` |
 | **Biometric Face ID & Directory** | `arkib_identify_faces`, `arkib_detect_faces`, `arkib_search_identity`, `arkib_list_identities` |
 | **Jawi, Ancient Scripts & OCR** | `arkib_ocr_document`, `arkib_decode_jawi`, `arkib_decode_ancient_script` |
+| **Regionalized Translation (`ms-MY` DBP)** | `arkib_translate_dbp` |
 | **Forensics & Authenticity** | `arkib_detect_authenticity`, `arkib_verify_integrity`, `arkib_analyze_image` |
 | **Conservation & Image Restoration** | `arkib_assess_conservation`, `arkib_enhance_image`, `arkib_compare_before_after` |
 | **Documents, Locations & Governance** | `arkib_search_documents`, `arkib_summarize_document`, `arkib_search_locations`, `arkib_request_enrollment`, `arkib_request_update_metadata`, `arkib_list_pending_requests`, `arkib_system_health` |
@@ -90,6 +91,9 @@ All **21 ArkibVision Image & Archival tools** will appear automatically under `a
 | `ARKIB_PUBLIC_URL` | `http://localhost:8005` | Public base URL used for clickable `/ui` links in chat |
 | `OLLAMA_URL` | `http://127.0.0.1:11434/api/chat` | Local LLM / VLM endpoint (or GPU server endpoint) |
 | `OLLAMA_VISION_MODEL` | `qwen3-vl:4b-instruct-16k` | Vision model name |
+| `ARKIB_TRANSLATE_MODEL` | *(fallback: `OLLAMA_VISION_MODEL`)* | Dedicated `ms-MY` translation model (e.g. `translategemma:4b` or `translategemma:12b`) |
+| `ARKIB_TRANSLATE_URL` | *(fallback: `OLLAMA_URL`)* | Dedicated translation endpoint (Ollama or OpenAI-compatible GPU server) |
+| `FASTTEXT_LID_MODEL` | *(optional)* | Path to FastText `lid.176.bin` for Indonesian leakage detection (`__label__id > 0.35`) |
 | `LIBRECHAT_URL` | `http://localhost:3080` | Server LibreChat URL (CORS allowlist) |
 | `LIBRECHAT_DIR` | `../LibreChat` | Shared LibreChat folder to read uploaded chat images |
 

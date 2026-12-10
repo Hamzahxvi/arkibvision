@@ -20,6 +20,7 @@ mod monitor;
 mod preferences;
 mod revisions;
 mod service;
+mod translate;
 mod vector_store;
 mod vision_ops;
 

@@ -1766,21 +1766,24 @@ mod tests {
             parse_upscale_mode("ai_upscale_2x"),
             Some(UpscaleSpec {
                 scale: 2,
-                anime_model: false
+                anime_model: false,
+                force_deblur: false
             })
         );
         assert_eq!(
             parse_upscale_mode("ai_upscale_4x"),
             Some(UpscaleSpec {
                 scale: 4,
-                anime_model: false
+                anime_model: false,
+                force_deblur: false
             })
         );
         assert_eq!(
             parse_upscale_mode("ai_upscale_anime"),
             Some(UpscaleSpec {
                 scale: 4,
-                anime_model: true
+                anime_model: true,
+                force_deblur: false
             })
         );
         assert_eq!(parse_upscale_mode("auto"), None);

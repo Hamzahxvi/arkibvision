@@ -260,6 +260,11 @@ async fn dispatch_tool(
                 .tool_search_identity(&identity, &query, limit, photos_only)
                 .await)
         }
+        "arkib_translate_dbp" => {
+            let text = arg_str(&args, "text");
+            let target_language = arg_str(&args, "target_language");
+            Ok(service.tool_translate_dbp(&text, &target_language).await)
+        }
         "arkib_summarize_document" => {
             let file_path = arg_str(&args, "file_path");
             let text = arg_str(&args, "text");
@@ -550,6 +555,18 @@ pub fn tool_definitions() -> Vec<Value> {
                     "inputSchema": { "type": "object", "properties": { "file_path": { "type": "string" } } }
                 }),
                 json!({
+                    "name": "arkib_translate_dbp",
+                    "description": "4-step ms-MY (DBP) archival translation with glossary lock-in, Indonesian leakage gate (lexicon + optional FastText), and auto-rewrite.",
+                    "inputSchema": {
+                        "type": "object",
+                        "required": ["text"],
+                        "properties": {
+                            "text": { "type": "string" },
+                            "target_language": { "type": "string", "default": "ms-MY" }
+                        }
+                    }
+                }),
+                json!({
                     "name": "arkib_summarize_document",
                     "description": "Extract & summarize TXT/DOCX/PDF/image (topics, names, dates, Hijri, authenticity).",
                     "inputSchema": {
@@ -631,7 +648,7 @@ mod tests {
     #[test]
     fn test_mcp_tool_catalog_and_host_guard() {
         let tools = tool_definitions();
-        assert_eq!(tools.len(), 21);
+        assert_eq!(tools.len(), 22);
         for t in &tools {
             assert!(t["name"].as_str().unwrap_or("").starts_with("arkib_"));
             assert_eq!(t["inputSchema"]["type"].as_str(), Some("object"));

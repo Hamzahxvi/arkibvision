@@ -2053,6 +2053,12 @@ impl ArkibService {
         }
     }
 
+    /// 4-Step Regionalized `ms-MY` (DBP) Archival Translation Pipeline with Indonesian leakage gate.
+    pub async fn tool_translate_dbp(&self, text: &str, target_language: &str) -> Value {
+        crate::translate::run_dbp_translation_pipeline(&self.http, &self.cfg, text, target_language)
+            .await
+    }
+
     pub async fn tool_summarize_document(
         &self,
         file_path: &str,
