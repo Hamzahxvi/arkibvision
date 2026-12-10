@@ -150,10 +150,15 @@ fn contains_whole_phrase_ci(text: &str, needle: &str) -> bool {
 }
 
 /// Step 1: Extract only the DBP archival glossary terms that appear in `source_text`.
+/// Entries are sorted longest-phrase-first; once a multi-word phrase matches (e.g. "backup copy"),
+/// its shorter sub-terms ("backup", "copy") are skipped so they never override the full phrase.
 pub fn extract_glossary_locks(source_text: &str) -> Vec<(String, String)> {
-    let mut locked = Vec::new();
+    let mut locked: Vec<(String, String)> = Vec::new();
+    let mut masked = source_text.to_string();
     for (src, dst) in dbp_glossary_entries() {
-        if contains_whole_phrase_ci(source_text, src) {
+        let (next, hits) = replace_whole_phrase_ci(&masked, src, " ");
+        if hits > 0 {
+            masked = next;
             locked.push((src.clone(), dst.clone()));
         }
     }
