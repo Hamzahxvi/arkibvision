@@ -1458,10 +1458,18 @@ impl ArkibService {
         .ok()
         .and_then(|r| r.ok());
 
-        // Stage 3 (Specialized Engine: PaddleOCR / Tesseract / Kraken / Jawi-OCR-Qwen-v2 -> fallback)
-        // + Stage 4 (Unicode Normalization & Dropped-Dot Titik Lexicon Repair)
+        // Stage 4 (Kraken CRNN / PaddleOCR / Tesseract) + Stage 5 (< 0.75 VLM Fallback)
+        // + Stage 6 (Unicode Normalization, Dropped-Dot Titik Repair & Hijri Colophon Extraction)
         let stage34 = if let Some(ref lr) = layout_routing {
-            Some(run_specialized_recognition_and_postcorrect(&self.cfg, &resolved, lr.track).await)
+            Some(
+                run_specialized_recognition_and_postcorrect(
+                    &self.cfg,
+                    &resolved,
+                    lr.track,
+                    &lr.segmented_lines,
+                )
+                .await,
+            )
         } else {
             None
         };

@@ -17,11 +17,12 @@
 //!   • Dropped-dot (*titik*) rasm-skeleton repair via embedded DBP Jawi-Rumi FST lexicon
 
 use crate::config::AppConfig;
-use crate::jawi::{decode_jawi_text, post_correct_jawi_ocr};
+use crate::jawi::{decode_jawi_text, extract_hijri_colophon_dates, post_correct_jawi_ocr};
 use crate::vision_ops::{
-    detect_red_ink_rubrication, encode_image_b64, load_rgb_image, sauvola_blend_70_30,
+    detect_red_ink_rubrication, encode_image_b64, encode_jpeg, load_rgb_image, sauvola_blend_70_30,
 };
-use image::{RgbImage, imageops};
+use base64::Engine as _;
+use image::{DynamicImage, Rgb, RgbImage, imageops};
 use serde_json::{Value, json};
 use std::path::Path;
 use std::process::Command;
@@ -85,10 +86,103 @@ impl OcrTrack {
 }
 
 #[derive(Debug, Clone)]
+pub struct SegmentedLine {
+    pub line_index: usize,
+    pub x0: usize,
+    pub y0: usize,
+    pub x1: usize,
+    pub y1: usize,
+    pub region_type: &'static str,
+    pub reading_order: &'static str,
+    pub baseline_points: Vec<(u32, u32)>,
+    pub baseline_waviness_px: f64,
+}
+
+#[derive(Debug, Clone)]
 pub struct LayoutAndRoutingResult {
     pub layout_json: Value,
     pub track: OcrTrack,
     pub routing_json: Value,
+    pub segmented_lines: Vec<SegmentedLine>,
+}
+
+/// Stage 3 (Pure Rust, < 1 ms/line): Flattens a wavy handwritten baseline into a straight horizontal
+/// strip using piecewise linear vertical column shifting along `baseline_points`, then rescales the
+/// strip height to `target_height` (48 px or 64 px) while preserving aspect ratio.
+pub fn dewarp_and_normalize_line_strip(
+    img: &RgbImage,
+    line: &SegmentedLine,
+    target_height: u32,
+) -> RgbImage {
+    let (img_w, img_h) = img.dimensions();
+    let pad_y = 6usize;
+    let x0 = line.x0.min(img_w.saturating_sub(1) as usize);
+    let x1 = line.x1.max(x0 + 1).min(img_w as usize);
+    let y0 = line.y0.saturating_sub(pad_y);
+    let y1 = (line.y1 + pad_y).min(img_h as usize).max(y0 + 1);
+    let strip_w = (x1 - x0).max(1) as u32;
+    let strip_h = (y1 - y0).max(1) as u32;
+
+    // Median baseline y as target straight reference
+    let mut ys: Vec<u32> = line.baseline_points.iter().map(|&(_, y)| y).collect();
+    ys.sort_unstable();
+    let ref_y = if ys.is_empty() {
+        ((y0 + y1) / 2) as f64
+    } else {
+        f64::from(ys[ys.len() / 2])
+    };
+
+    // Sample background fill color from top-left corner of line box
+    let bg = *img.get_pixel(x0 as u32, y0 as u32);
+    let mut dewarped = RgbImage::from_pixel(strip_w, strip_h, bg);
+
+    for dx in 0..strip_w {
+        let gx = x0 as u32 + dx;
+        let local_base_y = interpolate_baseline_y(&line.baseline_points, gx, ref_y);
+        let shift = (local_base_y - ref_y).round() as i32;
+        for dy in 0..strip_h {
+            let src_y = y0 as i32 + dy as i32 + shift;
+            if src_y >= 0 && (src_y as u32) < img_h {
+                dewarped.put_pixel(dx, dy, *img.get_pixel(gx, src_y as u32));
+            }
+        }
+    }
+
+    let safe_target_h = target_height.clamp(32, 128);
+    if strip_h == safe_target_h {
+        return dewarped;
+    }
+    let scale = f64::from(safe_target_h) / f64::from(strip_h);
+    let new_w = ((f64::from(strip_w) * scale).round() as u32).clamp(16, 4096);
+    imageops::resize(&dewarped, new_w, safe_target_h, imageops::FilterType::CatmullRom)
+}
+
+fn interpolate_baseline_y(points: &[(u32, u32)], x: u32, fallback: f64) -> f64 {
+    if points.is_empty() {
+        return fallback;
+    }
+    if x <= points[0].0 {
+        return f64::from(points[0].1);
+    }
+    let last = points[points.len() - 1];
+    if x >= last.0 {
+        return f64::from(last.1);
+    }
+    for win in points.windows(2) {
+        let (x0, y0) = win[0];
+        let (x1, y1) = win[1];
+        if x >= x0 && x <= x1 {
+            let span = x1.saturating_sub(x0).max(1) as f64;
+            let t = f64::from(x - x0) / span;
+            return f64::from(y0) + t * (f64::from(y1) - f64::from(y0));
+        }
+    }
+    fallback
+}
+
+/// Evaluates whether a Kraken HTR line confidence score should trigger Stage 5 GPU VLM fallback.
+pub fn should_trigger_vlm_fallback(confidence: f64, threshold: f64) -> bool {
+    confidence.is_finite() && confidence < threshold
 }
 
 /// Stages 1 & 2 (Pure Rust, < 40 ms on CPU):
@@ -367,12 +461,145 @@ pub fn analyze_layout_and_route(
         }
     };
 
+    // 9. Stage 2 Curved Baseline Tracing, Region Tagging (matan / marginalia / colophon) & RTL/LTR Ordering
+    let reading_order = match track {
+        OcrTrack::TrackAPrintedRumi => "LTR",
+        OcrTrack::TrackBPrintedJawi | OcrTrack::TrackCHandwrittenManuscript => "RTL",
+    };
+
+    let mut raw_spans: Vec<(usize, usize, usize, usize)> = Vec::new();
+    for &(y0, y1) in &line_bands {
+        let mut min_x = w_usize;
+        let mut max_x = 0usize;
+        for y in y0..y1 {
+            let row_off = y * w_usize;
+            for x in 0..w_usize {
+                if ink[row_off + x] {
+                    if x < min_x {
+                        min_x = x;
+                    }
+                    if x > max_x {
+                        max_x = x;
+                    }
+                }
+            }
+        }
+        if min_x < max_x {
+            raw_spans.push((min_x, y0, max_x + 1, y1));
+        }
+    }
+
+    let mut widths: Vec<usize> = raw_spans.iter().map(|&(x0, _, x1, _)| x1 - x0).collect();
+    widths.sort_unstable();
+    let median_line_w = widths.get(widths.len() / 2).copied().unwrap_or(w_usize / 2).max(1);
+    let margin_limit = (w_usize * 18) / 100;
+
+    let mut segmented_lines: Vec<SegmentedLine> = Vec::new();
+    let mut has_colophon = false;
+    let mut max_waviness = 0.0_f64;
+
+    for (idx, &(x0, y0, x1, y1)) in raw_spans.iter().enumerate() {
+        let span_w = (x1 - x0).max(1);
+        let y_mid_ratio = ((y0 + y1) as f64 * 0.5) / (h_usize.max(1) as f64);
+        let x_mid_ratio = ((x0 + x1) as f64 * 0.5) / (w_usize.max(1) as f64);
+
+        let region_type = if x1 <= margin_limit || x0 >= w_usize.saturating_sub(margin_limit) {
+            "marginalia"
+        } else if y_mid_ratio >= 0.76
+            && (span_w as f64) < (median_line_w as f64) * 0.70
+            && (0.28..=0.72).contains(&x_mid_ratio)
+        {
+            has_colophon = true;
+            "colophon"
+        } else {
+            "matan"
+        };
+
+        // Trace curved baseline polyline across up to 8 horizontal slices
+        let slices = 8usize.min(span_w).max(1);
+        let slice_w = (span_w as f64) / (slices as f64);
+        let mut baseline_points: Vec<(u32, u32)> = Vec::with_capacity(slices);
+        for s in 0..slices {
+            let sx0 = x0 + ((s as f64) * slice_w).floor() as usize;
+            let sx1 = (x0 + (((s + 1) as f64) * slice_w).ceil() as usize).min(x1);
+            let mut sum_y = 0u64;
+            let mut cnt = 0u64;
+            for y in y0..y1 {
+                let row_off = y * w_usize;
+                for x in sx0..sx1 {
+                    if ink[row_off + x] {
+                        sum_y += y as u64;
+                        cnt += 1;
+                    }
+                }
+            }
+            if cnt > 0 {
+                let cx = ((sx0 + sx1) / 2) as u32;
+                let cy = (sum_y as f64 / cnt as f64).round() as u32;
+                baseline_points.push((cx, cy));
+            }
+        }
+        let waviness = if baseline_points.len() >= 2 {
+            let mean_y = baseline_points.iter().map(|&(_, y)| f64::from(y)).sum::<f64>()
+                / baseline_points.len() as f64;
+            let var = baseline_points
+                .iter()
+                .map(|&(_, y)| (f64::from(y) - mean_y).powi(2))
+                .sum::<f64>()
+                / baseline_points.len() as f64;
+            var.sqrt()
+        } else {
+            0.0
+        };
+        if waviness > max_waviness {
+            max_waviness = waviness;
+        }
+
+        segmented_lines.push(SegmentedLine {
+            line_index: idx,
+            x0,
+            y0,
+            x1,
+            y1,
+            region_type,
+            reading_order,
+            baseline_points,
+            baseline_waviness_px: (waviness * 100.0).round() / 100.0,
+        });
+    }
+
+    // Order lines: matan -> colophon -> marginalia (top-to-bottom within each group)
+    segmented_lines.sort_by_key(|l| {
+        let grp = match l.region_type {
+            "matan" => 0u8,
+            "colophon" => 1u8,
+            _ => 2u8,
+        };
+        (grp, l.y0)
+    });
+    for (i, line) in segmented_lines.iter_mut().enumerate() {
+        line.line_index = i;
+    }
+
+    let target_strip_h: u32 = std::env::var("ARKIB_HTR_LINE_HEIGHT")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(64)
+        .clamp(48, 64);
+
     let mut regions = Vec::new();
     regions.push(json!({
         "type": "text_lines",
-        "count": line_bands.len(),
+        "count": segmented_lines.len(),
         "median_line_height_px": mean_lh.round() as u32,
+        "reading_order": reading_order,
     }));
+    if has_colophon {
+        regions.push(json!({
+            "type": "colophon",
+            "note": "Tapered closing colophon block detected at bottom of folio",
+        }));
+    }
     if has_table {
         regions.push(json!({
             "type": "table",
@@ -395,15 +622,19 @@ pub fn analyze_layout_and_route(
 
     let elapsed_ms = t0.elapsed().as_millis() as u64;
     let layout_json = json!({
-        "engine": "Pure-Rust Layout & Projection Analyzer (deskew + illumination + titik-safe Sauvola)",
+        "engine": "Pure-Rust Layout, Curved-Baseline & Dewarp Analyzer (deskew + illumination + titik-safe Sauvola)",
         "original_dimensions": [orig_w, orig_h],
-        "text_line_count": line_bands.len(),
+        "text_line_count": segmented_lines.len(),
+        "reading_order": reading_order,
         "has_table": has_table,
         "has_marginalia": has_marginalia,
+        "has_colophon": has_colophon,
         "has_stamps_or_seals": has_stamps_or_seals,
         "has_rubrication": has_rubrication,
         "rubrication_red_pct": (red_pct * 100.0).round() / 100.0,
         "aged_paper_pct": (aged_paper_ratio * 1000.0).round() / 10.0,
+        "max_baseline_waviness_px": (max_waviness * 100.0).round() / 100.0,
+        "dewarped_strip_target_height_px": target_strip_h,
         "regions": regions,
         "elapsed_ms": elapsed_ms,
     });
@@ -411,6 +642,7 @@ pub fn analyze_layout_and_route(
     let routing_json = json!({
         "selected_track": track.id(),
         "track_label": track.display_label(),
+        "reading_order": reading_order,
         "recommended_engine": track.recommended_engine(),
         "confidence": (confidence * 100.0).round() / 100.0,
         "rationale": rationale,
@@ -426,6 +658,7 @@ pub fn analyze_layout_and_route(
         layout_json,
         track,
         routing_json,
+        segmented_lines,
     })
 }
 
@@ -476,15 +709,17 @@ fn run_local_tesseract(image_path: &Path, langs: &str) -> Option<String> {
     if txt.is_empty() { None } else { Some(txt) }
 }
 
-/// Optional dedicated GPU Jawi VLM endpoint (`budaya-lab/Jawi-OCR-Qwen-v2` via Ollama / OpenAI-compatible API).
-async fn call_dedicated_jawi_vlm(
-    cfg: &AppConfig,
-    image_path: &Path,
+/// Kraken HTR HTTP response: supports both whole-page `text` and structured per-line `lines`
+/// (`[{ text, confidence }]`) for Stage 5 low-confidence (< 0.75) VLM fallback gating.
+async fn call_kraken_htr_service(
     url: &str,
-    model: &str,
-) -> Option<String> {
+    image_path: &Path,
+    checkpoint_model: &str,
+    reading_order: &str,
+    line_height: u32,
+) -> Option<(String, Vec<(String, f64)>)> {
     let p = image_path.to_path_buf();
-    let b64 = tokio::task::spawn_blocking(move || encode_image_b64(&p, 1600))
+    let b64 = tokio::task::spawn_blocking(move || encode_image_b64(&p, 2048))
         .await
         .ok()?
         .ok()?;
@@ -492,11 +727,75 @@ async fn call_dedicated_jawi_vlm(
         .timeout(std::time::Duration::from_secs(120))
         .build()
         .ok()?;
-    let prompt = "Transcribe all visible Jawi/Arabic and Rumi text in this archival manuscript line by line verbatim. Preserve all Jawi letters (چ ڠ ڤ ݢ ۏ ڽ) and punctuation. Do not translate or summarize.";
+    let payload = json!({
+        "image_base64": b64,
+        "model": checkpoint_model,
+        "reading_order": reading_order,
+        "line_height": line_height,
+        "segmenter": "blla",
+    });
+    let resp = client.post(url).json(&payload).send().await.ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let body: Value = resp.json().await.ok()?;
+    let mut parsed_lines: Vec<(String, f64)> = Vec::new();
+    if let Some(arr) = body.get("lines").and_then(Value::as_array) {
+        for item in arr {
+            let txt = item
+                .get("text")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let conf = item
+                .get("confidence")
+                .and_then(Value::as_f64)
+                .unwrap_or(1.0);
+            if !txt.is_empty() {
+                parsed_lines.push((txt, conf));
+            }
+        }
+    }
+    if !parsed_lines.is_empty() {
+        let joined = parsed_lines
+            .iter()
+            .map(|(t, _)| t.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        return Some((joined, parsed_lines));
+    }
+    let fallback_txt = body
+        .get("text")
+        .or_else(|| body.get("transcription"))
+        .or_else(|| body.get("result"))
+        .and_then(Value::as_str)
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())?;
+    Some((fallback_txt, Vec::new()))
+}
+
+/// Optional dedicated GPU Jawi VLM endpoint (`budaya-lab/Jawi-OCR-Qwen-v2` via Ollama / OpenAI-compatible API).
+async fn call_dedicated_jawi_vlm_b64(
+    cfg: &AppConfig,
+    b64: &str,
+    url: &str,
+    model: &str,
+    single_line: bool,
+) -> Option<String> {
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(120))
+        .build()
+        .ok()?;
+    let prompt = if single_line {
+        "Transcribe this single dewarped archival manuscript line verbatim. Preserve all Jawi letters (چ ڠ ڤ ݢ ۏ ڽ) and punctuation. Output only the transcribed line."
+    } else {
+        "Transcribe all visible Jawi/Arabic and Rumi text in this archival manuscript line by line verbatim. Preserve all Jawi letters (چ ڠ ڤ ݢ ۏ ڽ) and punctuation. Do not translate or summarize."
+    };
     let payload = json!({
         "model": model,
         "stream": false,
-        "options": { "temperature": 0.0, "num_predict": 1536 },
+        "options": { "temperature": 0.0, "num_predict": if single_line { 256 } else { 1536 } },
         "messages": [
             { "role": "user", "content": prompt, "images": [b64] }
         ]
@@ -514,16 +813,43 @@ async fn call_dedicated_jawi_vlm(
         .filter(|s| !s.is_empty())
 }
 
-/// Stage 3 + Stage 4: Dispatches to the specialized track backend if configured on the host/GPU server,
-/// then applies Stage 4 Unicode normalization & dropped-dot (*titik*) DBP lexicon post-correction.
+async fn call_dedicated_jawi_vlm(
+    cfg: &AppConfig,
+    image_path: &Path,
+    url: &str,
+    model: &str,
+) -> Option<String> {
+    let p = image_path.to_path_buf();
+    let b64 = tokio::task::spawn_blocking(move || encode_image_b64(&p, 1600))
+        .await
+        .ok()?
+        .ok()?;
+    call_dedicated_jawi_vlm_b64(cfg, &b64, url, model, false).await
+}
+
+/// Stages 4–6: Dispatches to the specialized track backend (PaddleOCR / Tesseract / Kraken CRNN
+/// `.mlmodel` with RTL/LTR checkpoints), runs Stage 5 `< 0.75` low-confidence line fallback to
+/// `budaya-lab/Jawi-OCR-Qwen-v2` on dewarped strips, and applies Stage 6 Unicode normalization,
+/// dropped-dot (*titik*) DBP lexicon repair, and Hijri-to-Masihi colophon date extraction.
 pub async fn run_specialized_recognition_and_postcorrect(
     cfg: &AppConfig,
     image_path: &Path,
     track: OcrTrack,
+    segmented_lines: &[SegmentedLine],
 ) -> Value {
     let t0 = Instant::now();
     let mut engine_used = "chat_vlm_chunk_fallback";
     let mut raw_text: Option<String> = None;
+    let mut stage5_fallback_lines = 0usize;
+    let conf_threshold: f64 = std::env::var("ARKIB_HTR_CONF_THRESHOLD")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0.75);
+    let target_strip_h: u32 = std::env::var("ARKIB_HTR_LINE_HEIGHT")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(64)
+        .clamp(48, 64);
 
     match track {
         OcrTrack::TrackAPrintedRumi => {
@@ -563,10 +889,66 @@ pub async fn run_specialized_recognition_and_postcorrect(
         OcrTrack::TrackCHandwrittenManuscript => {
             if let Ok(url) = std::env::var("ARKIB_KRAKEN_URL")
                 && !url.trim().is_empty()
-                && let Some(txt) = call_http_ocr_service(url.trim(), image_path, track.id()).await
             {
-                engine_used = "Kraken HTR HTTP";
-                raw_text = Some(txt);
+                let checkpoint = std::env::var("ARKIB_KRAKEN_JAWI_MODEL")
+                    .or_else(|_| std::env::var("ARKIB_KRAKEN_RUMI_MODEL"))
+                    .unwrap_or_else(|_| "jawi_classical_rtl.mlmodel".to_string());
+                if let Some((joined, mut kraken_lines)) =
+                    call_kraken_htr_service(url.trim(), image_path, &checkpoint, "RTL", target_strip_h)
+                        .await
+                {
+                    engine_used = "Kraken HTR CRNN (.mlmodel)";
+                    // Stage 5: Trigger GPU VLM fallback ONLY for low-confidence lines (< 0.75)
+                    let jawi_vlm_model = std::env::var("ARKIB_JAWI_VLM_MODEL").unwrap_or_default();
+                    let jawi_vlm_url = std::env::var("ARKIB_JAWI_VLM_URL").unwrap_or_default();
+                    if !jawi_vlm_model.trim().is_empty() && !kraken_lines.is_empty() {
+                        let p_img = image_path.to_path_buf();
+                        let rgb_opt = tokio::task::spawn_blocking(move || {
+                            load_rgb_image(&p_img).ok().map(|d| d.to_rgb8())
+                        })
+                        .await
+                        .ok()
+                        .flatten();
+
+                        if let Some(rgb) = rgb_opt {
+                            for (idx, (line_txt, conf)) in kraken_lines.iter_mut().enumerate() {
+                                if should_trigger_vlm_fallback(*conf, conf_threshold)
+                                    && let Some(seg) = segmented_lines.get(idx)
+                                {
+                                    let strip =
+                                        dewarp_and_normalize_line_strip(&rgb, seg, target_strip_h);
+                                    if let Ok(jpg) = encode_jpeg(&DynamicImage::ImageRgb8(strip), 90) {
+                                        let b64 =
+                                            base64::engine::general_purpose::STANDARD.encode(&jpg);
+                                        if let Some(vlm_line) = call_dedicated_jawi_vlm_b64(
+                                            cfg,
+                                            &b64,
+                                            jawi_vlm_url.trim(),
+                                            jawi_vlm_model.trim(),
+                                            true,
+                                        )
+                                        .await
+                                        {
+                                            *line_txt = vlm_line;
+                                            stage5_fallback_lines += 1;
+                                        }
+                                    }
+                                }
+                            }
+                            raw_text = Some(
+                                kraken_lines
+                                    .iter()
+                                    .map(|(t, _)| t.as_str())
+                                    .collect::<Vec<_>>()
+                                    .join("\n"),
+                            );
+                        } else {
+                            raw_text = Some(joined);
+                        }
+                    } else {
+                        raw_text = Some(joined);
+                    }
+                }
             } else if let Ok(model) = std::env::var("ARKIB_JAWI_VLM_MODEL")
                 && !model.trim().is_empty()
             {
@@ -583,19 +965,23 @@ pub async fn run_specialized_recognition_and_postcorrect(
 
     let elapsed_ms = t0.elapsed().as_millis() as u64;
     if let Some(extracted) = raw_text {
-        // Stage 4: Unicode normalization + dropped-dot rasm lexicon repair + Rumi decode
+        // Stage 6: Unicode normalization + dropped-dot rasm lexicon repair + Rumi decode + Hijri colophon dates
         let post = post_correct_jawi_ocr(&extracted);
         let norm_jawi = post["normalized_jawi"]
             .as_str()
             .unwrap_or(&extracted)
             .to_string();
         let decoded = decode_jawi_text(norm_jawi.clone()).ok();
+        let colophon_dates = extract_hijri_colophon_dates(&norm_jawi);
         json!({
             "mode": "specialized_engine_completed",
             "engine_used": engine_used,
             "elapsed_ms": elapsed_ms,
+            "stage5_low_conf_threshold": conf_threshold,
+            "stage5_vlm_fallback_lines": stage5_fallback_lines,
             "raw_ocr_text": extracted,
-            "stage4_post_correction": post,
+            "stage6_post_correction": post,
+            "stage6_colophon_hijri_dates": colophon_dates,
             "jawi_decode": decoded,
         })
     } else {
@@ -603,8 +989,10 @@ pub async fn run_specialized_recognition_and_postcorrect(
             "mode": "chat_vlm_chunk_fallback",
             "engine_used": engine_used,
             "elapsed_ms": elapsed_ms,
+            "stage5_low_conf_threshold": conf_threshold,
+            "dewarped_strip_target_height_px": target_strip_h,
             "note": format!(
-                "No external {} server configured on this host (set ARKIB_PADDLEOCR_URL / ARKIB_KRAKEN_URL / ARKIB_JAWI_VLM_MODEL for GPU server). Pre-processed titik-safe strips are ready below for VLM transcription, then pass extracted Jawi to arkib_decode_jawi for Stage 4 Unicode & dropped-dot repair.",
+                "No external {} server configured on this host (set ARKIB_PADDLEOCR_URL / ARKIB_KRAKEN_URL + ARKIB_KRAKEN_JAWI_MODEL / ARKIB_JAWI_VLM_MODEL for GPU server). Pre-processed titik-safe strips are ready below for VLM transcription, then pass extracted Jawi to arkib_decode_jawi for Stage 6 Unicode, dropped-dot repair & Hijri colophon extraction.",
                 track.display_label()
             ),
         })
@@ -614,7 +1002,6 @@ pub async fn run_specialized_recognition_and_postcorrect(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use image::Rgb;
 
     #[test]
     fn test_layout_and_track_routing_synthetic() {
@@ -640,6 +1027,7 @@ mod tests {
 
         assert_eq!(res.layout_json["has_table"], true);
         assert_eq!(res.track, OcrTrack::TrackAPrintedRumi);
+        assert_eq!(res.layout_json["reading_order"], "LTR");
 
         // Verify manual override works
         assert_eq!(
@@ -650,5 +1038,43 @@ mod tests {
             OcrTrack::from_override("track_b"),
             Some(OcrTrack::TrackBPrintedJawi)
         );
+    }
+
+    #[test]
+    fn test_line_dewarper_and_confidence_gate() {
+        // Synthetic wavy manuscript line on aged cream paper
+        let mut img = RgbImage::from_pixel(320, 80, Rgb([242, 232, 205]));
+        let mut pts = Vec::new();
+        for x in 20u32..300 {
+            let wave = (f64::from(x) / 35.0).sin() * 6.0;
+            let cy = (40.0 + wave).round() as u32;
+            for dy in 0..3 {
+                img.put_pixel(x, (cy + dy).min(79), Rgb([25, 20, 15]));
+            }
+            if x % 35 == 20 {
+                pts.push((x, cy));
+            }
+        }
+        let seg = SegmentedLine {
+            line_index: 0,
+            x0: 20,
+            y0: 25,
+            x1: 300,
+            y1: 58,
+            region_type: "matan",
+            reading_order: "RTL",
+            baseline_points: pts,
+            baseline_waviness_px: 4.2,
+        };
+        let strip64 = dewarp_and_normalize_line_strip(&img, &seg, 64);
+        assert_eq!(strip64.height(), 64);
+        assert!(strip64.width() > 64);
+
+        let strip48 = dewarp_and_normalize_line_strip(&img, &seg, 48);
+        assert_eq!(strip48.height(), 48);
+
+        // Stage 5 confidence gate (< 0.75 triggers fallback, >= 0.75 skips)
+        assert!(should_trigger_vlm_fallback(0.62, 0.75));
+        assert!(!should_trigger_vlm_fallback(0.88, 0.75));
     }
 }
