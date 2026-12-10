@@ -15,7 +15,7 @@ An **air-gapped, 100% on-premise multimodal AI & archival governance platform** 
 6. [System Requirements & Prerequisites](#6-system-requirements--prerequisites)
 7. [Build & Setup Guide](#7-build--setup-guide)
 8. [Running, Stopping & CLI Tools](#8-running-stopping--cli-tools)
-9. [Core Processing Pipelines & 25 MCP Tools](#9-core-processing-pipelines--25-mcp-tools)
+9. [Core Processing Pipelines & 22 MCP Tools](#9-core-processing-pipelines--22-mcp-tools)
 10. [Integrated Admin Portal (8 Tabs & Safe UX)](#10-integrated-admin-portal-8-tabs--safe-ux)
 11. [Client-Friendly Chatbox Prompts (English & Bahasa Melayu)](#11-client-friendly-chatbox-prompts-english--bahasa-melayu)
 12. [Project Structure](#12-project-structure)
@@ -49,21 +49,23 @@ An **air-gapped, 100% on-premise multimodal AI & archival governance platform** 
 ```mermaid
 flowchart TD
     User(["Client / Archivist in LibreChat (:3080)"])
-    Canvas(["Split-Screen Arkib Canvas\n(0 LLM Tokens · 3 Modes)"])
-    Admin(["Integrated Admin Portal inside LibreChat\n(Shield Icon · 8 Tabs)"])
+    Standalone(["Built-In Standalone Web UI (:8005/ui)\nZero LibreChat Edits Needed"])
+    Canvas(["Split-Screen Arkib Canvas & Admin Portal\n(0 LLM Tokens · OCR · Enroll · Compare · 8 Tabs)"])
 
-    User --> VLM["Local Ollama (:11434)\nqwen3-vl:4b-instruct-16k (Flash Attn + Q8_0 KV)"]
-    VLM --> Router{"Pure-Rust Axum Server (:8005)\n25 MCP Tools · Admin API · Canvas API · 0% Python"}
-    Canvas -->|"Host-Guarded JSON / Multipart API"| Router
-    Admin -->|"HttpOnly Session Cookie + Audit Middleware"| Router
+    User --> VLM["Local Ollama (:11434) or GPU Server\nQwen3-VL · TranslateGemma · PaddleOCR · Kraken · Jawi-OCR-Qwen-v2"]
+    VLM --> Router{"Pure-Rust Axum MCP Server (:8005/sse)\n22 MCP Tools · Standalone UI · Admin & Canvas API · 0% Python"}
+    Standalone -->|"Direct Browser Access"| Router
+    Canvas -->|"Host-Guarded JSON / HttpOnly Cookie + Audit"| Router
 
     Router --> A1["Biometrics & Vector Search\nYuNet 5-Pt + MobileFaceNet/CLIP (ort Level3)"]
-    Router --> B1["Scripts OCR, FST DBP Lexicon & Export\nSauvola + Rubrication + Hijri + DOCX/PDF"]
-    Router --> C1["4-Layer Forensics, Conservation & Compare\nC2PA/ELA/Vision + Damage Lab + Diff Studio"]
+    Router --> B1["4/6-Stage Multi-Track OCR & Kraken HTR\nLayout/Colophon · Track A/B/C · 64px Dewarper · <0.75 Fallback · Titik FST"]
+    Router --> T1["4-Step Regionalized ms-MY DBP Translation\nGlossary Lock · TranslateGemma/VLM · Indonesian Leakage Gate · FastText"]
+    Router --> C1["Restoration, Forensics & Compare\n3-Stage Restormer/Real-ESRGAN · 5-Step Jawi · 4-Layer C2PA/ELA"]
     Router --> D1["Audit Rules Engine, Revisions & Analytics\n8 Rules + Z-Score Outliers + SVG Hot Topics"]
 
     A1 --> DB1[("arkib_vectors.json · location_vectors.json\nprofiles/ · pending_requests/")]
     B1 --> DB2[("documents/ · locations/ · categories.json\ndbp_jawi_rumi.tsv (FST)")]
+    T1 --> DB2
     C1 --> DB3[("enhanced/ · canvas_sessions/ · compare_media/\nchecksum_manifest.json")]
     D1 --> DB4[("audit_log.jsonl · behavior_analytics.jsonl\nrevisions/ · user_preferences.json")]
 ```
@@ -76,11 +78,13 @@ flowchart TD
 | [src/biometrics.rs](src/biometrics.rs) | Dynamic ONNX Runtime (`ort` Level3), YuNet 640×640 + 5-point Umeyama similarity affine alignment (`112×112` warp), MobileFaceNet 512-D with automatic CLIP ViT-B/32 768-D fallback. |
 | [src/vector_store.rs](src/vector_store.rs) | Versioned (`embedding_model`, `embedding_dim`) pre-normalized unit-vector store with cross-dim mismatch guard, zero-clone top-K scoring, and atomic temp+rename saves. |
 | [src/vision_ops.rs](src/vision_ops.rs) | Pure-Rust EXIF orientation, 16×16 perceptual `aHash`, red-ink rubrication detection (*dakwat merah*), $O(1)$ integral-image Sauvola thresholding (70/30 blend), and 3–4 line OCR chunking. |
-| [src/jawi.rs](src/jawi.rs) | Zero-`unsafe` Modern + Classical Jawi decoder: NFKC + Presentation Forms-A/B normalization, FST DBP lexicon lookup, 3-dot restoration, morphology, and Hijri→Masihi colophon converter. |
+| [src/jawi.rs](src/jawi.rs) | Zero-`unsafe` Modern + Classical Jawi decoder: NFKC + Lam-Alif/Kaf/Yeh/Ga Unicode normalization, dotless *rasm* skeleton dropped-dot (*titik*) repair, FST DBP lexicon lookup, morphology, and Hijri→Masihi colophon converter. |
+| [src/ocr_pipeline.rs](src/ocr_pipeline.rs) | 4/6-Stage Multi-Track OCR & Kraken HTR pipeline: Pure-Rust layout analyzer (`matan`, `marginalia`, `colophon`, `table`, `stamp_or_seal`), Track A/B/C script router, 48/64 px curved-baseline line dewarper, PaddleOCR/Kraken `.mlmodel` hooks, and `< 0.75` `Jawi-OCR-Qwen-v2` fallback gate. |
+| [src/translate.rs](src/translate.rs) | 4-Step Regionalized `ms-MY` (DBP) translation engine: deterministic archival glossary lock, `TranslateGemma` / VLM translation, Indonesian leakage detection gate (lexicon + optional FastText `lid.176.bin`), and Tier A/B automated rewrite (also wired into Jawi decoding). |
 | [src/ancient_scripts.rs](src/ancient_scripts.rs) | Auto-detects & transliterates **Jawi**, **Pallava**, **Kawi** (`U+11F00–U+11F5F`), and **Rencong / Surat Ulu** (`U+A930–U+A95F`) with Old Malay / Srivijaya archival glossary notes. |
 | [src/export.rs](src/export.rs) | 100% pure-Rust OOXML **DOCX** (`zip` + native `<w:bidi/><w:rtl/>` Jawi + Rumi) and multi-page A4 **PDF** (`lopdf`) generator for archival documents and audit reports. |
 | [src/forensics.rs](src/forensics.rs) | Single-read/single-decode 4-layer authenticity engine (C2PA/JUMBF, IPTC, XMP, PNG chunks, raw JPEG segments, 8×8 ELA/noise/blockiness/LSB, Vision-AI fusion), duplicate guard, and SHA-256 manifest audit. |
-| [src/conservation.rs](src/conservation.rs) | Pure-Rust quality scoring (resolution, lighting, readability), 4-class damage classifier (`tear`, `faded`, `mold`, `aging`), conservation treatment advisor, and 5-mode digital enhancer. |
+| [src/conservation.rs](src/conservation.rs) | Pure-Rust quality scoring, 4-class damage classifier (`tear`, `faded`, `mold`, `aging`), **3-Stage Smart-Routed Photo Restoration** (`Restormer ONNX -> Real-ESRGAN 2x/4x/Anime -> Archival Contrast`), and **5-Step Jawi Manuscript Enhancement** (Deskew, Illumination Flattening, Red-Ink Split, Bilateral/NAFNet, Dual Visual + Titik-Safe Sauvola Output). |
 | [src/compare.rs](src/compare.rs) | Before vs. After engine: Conservation & Integrity delta metrics, `lopdf` real-page & text page-filtered LCS word diff (returning **changed pages only** with side-by-side & unified tokens), Intake Metadata table, and Format Migration Fidelity check. |
 | [src/archives.rs](src/archives.rs) | Managed Locations, Documents (`year`/`subject`/`category`/`source`), Group Folders CRUD, pure-Rust PDF (`lopdf`)/DOCX/HTML/TXT extraction, AI Upload Auto-Fill (`analyze_file_for_suggestions`), and archival summarization. |
 | [src/categories.rs](src/categories.rs) | Maintainable Archival Categories CRUD (`categories.json`) with cascade rename & reassignment across documents. |
@@ -91,7 +95,7 @@ flowchart TD
 | [src/canvas.rs](src/canvas.rs) | Split-screen Arkib Canvas backend (`/canvas/api/*`), 24h stale session + `compare_media/` auto-cleanup, live <5 ms Jawi preview, DOCX/PDF export, Guest staging vs. Admin direct commit, and compare endpoints. |
 | [src/monitor.rs](src/monitor.rs) | Lightweight `sysinfo` telemetry (CPU, RAM, Disk, RSS, Ollama ping, throughput/errors) with `HEALTHY` / `WARNING` / `CRITICAL_OVERLOAD` advisor. |
 | [src/metadata.rs](src/metadata.rs) | ASCII/Unicode slugging, identity normalization, 12-hour AM/PM formatting, bilingual EN/BM private-field classification, and JSON recovery. |
-| [src/service.rs](src/service.rs) | Orchestrates all **25 MCP tools**, `tokio::join!` concurrent pipelines, LibreChat attachment resolution, perceptual cache, and staging queue. |
+| [src/service.rs](src/service.rs) | Orchestrates all **22 MCP tools**, `tokio::join!` concurrent pipelines, LibreChat attachment resolution, perceptual cache, and staging queue. |
 | [src/mcp_sse.rs](src/mcp_sse.rs) | MCP 2024-11-05 SSE server (`/sse`, `/messages/`) with `Drop`-guarded cleanup, DNS-rebinding `Host` guard, automatic MCP analytics logging, and `spawn_blocking` workers. |
 | [src/admin.rs](src/admin.rs) | Headless CORS JSON Admin API, constant-time login, 8-hour `HttpOnly; SameSite=Lax` cookies, automatic audit middleware, lifecycle revision hooks, and 32 MB multipart limit. |
 
@@ -211,7 +215,7 @@ curl http://127.0.0.1:8005/health
 
 ---
 
-## 9. Core Processing Pipelines & 25 MCP Tools
+## 9. Core Processing Pipelines & 22 MCP Tools
 
 Exposed over standard MCP SSE (`http://host.docker.internal:8005/sse` and `/messages/`):
 
@@ -306,7 +310,7 @@ Open **LibreChat (`http://localhost:3080`)** and click the **Admin Portal** shie
 │   ├── canvas.rs                   # Split-screen Arkib Canvas API (OCR, Enrollment, Compare Studio)
 │   ├── monitor.rs                  # Live CPU/RAM/Disk/Ollama telemetry & overload advisor
 │   ├── metadata.rs                 # Slugs, identity normalization & bilingual privacy classification
-│   ├── service.rs                  # Business logic & concurrent pipelines for all 25 MCP tools
+│   ├── service.rs                  # Business logic & concurrent pipelines for all 22 MCP tools
 │   ├── mcp_sse.rs                  # MCP-over-SSE server (/sse & /messages/) + Host guard
 │   └── admin.rs                    # Headless CORS JSON Admin API + Audit Middleware
 ├── config/
