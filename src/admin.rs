@@ -84,9 +84,16 @@ pub fn is_admin_request(headers: &HeaderMap, sessions: &Mutex<HashMap<String, u6
 
 fn is_allowed_origin(origin: &str, librechat_url: &str) -> bool {
     let o = origin.trim().trim_end_matches('/');
+    let pub_url = std::env::var("ARKIB_PUBLIC_URL")
+        .ok()
+        .map(|s| s.trim().trim_end_matches('/').to_string())
+        .unwrap_or_default();
     o.eq_ignore_ascii_case(librechat_url.trim_end_matches('/'))
+        || (!pub_url.is_empty() && o.eq_ignore_ascii_case(&pub_url))
         || o.eq_ignore_ascii_case("http://localhost:3080")
         || o.eq_ignore_ascii_case("http://127.0.0.1:3080")
+        || o.eq_ignore_ascii_case("http://localhost:8005")
+        || o.eq_ignore_ascii_case("http://127.0.0.1:8005")
 }
 
 pub async fn cors_middleware(
@@ -308,8 +315,10 @@ fn rewrite_admin_urls_for_guest(val: &mut Value) {
 async fn auth_middleware(State(state): State<AdminState>, req: Request, next: Next) -> Response {
     let path = req.uri().path();
     let method = req.method();
-    // Public read-only archival media served directly by arkib-server (portable across machines)
-    if method == Method::GET && path.starts_with("/media/") {
+    // Public read-only archival media & standalone Web UI served directly by arkib-server
+    if method == Method::GET
+        && (path.starts_with("/media/") || path == "/ui" || path.starts_with("/ui/"))
+    {
         return next.run(req).await;
     }
     if path == "/guest" || path.starts_with("/guest/") {
@@ -575,6 +584,11 @@ pub fn admin_router(state: AdminState) -> Result<Router, String> {
             get(admin_location_image),
         )
         .route("/media/enhanced/{*filename}", get(serve_enhanced_media))
+        // Standalone Web UI (Arkib Canvas + Admin Portal) for vanilla LibreChat / zero-UI-setup servers
+        .route("/ui", get(serve_standalone_ui_index))
+        .route("/ui/", get(serve_standalone_ui_index))
+        .route("/ui/royal-theme.css", get(serve_ui_css))
+        .route("/ui/admin-embed.js", get(serve_ui_js))
         .layer(DefaultBodyLimit::max(32 * 1024 * 1024))
         .layer(middleware::from_fn_with_state(
             state.clone(),
@@ -848,6 +862,250 @@ async fn admin_profile_image(
         return StatusCode::NOT_FOUND.into_response();
     }
     serve_file_bytes(&path)
+}
+
+async fn serve_standalone_ui_index() -> Response {
+    let html = r#"<!DOCTYPE html>
+<html lang="ms" class="dark">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <title>ArkibVision — Standalone Workbench &amp; Admin Portal</title>
+  <link rel="stylesheet" href="/ui/royal-theme.css"/>
+  <style>
+    body.arkib-standalone-ui {
+      margin: 0;
+      min-height: 100vh;
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #0b1120;
+      color: #f8fafc;
+    }
+    html:not(.dark) body.arkib-standalone-ui {
+      background: #f8fafc;
+      color: #0f172a;
+    }
+    body.arkib-standalone-ui #ac-drawer {
+      width: 100vw !important;
+      max-width: 100vw !important;
+      left: 0 !important;
+      border-left: none !important;
+    }
+    body.arkib-standalone-ui #rf-admin-stage {
+      left: 0 !important;
+      width: 100vw !important;
+    }
+    .av-shell {
+      max-width: 960px;
+      margin: 0 auto;
+      padding: 40px 20px;
+    }
+    .av-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 28px;
+      flex-wrap: wrap;
+    }
+    .av-brand {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .av-brand h1 {
+      margin: 0;
+      font-size: 1.45rem;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+    .av-brand p {
+      margin: 0;
+      font-size: 0.88rem;
+      color: #94a3b8;
+    }
+    html:not(.dark) .av-brand p { color: #475569; }
+    .av-theme-btn {
+      padding: 7px 14px;
+      border-radius: 8px;
+      border: 1px solid rgba(148,163,184,0.28);
+      background: rgba(30,41,59,0.75);
+      color: #e2e8f0;
+      font-size: 0.8rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    html:not(.dark) .av-theme-btn {
+      background: #ffffff;
+      color: #0f172a;
+      border-color: rgba(15,23,42,0.16);
+    }
+    .av-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 16px;
+    }
+    @media (max-width: 680px) { .av-grid { grid-template-columns: 1fr; } }
+    .av-card {
+      text-align: left;
+      padding: 20px;
+      border-radius: 14px;
+      border: 1px solid rgba(148,163,184,0.20);
+      background: #0f172a;
+      color: inherit;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      transition: border-color 150ms ease, transform 120ms ease;
+    }
+    .av-card:hover {
+      border-color: #3b82f6;
+      transform: translateY(-2px);
+    }
+    html:not(.dark) .av-card {
+      background: #ffffff;
+      border-color: rgba(15,23,42,0.12);
+      box-shadow: 0 2px 10px rgba(15,23,42,0.05);
+    }
+    .av-card-tag {
+      display: inline-block;
+      width: fit-content;
+      font-size: 0.7rem;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: rgba(37,99,235,0.18);
+      color: #93c5fd;
+    }
+    html:not(.dark) .av-card-tag {
+      background: #eff6ff;
+      color: #1d4ed8;
+    }
+    .av-card h2 {
+      margin: 2px 0 0;
+      font-size: 1.05rem;
+      font-weight: 600;
+    }
+    .av-card p {
+      margin: 0;
+      font-size: 0.84rem;
+      line-height: 1.5;
+      color: #94a3b8;
+    }
+    html:not(.dark) .av-card p { color: #475569; }
+  </style>
+</head>
+<body class="arkib-standalone-ui">
+  <div id="root">
+    <main class="av-shell">
+      <div class="av-top">
+        <div class="av-brand">
+          <h1>ArkibVision Workbench</h1>
+          <p>Standalone Archival UI — sedia digunakan bersama mana-mana LibreChat MCP tanpa pemasangan UI tambahan.</p>
+        </div>
+        <button type="button" class="av-theme-btn" id="av-toggle-theme">Tukar Mod Cerah / Gelap</button>
+      </div>
+      <div class="av-grid">
+        <button type="button" class="av-card" id="av-open-ocr">
+          <span class="av-card-tag">Arkib Canvas · Mod 1</span>
+          <h2>Workbench Jawi &amp; OCR</h2>
+          <p>Sunting teks Jawi (RTL) &amp; Rumi DBP, semak perubahan (Before → After Diff), ajar kamus DBP, eksport PDF/DOCX, dan simpan dokumen arkib.</p>
+        </button>
+        <button type="button" class="av-card" id="av-open-enroll">
+          <span class="av-card-tag">Arkib Canvas · Mod 2</span>
+          <h2>Pendaftaran Identiti &amp; Wajah</h2>
+          <p>Muat naik gambar potret (100% penuh secara lalai), daftar individu baru atau tambah foto pada profil sedia ada dengan auto-crop vektor wajah.</p>
+        </button>
+        <button type="button" class="av-card" id="av-open-compare">
+          <span class="av-card-tag">Arkib Canvas · Mod 3</span>
+          <h2>Studio Perbandingan Sebelum &amp; Selepas</h2>
+          <p>Bandingkan gambar pemuliharaan (Split Slider / Side-by-Side), perbezaan dokumen, metrik kualiti, dan ketulenan migrasi fail.</p>
+        </button>
+        <button type="button" class="av-card" id="av-open-admin">
+          <span class="av-card-tag">Pentadbiran · 8 Tab</span>
+          <h2>Admin Portal ArkibVision</h2>
+          <p>Urus kelulusan REQ-*, profil identiti, lokasi warisan, dokumen, integriti SHA-256, audit keselamatan, dan kesihatan sistem.</p>
+        </button>
+      </div>
+    </main>
+  </div>
+  <script src="/ui/admin-embed.js"></script>
+  <script>
+    (function () {
+      var tBtn = document.getElementById('av-toggle-theme');
+      if (tBtn) {
+        tBtn.onclick = function () {
+          document.documentElement.classList.toggle('dark');
+        };
+      }
+      function openFromHash() {
+        var h = window.location.hash || '';
+        var m = h.match(/^#arkib-canvas:(ocr|enroll|compare):([a-zA-Z0-9_-]+)$/);
+        if (m && typeof window.ArkibOpenCanvas === 'function') {
+          window.ArkibOpenCanvas(m[1], m[2], false);
+        }
+      }
+      document.getElementById('av-open-ocr').onclick = function () {
+        if (typeof window.ArkibOpenCanvas === 'function') window.ArkibOpenCanvas('ocr', 'latest', false);
+      };
+      document.getElementById('av-open-enroll').onclick = function () {
+        if (typeof window.ArkibOpenCanvas === 'function') window.ArkibOpenCanvas('enroll', 'new', false);
+      };
+      document.getElementById('av-open-compare').onclick = function () {
+        if (typeof window.ArkibOpenCanvas === 'function') window.ArkibOpenCanvas('compare', 'new', false);
+      };
+      document.getElementById('av-open-admin').onclick = function () {
+        window.location.hash = '#arkib-admin';
+      };
+      setTimeout(openFromHash, 180);
+    })();
+  </script>
+</body>
+</html>"#;
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, "text/html; charset=utf-8")
+        .header(header::CACHE_CONTROL, "no-cache")
+        .body(Body::from(html))
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+}
+
+async fn serve_ui_css(State(state): State<AdminState>) -> Response {
+    let path = state
+        .service
+        .cfg
+        .project_root
+        .join("config")
+        .join("librechat")
+        .join("royal-theme.css");
+    match fs::read(&path) {
+        Ok(bytes) => Response::builder()
+            .status(StatusCode::OK)
+            .header(header::CONTENT_TYPE, "text/css; charset=utf-8")
+            .header(header::CACHE_CONTROL, "no-cache")
+            .body(Body::from(bytes))
+            .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response()),
+        Err(_) => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+async fn serve_ui_js(State(state): State<AdminState>) -> Response {
+    let path = state
+        .service
+        .cfg
+        .project_root
+        .join("config")
+        .join("librechat")
+        .join("admin-embed.js");
+    match fs::read(&path) {
+        Ok(bytes) => Response::builder()
+            .status(StatusCode::OK)
+            .header(header::CONTENT_TYPE, "application/javascript; charset=utf-8")
+            .header(header::CACHE_CONTROL, "no-cache")
+            .body(Body::from(bytes))
+            .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response()),
+        Err(_) => StatusCode::NOT_FOUND.into_response(),
+    }
 }
 
 async fn serve_enhanced_media(

@@ -16,6 +16,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 WORKDIR /app
 COPY --from=builder /app/target/release/arkib-server /usr/local/bin/arkib-server
 COPY config/settings.json ./config/settings.json
+COPY config/librechat/royal-theme.css ./config/librechat/royal-theme.css
+COPY config/librechat/admin-embed.js ./config/librechat/admin-embed.js
 COPY data/lexicon/ ./data/lexicon/
 
 ENV ARKIB_HOST=0.0.0.0 \

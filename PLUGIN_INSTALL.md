@@ -77,7 +77,9 @@ Restart LibreChat — all **21 ArkibVision Image & Archival tools** will appear 
 
 ---
 
-## 4. Optional UI Add-ons (`config/librechat/`)
+## 4. Built-In Standalone Web UI (`:8005/ui`) — Zero LibreChat Changes Needed!
 
-- **Headless Mode (Default):** Works out-of-the-box with **stock vanilla LibreChat** using only `plugin/librechat-mcp.yaml` (no UI files required).
-- **Enhanced UI Mode (Optional):** `config/librechat/royal-theme.css` and `config/librechat/admin-embed.js` provide the optional A2UI chat cards, Admin Portal, and Arkib Canvas drawer if the server admin wishes to mount them into LibreChat's static assets.
+`arkib-server` automatically serves the full **ArkibVision Workbench & Admin Portal** directly at `http://<server>:8005/ui` — **no LibreChat UI files need to be copied or edited**:
+- MCP tools return clickable links (e.g. `http://<server>:8005/ui#arkib-canvas:ocr:<id>`, `#arkib-canvas:enroll:<id>`, `#arkib-canvas:compare:<id>`).
+- Clicking any link in **stock vanilla LibreChat** opens the full Jawi OCR Workbench, Identity Enrollment, Before/After Comparison Studio, or Admin Portal (`http://<server>:8005/ui#arkib-admin`) directly in the browser.
+- Set `ARKIB_PUBLIC_URL=http://<your-server-ip>:8005` in `docker-compose.plugin.yml` if users access the server from another machine on the LAN.

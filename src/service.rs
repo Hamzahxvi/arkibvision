@@ -1423,7 +1423,7 @@ impl ArkibService {
         let canvas_id = save_canvas_session(&self.cfg, "enroll", sess).ok();
         let canvas_link = canvas_id
             .as_ref()
-            .map(|id| format!("#arkib-canvas:enroll:{id}"));
+            .map(|id| self.canvas_href("enroll", id));
         let canvas_md = canvas_link
             .as_ref()
             .map(|l| format!("[Open in Enrollment Canvas]({l})"));
@@ -1458,7 +1458,7 @@ impl ArkibService {
                 if let Ok(cid) = save_canvas_session(&self.cfg, "ocr", sess)
                     && let Some(obj) = v.as_object_mut()
                 {
-                    let link = format!("#arkib-canvas:ocr:{cid}");
+                    let link = self.canvas_href("ocr", &cid);
                     obj.insert("canvas_link".to_string(), Value::String(link.clone()));
                     obj.insert(
                         "canvas_markdown_link".to_string(),
@@ -1480,7 +1480,7 @@ impl ArkibService {
             if let Ok(cid) = save_canvas_session(&self.cfg, "ocr", sess)
                 && let Some(obj) = res.as_object_mut()
             {
-                let link = format!("#arkib-canvas:ocr:{cid}");
+                let link = self.canvas_href("ocr", &cid);
                 obj.insert("canvas_link".to_string(), Value::String(link.clone()));
                 obj.insert(
                     "canvas_markdown_link".to_string(),
@@ -1616,6 +1616,18 @@ impl ArkibService {
             fuse_visual_audit(&mut report, visual);
         }
         Ok(report)
+    }
+
+    pub fn public_ui_url(&self) -> String {
+        std::env::var("ARKIB_PUBLIC_URL")
+            .ok()
+            .map(|s| s.trim().trim_end_matches('/').to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| format!("http://localhost:{}", self.cfg.port))
+    }
+
+    fn canvas_href(&self, mode: &str, id: &str) -> String {
+        format!("{}/ui#arkib-canvas:{mode}:{id}", self.public_ui_url())
     }
 
     /// Ultra-fast (~1ms) intent-clarification tool for image-only uploads (no text prompt).
@@ -1806,8 +1818,9 @@ impl ArkibService {
                             &self.cfg, &title, b_name, &b_bytes, &out_name, &a_bytes,
                         ) && let Some(obj) = res.as_object_mut()
                         {
+                            let href = self.canvas_href("compare", &sid);
                             let link = format!(
-                                "[Open Before/After Comparison Studio](#arkib-canvas:compare:{sid})"
+                                "[Open Before/After Comparison Studio]({href})"
                             );
                             obj.insert("canvas_compare_session_id".into(), Value::String(sid));
                             obj.insert("canvas_compare_link".into(), Value::String(link.clone()));
@@ -1874,8 +1887,9 @@ impl ArkibService {
                 &self.cfg, &cmp_title, b_name, &b_bytes, a_name, &a_bytes,
             ) {
                 Ok((sid, cmp)) => {
+                    let href = self.canvas_href("compare", &sid);
                     let link = format!(
-                        "[Open Before/After Comparison Studio](#arkib-canvas:compare:{sid})"
+                        "[Open Before/After Comparison Studio]({href})"
                     );
                     json!({
                         "status": "ok",
@@ -1911,8 +1925,9 @@ impl ArkibService {
                 if let Ok(cmp) =
                     crate::compare::build_archived_document_comparison(&self.cfg, &slug)
                 {
+                    let href = self.canvas_href("compare", &format!("doc_{slug}"));
                     let link = format!(
-                        "[Open Before/After Comparison Studio](#arkib-canvas:compare:doc_{slug})"
+                        "[Open Before/After Comparison Studio]({href})"
                     );
                     return json!({
                         "status": "ok",
@@ -1931,7 +1946,8 @@ impl ArkibService {
         }
 
         // Case 3: Open interactive Compare Studio so user can pick a document or drop Before/After files
-        let link = "[Open Before/After Comparison Studio](#arkib-canvas:compare:new)";
+        let href = self.canvas_href("compare", "new");
+        let link = format!("[Open Before/After Comparison Studio]({href})");
         json!({
             "status": "ready",
             "message": "Interactive Before & After Comparison Studio is ready.",
@@ -2273,7 +2289,7 @@ impl ArkibService {
         enroll_sess.insert("matched_identities".to_string(), json!(matched_names));
         let enroll_canvas_link = save_canvas_session(&self.cfg, "enroll", enroll_sess)
             .ok()
-            .map(|id| format!("#arkib-canvas:enroll:{id}"));
+            .map(|id| self.canvas_href("enroll", &id));
         let enroll_canvas_md = enroll_canvas_link
             .as_ref()
             .map(|l| format!("[Open in Enrollment Canvas]({l})"));
@@ -2322,7 +2338,7 @@ impl ArkibService {
         if let Ok(cid) = save_canvas_session(&self.cfg, "enroll", sess)
             && let Some(obj) = res.as_object_mut()
         {
-            let link = format!("#arkib-canvas:enroll:{cid}");
+            let link = self.canvas_href("enroll", &cid);
             obj.insert("canvas_link".to_string(), Value::String(link.clone()));
             obj.insert(
                 "canvas_markdown_link".to_string(),
