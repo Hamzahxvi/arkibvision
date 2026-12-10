@@ -945,7 +945,9 @@ pub fn enhance_archival_image(
     let mode_clean = mode.trim().to_ascii_lowercase();
     let mut pipeline_stages: Vec<String> = Vec::new();
     let mut ocr_ready_dyn: Option<DynamicImage> = None;
+    let mut signboard_roi_dyn: Option<DynamicImage> = None;
     let domain_report = classify_image_domain(&orig.to_rgb8());
+    let mut scene_text_diverted = false;
     let (enhanced_dyn, upscale_engine, steps_applied, scale_factor) =
         if matches!(
             mode_clean.as_str(),
@@ -953,12 +955,14 @@ pub fn enhance_archival_image(
         ) {
             // Never trust prompts blindly: divert natural outdoor/signage photos away from manuscript background division!
             let jawi_out = if domain_report.is_natural_scene {
+                scene_text_diverted = true;
                 run_scene_text_signage_pipeline(&orig, &domain_report)
             } else {
                 run_jawi_manuscript_pipeline(cfg, &orig)
             };
             pipeline_stages.extend(jawi_out.stages);
             ocr_ready_dyn = Some(jawi_out.ocr_ready_copy);
+            signboard_roi_dyn = jawi_out.signboard_roi_copy;
             (
                 jawi_out.visual_archival_copy,
                 jawi_out.engine_label,
@@ -1124,9 +1128,29 @@ pub fn enhance_archival_image(
         }
     }
 
+    let mut signboard_roi_name: Option<String> = None;
+    let mut signboard_roi_url: Option<String> = None;
+    if let Some(roi_img) = signboard_roi_dyn {
+        let rname = format!("{safe_stem}_signboard_roi_{short}.jpg");
+        if let Ok(rjpeg) = encode_jpeg(&roi_img, 94)
+            && fs::write(local_out_dir.join(&rname), &rjpeg).is_ok()
+        {
+            let _ = fs::write(lc_out_dir.join(&rname), &rjpeg);
+            signboard_roi_url = Some(format!("http://localhost:{port}/media/enhanced/{rname}"));
+            signboard_roi_name = Some(rname);
+        }
+    }
+
+    let display_instruction = if scene_text_diverted {
+        "Scene Photo Detected: Display ![Before · Original](original_image_url) and ![After · Enhanced](enhanced_image_url). Do NOT output a redundant Before/After table when metrics are identical—state concisely 'Scene Photo Detected · Original Preserved (No Destructive Filter Needed)'. If signboard_roi_image_url is present, display ![Cropped Signboard ROI](signboard_roi_image_url) right below and transcribe the Jawi + Rumi text visible on the signboard."
+    } else {
+        "Display BOTH Before and After images side-by-side using ![Before · Original](original_image_url) and ![After · Enhanced](enhanced_image_url), followed by a clean Markdown table (| Metric | Before | After |) using plain readable labels (no raw variable names)."
+    };
+
     let mut resp = json!({
         "status": "enhanced",
         "mode": if mode_clean.is_empty() { "auto" } else { &mode_clean },
+        "scene_text_preserved": scene_text_diverted,
         "upscale_engine": upscale_engine,
         "pipeline_stages": pipeline_stages,
         "scale_factor": scale_factor,
@@ -1139,11 +1163,15 @@ pub fn enhance_archival_image(
         "enhanced_image_url": enh_url,
         "before_quality": before_quality,
         "after_quality": after_quality,
-        "display_instruction": "Display BOTH Before and After images side-by-side using ![Before · Original](original_image_url) and ![After · Enhanced](enhanced_image_url), followed by a clean Markdown table (| Metric | Before | After |) using plain readable labels (no raw variable names).",
+        "display_instruction": display_instruction,
     });
     if let (Some(oname), Some(ourl), Some(obj)) = (ocr_ready_name, ocr_ready_url, resp.as_object_mut()) {
         obj.insert("ocr_ready_filename".to_string(), Value::String(oname));
         obj.insert("ocr_ready_image_url".to_string(), Value::String(ourl));
+    }
+    if let (Some(rname), Some(rurl), Some(obj)) = (signboard_roi_name, signboard_roi_url, resp.as_object_mut()) {
+        obj.insert("signboard_roi_filename".to_string(), Value::String(rname));
+        obj.insert("signboard_roi_image_url".to_string(), Value::String(rurl));
     }
     Ok(resp)
 }
@@ -1153,6 +1181,7 @@ pub fn enhance_archival_image(
 struct JawiPipelineOutput {
     visual_archival_copy: DynamicImage,
     ocr_ready_copy: DynamicImage,
+    signboard_roi_copy: Option<DynamicImage>,
     engine_label: String,
     stages: Vec<String>,
     steps: Vec<&'static str>,
@@ -1624,6 +1653,7 @@ fn run_jawi_manuscript_pipeline(cfg: &AppConfig, orig: &DynamicImage) -> JawiPip
     JawiPipelineOutput {
         visual_archival_copy: DynamicImage::ImageRgb8(visual),
         ocr_ready_copy: DynamicImage::ImageRgb8(ocr_ready),
+        signboard_roi_copy: None,
         engine_label: format!("Jawi 5-Step Pipeline ({denoise_label} + Sauvola Dual Output)"),
         stages,
         steps,
@@ -1752,6 +1782,7 @@ fn unsharp_mask_rgb(img: &RgbImage, amount: f32) -> RgbImage {
 /// Stage 1 Domain Gate (< 5 ms): Distinguishes natural outdoor/scene photos (road signs, shopfronts,
 /// monuments, people) from flat scanned archival manuscripts/parchments so manuscript illumination
 /// division & Sauvola binarization are NEVER applied to natural photos.
+#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct ImageDomainReport {
     pub is_natural_scene: bool,
@@ -1929,11 +1960,13 @@ fn run_scene_text_signage_pipeline(
     let mut visual = unsharp_mask_rgb(&rgb, 0.35);
     steps.push("gentle_global_clarity");
 
+    let mut signboard_roi_copy: Option<DynamicImage> = None;
     let ocr_ready_copy = if let Some((x0, y0, x1, y1)) = detect_signboard_roi(&rgb) {
         let cw = (x1 - x0 + 1).max(1);
         let ch = (y1 - y0 + 1).max(1);
         let roi_crop = image::imageops::crop_imm(&rgb, x0, y0, cw, ch).to_image();
         let roi_sharp = unsharp_mask_rgb(&roi_crop, 0.85);
+        signboard_roi_copy = Some(DynamicImage::ImageRgb8(roi_sharp.clone()));
         // Blend enhanced signboard ROI back into visual photo
         for dy in 0..ch {
             for dx in 0..cw {
@@ -1964,6 +1997,7 @@ fn run_scene_text_signage_pipeline(
     JawiPipelineOutput {
         visual_archival_copy: DynamicImage::ImageRgb8(visual),
         ocr_ready_copy,
+        signboard_roi_copy,
         engine_label: "Scene-Text Signage Pipeline (Domain Gate + ROI Crop + Polarity-Safe OCR)"
             .to_string(),
         stages,

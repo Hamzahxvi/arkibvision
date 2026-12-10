@@ -8547,6 +8547,40 @@
           '</tbody></table>';
         if (ul.parentNode) ul.parentNode.insertBefore(wrap, ul);
       });
+
+      // Collapse redundant Before vs After tables where every metric row is identical (Before === After)
+      md.querySelectorAll('table:not([data-a2ui-eq-checked="1"])').forEach(function (tbl) {
+        if (tbl.closest('.a2ui-jawi-card')) return;
+        tbl.setAttribute('data-a2ui-eq-checked', '1');
+        var ths = Array.prototype.slice.call(tbl.querySelectorAll('thead th')).map(function (th) {
+          return (th.textContent || '').trim().toLowerCase();
+        });
+        if (ths.length !== 3) return;
+        if (!/^(before|sebelum)\b/.test(ths[1]) || !/^(after|selepas|setelah)\b/.test(ths[2])) return;
+        var rows = Array.prototype.slice.call(tbl.querySelectorAll('tbody tr'));
+        if (!rows.length) return;
+        var allEqual = rows.every(function (tr) {
+          var tds = tr.querySelectorAll('td');
+          if (tds.length !== 3) return false;
+          var b = (tds[1].textContent || '').trim().toLowerCase().replace(/\s+/g, ' ');
+          var a = (tds[2].textContent || '').trim().toLowerCase().replace(/\s+/g, ' ');
+          return b === a;
+        });
+        if (!allEqual) return;
+        var bodyTxt = (md.textContent || '');
+        var isScene = /scene|signboard|outdoor|street|diverted|preserved/i.test(bodyTxt);
+        var badge = document.createElement('div');
+        badge.className = 'a2ui-jawi-pill is-ok';
+        badge.style.margin = '8px 0';
+        badge.textContent = isScene
+          ? 'Scene Photo Detected · Original Preserved (No Destructive Filter Needed)'
+          : 'Original Quality Preserved · No Destructive Filter Needed';
+        var hideTarget = tbl.parentElement && tbl.parentElement.classList.contains('a2ui-cmp-table-wrap')
+          ? tbl.parentElement
+          : tbl;
+        hideTarget.style.display = 'none';
+        if (hideTarget.parentNode) hideTarget.parentNode.insertBefore(badge, hideTarget);
+      });
     });
   }
 
@@ -9125,7 +9159,7 @@
       } else if (tInfo.flowState && tInfo.flowState.info && tInfo.flowState.info.duration) {
         rightLabel = tInfo.flowState.info.duration;
       } else {
-        rightLabel = 'Completed';
+        rightLabel = '';
       }
 
       var isCollapsed = !!(tInfo.flowState && tInfo.flowState.collapsed);
@@ -9177,22 +9211,28 @@
         var cleanName = '';
         try { cleanName = decodeURIComponent(src.split('?')[0].split('/').pop() || ''); } catch (_) {}
         var isBeforeImg = /_before_/i.test(src);
-        var isEnh = !isBeforeImg && /enhanced|conservation/i.test(src);
+        // Skip the user's own untouched Before/Original file from download clutter
+        if (isBeforeImg) return;
+        var isSignRoi = /_signboard_roi_/i.test(src);
+        var isOcrReady = /_ocr_ready_/i.test(src);
+        var isEnh = !isSignRoi && !isOcrReady && /enhanced|conservation/i.test(src);
         var prettyBase = cleanName
           .replace(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}__+/i, '')
           .replace(/^clipboard_\d+_/i, '')
-          .replace(/_(enhanced|before)_[0-9a-f]{4,12}/gi, '')
+          .replace(/_(enhanced|before|signboard_roi|ocr_ready)_[0-9a-f]{4,12}/gi, '')
           .replace(/\.[a-z0-9]{2,5}$/i, '')
           .replace(/[_\-]+/g, ' ')
           .trim();
         var isGenericBase = !prettyBase || /^(image|img|photo|upload|file|clipboard|scan|temp|output|\d+)$/i.test(prettyBase);
         items.push({
           url: src,
-          name: isBeforeImg
-            ? (isGenericBase ? 'Before · Original Archival Image' : ('Before · ' + prettyBase))
-            : isEnh
-              ? (isGenericBase ? 'After · Enhanced Archival Image' : ('After · ' + prettyBase))
-              : (img.alt && !/enhanced archival image/i.test(img.alt) ? img.alt : (isGenericBase ? 'Archival Image' : prettyBase)),
+          name: isSignRoi
+            ? 'Cropped Signboard ROI'
+            : isOcrReady
+              ? 'OCR-Ready Inverted Crop'
+              : isEnh
+                ? (isGenericBase ? 'After · Enhanced Archival Image' : ('After · ' + prettyBase))
+                : (img.alt && !/enhanced archival image/i.test(img.alt) ? img.alt : (isGenericBase ? 'Archival Image' : prettyBase)),
           ext: (cleanName.split('.').pop() || 'PNG').toUpperCase().slice(0, 4),
           isImage: true
         });
@@ -9234,7 +9274,7 @@
           '<span class="a2ui-file-type">' + escHtml(it.ext) + '</span>' +
           '</div>' +
           '<div class="a2ui-file-actions">' +
-          (it.isImage || it.ext === 'PDF'
+          (!it.isImage && it.ext === 'PDF'
             ? '<button type="button" class="a2ui-file-btn" data-a2ui-prev="' + idx + '">' + EYE_SM_SVG + '<span>Preview</span></button>'
             : '') +
           '<a class="a2ui-file-btn" href="' + escHtml(it.url) + '" download target="_blank" rel="noopener">' + DL_SM_SVG + '<span>Download</span></a>' +
