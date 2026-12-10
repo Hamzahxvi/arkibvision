@@ -6,7 +6,7 @@
 //! 3. Indonesian Leakage Detection Gate (High-Precision Lexicon Scanner + optional FastText `lid.176.bin`)
 //! 4. Automated Rewrite / Flagging (Tier A deterministic auto-substitution + Tier B sentence-only LLM rewrite)
 
-use crate::config::AppConfig;
+use crate::config::{AppConfig, OLLAMA_UNIFORM_NUM_CTX};
 use reqwest::Client;
 use serde_json::{Value, json};
 use std::path::PathBuf;
@@ -57,6 +57,9 @@ const DBP_GLOSSARY: &[(&str, &str)] = &[
     ("photo", "gambar"),
     ("photograph", "gambar"),
     ("digital", "digital"),
+    ("electricity", "elektrik"),
+    ("vehicle", "kenderaan"),
+    ("account", "akaun"),
     ("legal basis", "asas perundangan"),
     ("challenge", "cabaran"),
 ];
@@ -65,8 +68,14 @@ const DBP_GLOSSARY: &[(&str, &str)] = &[
 /// Note: `anda` is intentionally NOT blacklisted because it is standard formal BM (DBP).
 const ID_TO_MY_UNAMBIGUOUS: &[(&str, &str)] = &[
     ("rumah sakit", "hospital"),
+    ("tim dukungan", "pasukan sokongan"),
+    ("siap membantu", "sedia membantu"),
+    ("siap untuk membantu", "sedia untuk membantu"),
     ("dasar hukum", "asas perundangan"),
     ("situs web", "laman web"),
+    ("listrik", "elektrik"),
+    ("mobil", "kereta"),
+    ("akun", "akaun"),
     ("arsip", "arkib"),
     ("kearsipan", "kearkiban"),
     ("konservasi", "pemuliharaan"),
@@ -284,7 +293,11 @@ async fn call_translation_llm(
         "stream": false,
         "think": false,
         "keep_alive": "30m",
-        "options": { "temperature": 0.1, "num_predict": 1024 },
+        "options": {
+            "temperature": 0.1,
+            "num_predict": 1024,
+            "num_ctx": OLLAMA_UNIFORM_NUM_CTX
+        },
         "messages": [
             { "role": "system", "content": system_prompt },
             { "role": "user", "content": user_prompt }
@@ -293,11 +306,16 @@ async fn call_translation_llm(
 
     let resp = http
         .post(&url)
-        .timeout(Duration::from_secs(90))
+        .timeout(Duration::from_secs(120))
         .json(&body)
         .send()
         .await
         .map_err(|e| format!("Translation model request failed: {e}"))?;
+    if !resp.status().is_success() {
+        let code = resp.status();
+        let err_txt = resp.text().await.unwrap_or_default();
+        return Err(format!("Translation model HTTP {code}: {err_txt}"));
+    }
     let data = resp
         .json::<Value>()
         .await
@@ -459,6 +477,7 @@ pub async fn run_dbp_translation_pipeline(
         "fasttext_id_score": fasttext_id_score,
         "llm_rewritten": llm_rewritten,
         "pipeline_stages": stages,
+        "display_instruction": "Present translated_text verbatim as the final Standard Bahasa Melayu (DBP) translation, followed by a brief 1-line summary of the DBP glossary locks and filtered Indonesian terms."
     })
 }
 
