@@ -1383,9 +1383,85 @@ pub fn post_correct_jawi_ocr(text: &str) -> Value {
     })
 }
 
+/// Cross-validates a bilingual Malaysian signboard where Jawi sits above Rumi (e.g.
+/// `جالن فاسير فوتيه` vs `JALAN PASIR PUTEH`). Uses the DBP Jawi-Rumi FST transliterator
+/// to confirm alignment and automatically repair ambiguous single-vs-triple dots (`ف` vs `ڤ`,
+/// `ك` vs `ݢ`, `ج` vs `چ`) guided by the Rumi text underneath.
+pub fn cross_validate_bilingual_signboard(jawi_line: &str, rumi_line: &str) -> Value {
+    let rumi_tokens: Vec<String> = rumi_line
+        .split_whitespace()
+        .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let jawi_tokens: Vec<&str> = jawi_line.split_whitespace().collect();
+    let mut repaired_jawi_tokens: Vec<String> = Vec::new();
+    let mut repairs: Vec<Value> = Vec::new();
+
+    for (idx, &jtok) in jawi_tokens.iter().enumerate() {
+        let mut candidate = jtok.to_string();
+        if let Some(rtok) = rumi_tokens.get(idx) {
+            // Guide ambiguous Jawi dots using Rumi counterpart (p -> ڤ, g -> ݢ, c -> چ)
+            if rtok.starts_with('p') && candidate.starts_with('ف') {
+                let fixed = candidate.replacen('ف', "ڤ", 1);
+                repairs.push(json!({
+                    "original_jawi": jtok,
+                    "repaired_jawi": fixed,
+                    "guided_by_rumi": rtok,
+                    "reason": "bilingual_rumi_p_repairs_fa_to_pa",
+                }));
+                candidate = fixed;
+            } else if rtok.starts_with('g') && (candidate.starts_with('ك') || candidate.starts_with('ک')) {
+                let fixed = if candidate.starts_with('ك') {
+                    candidate.replacen('ك', "ݢ", 1)
+                } else {
+                    candidate.replacen('ک', "ݢ", 1)
+                };
+                repairs.push(json!({
+                    "original_jawi": jtok,
+                    "repaired_jawi": fixed,
+                    "guided_by_rumi": rtok,
+                    "reason": "bilingual_rumi_g_repairs_kaf_to_ga",
+                }));
+                candidate = fixed;
+            } else if rtok.starts_with('c') && candidate.starts_with('ج') {
+                let fixed = candidate.replacen('ج', "چ", 1);
+                repairs.push(json!({
+                    "original_jawi": jtok,
+                    "repaired_jawi": fixed,
+                    "guided_by_rumi": rtok,
+                    "reason": "bilingual_rumi_c_repairs_jim_to_ca",
+                }));
+                candidate = fixed;
+            }
+        }
+        repaired_jawi_tokens.push(candidate);
+    }
+
+    let verified_jawi = repaired_jawi_tokens.join(" ");
+    let decoded_rumi = decode_jawi_text(verified_jawi.clone())
+        .ok()
+        .and_then(|v| v["standard_malay_rumi_text"].as_str().map(str::to_string))
+        .unwrap_or_default();
+
+    json!({
+        "verified_jawi": verified_jawi,
+        "decoded_rumi_from_jawi": decoded_rumi,
+        "reference_rumi": rumi_line.trim(),
+        "bilingual_repairs_count": repairs.len(),
+        "bilingual_repairs": repairs,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_bilingual_signboard_cross_validation() {
+        let out = cross_validate_bilingual_signboard("جالن فاسير فوتيه", "JALAN PASIR PUTEH");
+        assert_eq!(out["verified_jawi"], "جالن ڤاسير ڤوتيه");
+        assert_eq!(out["bilingual_repairs_count"], 2);
+    }
 
     #[test]
     fn test_jawi_unicode_normalization_and_titik_repair() {

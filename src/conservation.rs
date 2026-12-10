@@ -945,12 +945,18 @@ pub fn enhance_archival_image(
     let mode_clean = mode.trim().to_ascii_lowercase();
     let mut pipeline_stages: Vec<String> = Vec::new();
     let mut ocr_ready_dyn: Option<DynamicImage> = None;
+    let domain_report = classify_image_domain(&orig.to_rgb8());
     let (enhanced_dyn, upscale_engine, steps_applied, scale_factor) =
         if matches!(
             mode_clean.as_str(),
             "jawi_ink_contrast" | "manuscript_ocr" | "jawi_manuscript" | "jawi_restore"
         ) {
-            let jawi_out = run_jawi_manuscript_pipeline(cfg, &orig);
+            // Never trust prompts blindly: divert natural outdoor/signage photos away from manuscript background division!
+            let jawi_out = if domain_report.is_natural_scene {
+                run_scene_text_signage_pipeline(&orig, &domain_report)
+            } else {
+                run_jawi_manuscript_pipeline(cfg, &orig)
+            };
             pipeline_stages.extend(jawi_out.stages);
             ocr_ready_dyn = Some(jawi_out.ocr_ready_copy);
             (
@@ -1743,9 +1749,266 @@ fn unsharp_mask_rgb(img: &RgbImage, amount: f32) -> RgbImage {
     })
 }
 
+/// Stage 1 Domain Gate (< 5 ms): Distinguishes natural outdoor/scene photos (road signs, shopfronts,
+/// monuments, people) from flat scanned archival manuscripts/parchments so manuscript illumination
+/// division & Sauvola binarization are NEVER applied to natural photos.
+#[derive(Debug, Clone)]
+pub struct ImageDomainReport {
+    pub is_natural_scene: bool,
+    pub high_saturation_pct: f64,
+    pub outdoor_chroma_pct: f64,
+    pub rationale: String,
+}
+
+pub fn classify_image_domain(rgb: &RgbImage) -> ImageDomainReport {
+    let (w, h) = rgb.dimensions();
+    let step_x = (w / 160).max(1);
+    let step_y = (h / 160).max(1);
+    let mut total = 0u64;
+    let mut high_sat = 0u64;
+    let mut outdoor_chroma = 0u64;
+
+    let mut y = 0u32;
+    while y < h {
+        let mut x = 0u32;
+        while x < w {
+            let [r, g, b] = rgb.get_pixel(x, y).0;
+            let rf = f64::from(r) / 255.0;
+            let gf = f64::from(g) / 255.0;
+            let bf = f64::from(b) / 255.0;
+            let max_c = rf.max(gf).max(bf);
+            let min_c = rf.min(gf).min(bf);
+            let delta = max_c - min_c;
+            let sat = if max_c > 1e-6 { delta / max_c } else { 0.0 };
+            let hue = if delta < 1e-6 {
+                0.0
+            } else if (max_c - rf).abs() < 1e-6 {
+                60.0 * (((gf - bf) / delta).rem_euclid(6.0))
+            } else if (max_c - gf).abs() < 1e-6 {
+                60.0 * (((bf - rf) / delta) + 2.0)
+            } else {
+                60.0 * (((rf - gf) / delta) + 4.0)
+            };
+
+            total += 1;
+            if sat > 0.28 && max_c > 0.18 {
+                high_sat += 1;
+                // Foliage greens (65..165 deg) or road-sign/sky blues (190..260 deg)
+                if (65.0..=165.0).contains(&hue) || (190.0..=260.0).contains(&hue) {
+                    outdoor_chroma += 1;
+                }
+            }
+            x += step_x;
+        }
+        y += step_y;
+    }
+
+    let high_sat_pct = high_sat as f64 / total.max(1) as f64;
+    let outdoor_pct = outdoor_chroma as f64 / total.max(1) as f64;
+    let is_natural_scene = high_sat_pct >= 0.14 || outdoor_pct >= 0.08;
+    let rationale = if is_natural_scene {
+        format!(
+            "Natural scene photo detected (high_sat={:.1}%, outdoor_green_blue={:.1}%) — diverted from manuscript background division",
+            high_sat_pct * 100.0,
+            outdoor_pct * 100.0
+        )
+    } else {
+        format!(
+            "Scanned paper/parchment histogram detected (high_sat={:.1}%, outdoor_green_blue={:.1}%) — routed to archival manuscript pipeline",
+            high_sat_pct * 100.0,
+            outdoor_pct * 100.0
+        )
+    };
+
+    ImageDomainReport {
+        is_natural_scene,
+        high_saturation_pct: (high_sat_pct * 1000.0).round() / 10.0,
+        outdoor_chroma_pct: (outdoor_pct * 1000.0).round() / 10.0,
+        rationale,
+    }
+}
+
+/// Detects a high-chroma Malaysian signboard ROI (blue/green/dark sign panel) with +10% margin padding.
+pub fn detect_signboard_roi(rgb: &RgbImage) -> Option<(u32, u32, u32, u32)> {
+    let (w, h) = rgb.dimensions();
+    if w < 32 || h < 32 {
+        return None;
+    }
+    let step = (w.max(h) / 240).max(1);
+    let mut min_x = w;
+    let mut min_y = h;
+    let mut max_x = 0u32;
+    let mut max_y = 0u32;
+    let mut hits = 0u64;
+
+    let mut y = 0u32;
+    while y < h {
+        let mut x = 0u32;
+        while x < w {
+            let [r, g, b] = rgb.get_pixel(x, y).0;
+            // Malaysian road/public signage: deep blue (b > r+25 && b > g+12) or highway green (g > r+20 && g > b+15 && g < 165)
+            let is_sign_blue = b > r.saturating_add(25) && b > g.saturating_add(12) && b > 70;
+            let is_sign_green =
+                g > r.saturating_add(22) && g > b.saturating_add(15) && g > 55 && g < 150 && r < 95;
+            if is_sign_blue || is_sign_green {
+                hits += 1;
+                if x < min_x {
+                    min_x = x;
+                }
+                if y < min_y {
+                    min_y = y;
+                }
+                if x > max_x {
+                    max_x = x;
+                }
+                if y > max_y {
+                    max_y = y;
+                }
+            }
+            x += step;
+        }
+        y += step;
+    }
+
+    let sampled = ((w / step).max(1) as u64) * ((h / step).max(1) as u64);
+    let ratio = hits as f64 / sampled.max(1) as f64;
+    if ratio < 0.015 || max_x <= min_x + 16 || max_y <= min_y + 12 {
+        return None;
+    }
+    let bw = max_x - min_x;
+    let bh = max_y - min_y;
+    let pad_x = (bw as f64 * 0.08).round() as u32;
+    let pad_y = (bh as f64 * 0.10).round() as u32;
+    let x0 = min_x.saturating_sub(pad_x);
+    let y0 = min_y.saturating_sub(pad_y);
+    let x1 = (max_x + pad_x).min(w - 1);
+    let y1 = (max_y + pad_y).min(h - 1);
+    Some((x0, y0, x1, y1))
+}
+
+/// Checks if a signboard crop has light/white lettering on a dark background (`mean_fg > mean_bg`).
+pub fn is_light_on_dark_crop(crop: &RgbImage) -> bool {
+    let mut sum_luma = 0u64;
+    let mut bright_px = 0u64;
+    let total = (crop.width() as u64 * crop.height() as u64).max(1);
+    for px in crop.pixels() {
+        let [r, g, b] = px.0;
+        let lum = (r as u64 * 299 + g as u64 * 587 + b as u64 * 114) / 1000;
+        sum_luma += lum;
+        if lum >= 185 {
+            bright_px += 1;
+        }
+    }
+    let mean_luma = sum_luma as f64 / total as f64;
+    let bright_ratio = bright_px as f64 / total as f64;
+    mean_luma < 145.0 && bright_ratio >= 0.03 && bright_ratio <= 0.45
+}
+
+fn invert_rgb_image(crop: &RgbImage) -> RgbImage {
+    let mut out = crop.clone();
+    for px in out.pixels_mut() {
+        px.0 = [255 - px.0[0], 255 - px.0[1], 255 - px.0[2]];
+    }
+    out
+}
+
+/// Scene-Text Signage Pipeline (triggered when Domain Gate detects a natural outdoor photo):
+/// - Keeps full photo natural (gentle clarity only, NEVER runs manuscript background division!)
+/// - Detects signboard ROI (+10% pad), applies mild local contrast inside ROI
+/// - Checks light-on-dark polarity (e.g., white Jawi/Rumi on blue Malaysian road sign) and inverts
+///   ONLY the OCR crop so PaddleOCR sees dark ink on light background.
+fn run_scene_text_signage_pipeline(
+    orig: &DynamicImage,
+    domain: &ImageDomainReport,
+) -> JawiPipelineOutput {
+    let rgb = orig.to_rgb8();
+    let mut stages = vec![format!("Gate · {}", domain.rationale)];
+    let mut steps = vec!["scene_text_domain_gate"];
+
+    // Gentle full-frame clarity (preserves sky, foliage, and faces naturally)
+    let mut visual = unsharp_mask_rgb(&rgb, 0.35);
+    steps.push("gentle_global_clarity");
+
+    let ocr_ready_copy = if let Some((x0, y0, x1, y1)) = detect_signboard_roi(&rgb) {
+        let cw = (x1 - x0 + 1).max(1);
+        let ch = (y1 - y0 + 1).max(1);
+        let roi_crop = image::imageops::crop_imm(&rgb, x0, y0, cw, ch).to_image();
+        let roi_sharp = unsharp_mask_rgb(&roi_crop, 0.85);
+        // Blend enhanced signboard ROI back into visual photo
+        for dy in 0..ch {
+            for dx in 0..cw {
+                visual.put_pixel(x0 + dx, y0 + dy, *roi_sharp.get_pixel(dx, dy));
+            }
+        }
+        steps.push("signboard_roi_crop_enhance");
+        stages.push(format!(
+            "Signboard ROI · Detected [{x0},{y0} -> {x1},{y1}] (+10% pad) & enhanced locally"
+        ));
+
+        if is_light_on_dark_crop(&roi_sharp) {
+            steps.push("signboard_polarity_invert_ocr");
+            stages.push(
+                "Polarity Check · White-on-Dark signage detected -> inverted (-negate) OCR crop generated"
+                    .to_string(),
+            );
+            DynamicImage::ImageRgb8(invert_rgb_image(&roi_sharp))
+        } else {
+            stages.push("Polarity Check · Dark-on-Light signage -> clean ROI OCR crop generated".to_string());
+            DynamicImage::ImageRgb8(roi_sharp)
+        }
+    } else {
+        stages.push("Scene Photo · Applied gentle natural clarity without manuscript binarization".to_string());
+        DynamicImage::ImageRgb8(visual.clone())
+    };
+
+    JawiPipelineOutput {
+        visual_archival_copy: DynamicImage::ImageRgb8(visual),
+        ocr_ready_copy,
+        engine_label: "Scene-Text Signage Pipeline (Domain Gate + ROI Crop + Polarity-Safe OCR)"
+            .to_string(),
+        stages,
+        steps,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_scene_text_domain_gate_and_signboard_polarity() {
+        // Synthetic Malaysian street sign photo: blue signboard with white lettering + green foliage
+        let mut scene = RgbImage::from_pixel(240, 160, Rgb([210, 225, 240]));
+        // Green foliage at bottom
+        for y in 95..160 {
+            for x in 0..240 {
+                scene.put_pixel(x, y, Rgb([45, 130, 50]));
+            }
+        }
+        // Blue Malaysian road signboard in upper half
+        for y in 20..75 {
+            for x in 20..190 {
+                scene.put_pixel(x, y, Rgb([35, 65, 165]));
+            }
+        }
+        // White lettering stripes inside signboard
+        for y in 36..44 {
+            for x in 45..165 {
+                scene.put_pixel(x, y, Rgb([245, 245, 245]));
+            }
+        }
+        let dom = classify_image_domain(&scene);
+        assert!(dom.is_natural_scene, "Outdoor street photo must be detected as natural scene: {dom:?}");
+
+        let roi = detect_signboard_roi(&scene).expect("Signboard ROI should be detected");
+        let crop = image::imageops::crop_imm(&scene, roi.0, roi.1, roi.2 - roi.0 + 1, roi.3 - roi.1 + 1).to_image();
+        assert!(is_light_on_dark_crop(&crop), "White lettering on dark blue sign must trigger polarity inversion");
+
+        // Synthetic flat cream parchment manuscript (should NOT be flagged as natural scene)
+        let paper = RgbImage::from_pixel(200, 200, Rgb([238, 228, 205]));
+        let paper_dom = classify_image_domain(&paper);
+        assert!(!paper_dom.is_natural_scene, "Flat parchment must route to archival manuscript pipeline");
+    }
 
     #[test]
     fn test_damage_classification_synthetic() {

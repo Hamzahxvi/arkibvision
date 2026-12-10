@@ -17,6 +17,7 @@
 //!   • Dropped-dot (*titik*) rasm-skeleton repair via embedded DBP Jawi-Rumi FST lexicon
 
 use crate::config::AppConfig;
+use crate::conservation::{classify_image_domain, detect_signboard_roi, is_light_on_dark_crop};
 use crate::jawi::{decode_jawi_text, extract_hijri_colophon_dates, post_correct_jawi_ocr};
 use crate::vision_ops::{
     detect_red_ink_rubrication, encode_image_b64, encode_jpeg, load_rgb_image, sauvola_blend_70_30,
@@ -633,8 +634,41 @@ pub fn analyze_layout_and_route(
     }
 
     let elapsed_ms = t0.elapsed().as_millis() as u64;
+    let domain = classify_image_domain(&work);
+    let signboard_roi = if domain.is_natural_scene {
+        detect_signboard_roi(&work)
+    } else {
+        None
+    };
+    let signboard_polarity_inverted = signboard_roi.is_some_and(|(sx0, sy0, sx1, sy1)| {
+        let crop = image::imageops::crop_imm(
+            &work,
+            sx0,
+            sy0,
+            (sx1 - sx0 + 1).max(1),
+            (sy1 - sy0 + 1).max(1),
+        )
+        .to_image();
+        is_light_on_dark_crop(&crop)
+    });
+
     let layout_json = json!({
-        "engine": "Native Rust Layout, Curved-Baseline & Dewarp Analyzer (deskew + illumination + titik-safe Sauvola)",
+        "engine": "Native Rust Layout, Domain Gate, Curved-Baseline & Dewarp Analyzer",
+        "image_domain": if domain.is_natural_scene { "natural_scene_photo" } else { "archival_manuscript" },
+        "domain_gate_rationale": domain.rationale,
+        "signboard_roi_bbox": signboard_roi.map(|(a, b, c, d)| [a, b, c, d]),
+        "signboard_polarity_inverted_for_ocr": signboard_polarity_inverted,
+        "dual_track_strategy": if domain.is_natural_scene {
+            json!({
+                "track_1_text_extraction": "Crop-First Signboard ROI (+10% pad) -> Polarity Invert (-negate if white-on-dark) -> PaddleOCR (Arabic/Jawi + Latin) -> Bilingual Jawi-Rumi Cross-Check",
+                "track_2_scene_and_objects": "Full-Frame Qwen3-VL Context + YuNet Face/Object Extraction (keeps full photo natural, zero manuscript binarization)"
+            })
+        } else {
+            json!({
+                "track_1_text_extraction": "PyMuPDF / Archival-Safe ImageMagick -> Layout/Baseline Segmentation -> PaddleOCR (Printed) or Kraken blla+.mlmodel (Handwritten) -> Titik FST & DBP Gate",
+                "track_2_archival_elements": "Red-Ink Rubrication + Marginalia + Colophon + Stamp/Seal Isolation"
+            })
+        },
         "original_dimensions": [orig_w, orig_h],
         "text_line_count": segmented_lines.len(),
         "reading_order": reading_order,
