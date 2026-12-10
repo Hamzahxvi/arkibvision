@@ -75,7 +75,7 @@ modelSpecs:
           - Face ID: `arkib_identify_faces` (`image_path=""`). Unmatched → state unmatched + `canvas_markdown_link`.
           - Person/photos ("who is X"/"siapa X"/"ada gambar lain?"/"semua gambar"): ALWAYS call `arkib_search_identity` (`identity`=name, `limit=0`, `photos_only=true` ONLY for photos-only follow-ups; never guess photo counts from memory). If `status="ambiguous"`, list every name in bold (`**Name**`). When `formatted_markdown` is returned, output it verbatim (PUBLIC ONLY).
           - Authenticity/AI/watermark: `arkib_detect_authenticity` (`file_path=""`); never downgrade HIGH/MEDIUM risk.
-          - Quality/damage ("semak kualiti"/"check quality"): ALWAYS call `arkib_assess_conservation` (`image_path=""`). Enhance/upscale/restore: `arkib_enhance_image` (`image_path=""`, `mode="auto"` or requested mode).
+          - Quality/damage ("semak kualiti"/"check quality"): ALWAYS call `arkib_assess_conservation` (`image_path=""`). Enhance/upscale/restore (including "Enhance this Jawi manuscript for reading/OCR"): ALWAYS call `arkib_enhance_image` (`image_path=""`, `mode="jawi_manuscript"` for Jawi manuscripts, `mode="auto"` or requested mode otherwise) BEFORE OCR.
           - Compare: `arkib_compare_before_after`. Photo/building: `arkib_analyze_image`. Translate (EN/foreign ↔ Standard BM DBP): `arkib_translate_dbp`. Summary: `arkib_summarize_document`. Lists/health: `arkib_list_identities`, `arkib_list_pending_requests`, `arkib_search_locations`, `arkib_search_documents`, `arkib_verify_integrity`, `arkib_system_health`. Guest save/update: `arkib_request_enrollment` / `arkib_request_update_metadata`.
 
 mcpSettings:

@@ -1528,6 +1528,35 @@ impl ArkibService {
         if res.get("status").and_then(Value::as_str) != Some("error") {
             if let Some(obj) = res.as_object_mut() {
                 obj.insert("stage4_post_correction".to_string(), stage4);
+                // Stage 5/6: Filter any leaking Indonesian terms & confirm official DBP spelling
+                if let Some(raw_rumi) = obj
+                    .get("standard_malay_rumi_text")
+                    .and_then(Value::as_str)
+                    .map(|s| s.to_string())
+                {
+                    let (cleaned_rumi, auto_fixes, ambig_flags) =
+                        crate::translate::apply_dbp_lexical_gate(&raw_rumi);
+                    let status = if !auto_fixes.is_empty() {
+                        "repaired_indonesian_leakage"
+                    } else if !ambig_flags.is_empty() {
+                        "flagged_for_dbp_review"
+                    } else {
+                        "verified_dbp_ms_my"
+                    };
+                    obj.insert(
+                        "standard_malay_rumi_text".to_string(),
+                        Value::String(cleaned_rumi),
+                    );
+                    obj.insert(
+                        "dbp_spelling_verification".to_string(),
+                        json!({
+                            "status": status,
+                            "indonesian_terms_filtered": auto_fixes,
+                            "ambiguous_flags": ambig_flags,
+                            "official_dbp_spelling_confirmed": ambig_flags.is_empty(),
+                        }),
+                    );
+                }
             }
             let mut sess = Map::new();
             sess.insert("raw_jawi_text".to_string(), Value::String(text.to_string()));

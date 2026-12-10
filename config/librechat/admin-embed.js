@@ -6720,23 +6720,26 @@
       breadcrumb: ['Archive', 'Manuscripts & OCR', 'Jawi Transliteration'],
       steps: [
         'Reading original Jawi script text',
-        'Normalizing Arabic and Jawi letterforms',
+        'Normalizing Arabic and Jawi letterforms (repairing dropped titik)',
         'Matching terms against Dewan Bahasa dan Pustaka lexicon',
         'Transliterating Jawi into Standard Bahasa Malaysia (Rumi)',
+        'Filtering leaking Indonesian terms (Lexicon / FastText)',
+        'Confirming official Dewan Bahasa dan Pustaka (DBP) spelling accuracy',
         'Converting Hijri colophon dates to Masihi calendar'
       ],
-      done: 'Jawi transcription and Rumi translation ready',
+      done: 'Jawi transcription and DBP-verified Rumi ready',
       failed: 'Unable to decode Jawi text'
     },
     arkib_ocr_document: {
       breadcrumb: ['Archive', 'Manuscripts & OCR', 'Document Transcription'],
       steps: [
-        'Inspecting uploaded document scan',
-        'Extracting original text and script layout',
-        'Preserving Jawi script and decoding into Standard Bahasa Malaysia',
+        'Inspecting uploaded document scan & layout regions',
+        'Routing script modality (Printed Rumi / Printed Jawi / Handwritten)',
+        'Extracting original text with titik-safe binarization',
+        'Filtering leaking Indonesian terms & confirming official DBP spelling',
         'Identifying key dates, names, and archival topics'
       ],
-      done: 'Document transcription and metadata ready',
+      done: 'Document transcription and DBP-verified metadata ready',
       failed: 'Unable to read uploaded document'
     },
     arkib_decode_ancient_script: {
