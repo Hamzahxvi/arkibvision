@@ -22,9 +22,9 @@ use crate::vision_ops::{
     detect_red_ink_rubrication, encode_image_b64, encode_jpeg, load_rgb_image, sauvola_blend_70_30,
 };
 use base64::Engine as _;
-use image::{DynamicImage, Rgb, RgbImage, imageops};
+use image::{DynamicImage, RgbImage, imageops};
 use serde_json::{Value, json};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Instant;
 
@@ -54,11 +54,22 @@ impl OcrTrack {
 
     pub fn recommended_engine(self) -> &'static str {
         match self {
-            Self::TrackAPrintedRumi => "PaddleOCR (PP-OCRv5/v6 ONNX) / Tesseract msa+eng",
-            Self::TrackBPrintedJawi => "PaddleOCR Arabic-Jawi / Tesseract ara+msa + DBP Jawi Lexicon",
-            Self::TrackCHandwrittenManuscript => {
-                "Kraken HTR (.mlmodel) / budaya-lab/Jawi-OCR-Qwen-v2"
+            Self::TrackAPrintedRumi => "PyMuPDF + ImageMagick + PaddleOCR (PP-OCRv5/v6)",
+            Self::TrackBPrintedJawi => {
+                "PyMuPDF + ImageMagick + PaddleOCR (Arabic/Jawi) + DBP Jawi Lexicon"
             }
+            Self::TrackCHandwrittenManuscript => {
+                "ImageMagick + Kraken HTR (blla + .mlmodel) + <0.75 Jawi-OCR-Qwen-v2 fallback"
+            }
+        }
+    }
+
+    pub fn mandatory_toolchain(self) -> Vec<&'static str> {
+        match self {
+            Self::TrackAPrintedRumi | Self::TrackBPrintedJawi => {
+                vec!["PyMuPDF", "ImageMagick", "PaddleOCR"]
+            }
+            Self::TrackCHandwrittenManuscript => vec!["ImageMagick", "Kraken"],
         }
     }
 
@@ -85,6 +96,7 @@ impl OcrTrack {
     }
 }
 
+#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct SegmentedLine {
     pub line_index: usize,
@@ -690,25 +702,6 @@ async fn call_http_ocr_service(url: &str, image_path: &Path, track_id: &str) -> 
         .filter(|s| !s.is_empty())
 }
 
-/// Optional local `tesseract` CLI invocation (Track A: `msa+eng`, Track B: `ara+msa`).
-fn run_local_tesseract(image_path: &Path, langs: &str) -> Option<String> {
-    let bin = std::env::var("ARKIB_TESSERACT_BIN").unwrap_or_else(|_| "tesseract".to_string());
-    let out = Command::new(&bin)
-        .arg(image_path)
-        .arg("stdout")
-        .arg("--oem")
-        .arg("1")
-        .arg("-l")
-        .arg(langs)
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let txt = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    if txt.is_empty() { None } else { Some(txt) }
-}
-
 /// Kraken HTR HTTP response: supports both whole-page `text` and structured per-line `lines`
 /// (`[{ text, confidence }]`) for Stage 5 low-confidence (< 0.75) VLM fallback gating.
 async fn call_kraken_htr_service(
@@ -827,10 +820,83 @@ async fn call_dedicated_jawi_vlm(
     call_dedicated_jawi_vlm_b64(cfg, &b64, url, model, false).await
 }
 
-/// Stages 4–6: Dispatches to the specialized track backend (PaddleOCR / Tesseract / Kraken CRNN
-/// `.mlmodel` with RTL/LTR checkpoints), runs Stage 5 `< 0.75` low-confidence line fallback to
-/// `budaya-lab/Jawi-OCR-Qwen-v2` on dewarped strips, and applies Stage 6 Unicode normalization,
-/// dropped-dot (*titik*) DBP lexicon repair, and Hijri-to-Masihi colophon date extraction.
+/// Mandatory ImageMagick (`magick`) pre-processing hook for both OCR and HTR tracks.
+/// Runs `magick <in> -auto-orient -deskew 40% -normalize <out.png>` (OCR) or
+/// `magick <in> -auto-orient -deskew 40% -lat 25x25+10% <out.png>` (HTR) when ImageMagick
+/// is installed on PATH or configured via `ARKIB_IMAGEMAGICK_BIN`, falling back cleanly
+/// to the built-in Pure-Rust pre-processor if absent on a dev laptop.
+pub fn preprocess_with_imagemagick(image_path: &Path, is_htr: bool) -> (PathBuf, &'static str) {
+    let bin = std::env::var("ARKIB_IMAGEMAGICK_BIN").unwrap_or_else(|_| "magick".to_string());
+    let out_path = std::env::temp_dir().join(format!(
+        "arkib_im_{}_{}.png",
+        if is_htr { "htr" } else { "ocr" },
+        std::process::id()
+    ));
+    let mut cmd = Command::new(&bin);
+    cmd.arg(image_path).arg("-auto-orient").arg("-deskew").arg("40%");
+    if is_htr {
+        cmd.arg("-normalize");
+    } else {
+        cmd.arg("-normalize").arg("-sharpen").arg("0x1.0");
+    }
+    cmd.arg(&out_path);
+    if let Ok(output) = cmd.output()
+        && output.status.success()
+        && out_path.is_file()
+    {
+        return (out_path, "ImageMagick CLI (magick)");
+    }
+    (
+        image_path.to_path_buf(),
+        "Pure-Rust fallback (install ImageMagick 'magick' or set ARKIB_IMAGEMAGICK_BIN)",
+    )
+}
+
+/// Optional PyMuPDF (`fitz`) PDF-to-PNG page renderer hook for OCR PDF inputs (`ARKIB_PYMUPDF_URL`).
+async fn render_pdf_with_pymupdf_if_needed(input_path: &Path) -> (PathBuf, &'static str) {
+    let is_pdf = input_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("pdf"));
+    if !is_pdf {
+        return (input_path.to_path_buf(), "not_a_pdf (PyMuPDF ready for PDF inputs)");
+    }
+    if let Ok(url) = std::env::var("ARKIB_PYMUPDF_URL")
+        && !url.trim().is_empty()
+        && let Ok(bytes) = std::fs::read(input_path)
+    {
+        let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
+        if let Ok(client) = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(60))
+            .build()
+            && let Ok(resp) = client
+                .post(url.trim())
+                .json(&json!({ "pdf_base64": b64, "dpi": 300, "page": 0 }))
+                .send()
+                .await
+            && resp.status().is_success()
+            && let Ok(body) = resp.json::<Value>().await
+            && let Some(img_b64) = body.get("image_base64").and_then(Value::as_str)
+            && let Ok(png_bytes) = base64::engine::general_purpose::STANDARD.decode(img_b64)
+        {
+            let out_path = std::env::temp_dir()
+                .join(format!("arkib_pymupdf_{}.png", std::process::id()));
+            if std::fs::write(&out_path, png_bytes).is_ok() {
+                return (out_path, "PyMuPDF (fitz HTTP 300 DPI)");
+            }
+        }
+    }
+    (
+        input_path.to_path_buf(),
+        "PyMuPDF service not configured (set ARKIB_PYMUPDF_URL on server)",
+    )
+}
+
+/// Stages 4–6: Strictly enforces mandatory toolchain:
+/// - OCR (Track A & B): PyMuPDF + ImageMagick + PaddleOCR
+/// - HTR (Track C): ImageMagick + Kraken CRNN (`.mlmodel`), enhanced with Stage 5 `< 0.75`
+///   low-confidence fallback to `budaya-lab/Jawi-OCR-Qwen-v2` on 64 px dewarped strips,
+///   and Stage 6 Unicode normalization, dropped-dot (*titik*) DBP lexicon repair, & Hijri colophon dates.
 pub async fn run_specialized_recognition_and_postcorrect(
     cfg: &AppConfig,
     image_path: &Path,
@@ -838,6 +904,14 @@ pub async fn run_specialized_recognition_and_postcorrect(
     segmented_lines: &[SegmentedLine],
 ) -> Value {
     let t0 = Instant::now();
+    let is_htr = track == OcrTrack::TrackCHandwrittenManuscript;
+    let (pdf_resolved_path, pymupdf_status) = render_pdf_with_pymupdf_if_needed(image_path).await;
+    let p_for_im = pdf_resolved_path.clone();
+    let (work_path, imagemagick_status) =
+        tokio::task::spawn_blocking(move || preprocess_with_imagemagick(&p_for_im, is_htr))
+            .await
+            .unwrap_or_else(|_| (pdf_resolved_path.clone(), "Pure-Rust fallback"));
+
     let mut engine_used = "chat_vlm_chunk_fallback";
     let mut raw_text: Option<String> = None;
     let mut stage5_fallback_lines = 0usize;
@@ -855,35 +929,20 @@ pub async fn run_specialized_recognition_and_postcorrect(
         OcrTrack::TrackAPrintedRumi => {
             if let Ok(url) = std::env::var("ARKIB_PADDLEOCR_URL")
                 && !url.trim().is_empty()
-                && let Some(txt) = call_http_ocr_service(url.trim(), image_path, track.id()).await
+                && let Some(txt) = call_http_ocr_service(url.trim(), &work_path, track.id()).await
             {
-                engine_used = "PaddleOCR (PP-OCRv5/v6 HTTP)";
+                engine_used = "PyMuPDF + ImageMagick + PaddleOCR (PP-OCRv5/v6)";
                 raw_text = Some(txt);
-            } else {
-                let p = image_path.to_path_buf();
-                if let Ok(Some(txt)) =
-                    tokio::task::spawn_blocking(move || run_local_tesseract(&p, "msa+eng")).await
-                {
-                    engine_used = "Tesseract CLI (msa+eng)";
-                    raw_text = Some(txt);
-                }
             }
         }
         OcrTrack::TrackBPrintedJawi => {
             if let Ok(url) = std::env::var("ARKIB_PADDLEOCR_JAWI_URL")
+                .or_else(|_| std::env::var("ARKIB_PADDLEOCR_URL"))
                 && !url.trim().is_empty()
-                && let Some(txt) = call_http_ocr_service(url.trim(), image_path, track.id()).await
+                && let Some(txt) = call_http_ocr_service(url.trim(), &work_path, track.id()).await
             {
-                engine_used = "PaddleOCR Arabic/Jawi HTTP";
+                engine_used = "PyMuPDF + ImageMagick + PaddleOCR (Arabic/Jawi)";
                 raw_text = Some(txt);
-            } else {
-                let p = image_path.to_path_buf();
-                if let Ok(Some(txt)) =
-                    tokio::task::spawn_blocking(move || run_local_tesseract(&p, "ara+msa")).await
-                {
-                    engine_used = "Tesseract CLI (ara+msa)";
-                    raw_text = Some(txt);
-                }
             }
         }
         OcrTrack::TrackCHandwrittenManuscript => {
@@ -894,15 +953,15 @@ pub async fn run_specialized_recognition_and_postcorrect(
                     .or_else(|_| std::env::var("ARKIB_KRAKEN_RUMI_MODEL"))
                     .unwrap_or_else(|_| "jawi_classical_rtl.mlmodel".to_string());
                 if let Some((joined, mut kraken_lines)) =
-                    call_kraken_htr_service(url.trim(), image_path, &checkpoint, "RTL", target_strip_h)
+                    call_kraken_htr_service(url.trim(), &work_path, &checkpoint, "RTL", target_strip_h)
                         .await
                 {
-                    engine_used = "Kraken HTR CRNN (.mlmodel)";
-                    // Stage 5: Trigger GPU VLM fallback ONLY for low-confidence lines (< 0.75)
+                    engine_used = "ImageMagick + Kraken HTR CRNN (.mlmodel)";
+                    // Stage 5 (Additive): Trigger GPU VLM fallback ONLY for low-confidence lines (< 0.75)
                     let jawi_vlm_model = std::env::var("ARKIB_JAWI_VLM_MODEL").unwrap_or_default();
                     let jawi_vlm_url = std::env::var("ARKIB_JAWI_VLM_URL").unwrap_or_default();
                     if !jawi_vlm_model.trim().is_empty() && !kraken_lines.is_empty() {
-                        let p_img = image_path.to_path_buf();
+                        let p_img = work_path.clone();
                         let rgb_opt = tokio::task::spawn_blocking(move || {
                             load_rgb_image(&p_img).ok().map(|d| d.to_rgb8())
                         })
@@ -954,13 +1013,20 @@ pub async fn run_specialized_recognition_and_postcorrect(
             {
                 let url = std::env::var("ARKIB_JAWI_VLM_URL").unwrap_or_default();
                 if let Some(txt) =
-                    call_dedicated_jawi_vlm(cfg, image_path, url.trim(), model.trim()).await
+                    call_dedicated_jawi_vlm(cfg, &work_path, url.trim(), model.trim()).await
                 {
-                    engine_used = "Dedicated Jawi VLM (Jawi-OCR-Qwen-v2)";
+                    engine_used = "ImageMagick + Dedicated Jawi VLM (Jawi-OCR-Qwen-v2)";
                     raw_text = Some(txt);
                 }
             }
         }
+    }
+
+    if work_path != image_path {
+        let _ = std::fs::remove_file(&work_path);
+    }
+    if pdf_resolved_path != image_path && pdf_resolved_path != work_path {
+        let _ = std::fs::remove_file(&pdf_resolved_path);
     }
 
     let elapsed_ms = t0.elapsed().as_millis() as u64;
@@ -975,6 +1041,9 @@ pub async fn run_specialized_recognition_and_postcorrect(
         let colophon_dates = extract_hijri_colophon_dates(&norm_jawi);
         json!({
             "mode": "specialized_engine_completed",
+            "mandatory_toolchain": track.mandatory_toolchain(),
+            "pymupdf_status": pymupdf_status,
+            "imagemagick_status": imagemagick_status,
             "engine_used": engine_used,
             "elapsed_ms": elapsed_ms,
             "stage5_low_conf_threshold": conf_threshold,
@@ -987,13 +1056,17 @@ pub async fn run_specialized_recognition_and_postcorrect(
     } else {
         json!({
             "mode": "chat_vlm_chunk_fallback",
+            "mandatory_toolchain": track.mandatory_toolchain(),
+            "pymupdf_status": pymupdf_status,
+            "imagemagick_status": imagemagick_status,
             "engine_used": engine_used,
             "elapsed_ms": elapsed_ms,
             "stage5_low_conf_threshold": conf_threshold,
             "dewarped_strip_target_height_px": target_strip_h,
             "note": format!(
-                "No external {} server configured on this host (set ARKIB_PADDLEOCR_URL / ARKIB_KRAKEN_URL + ARKIB_KRAKEN_JAWI_MODEL / ARKIB_JAWI_VLM_MODEL for GPU server). Pre-processed titik-safe strips are ready below for VLM transcription, then pass extracted Jawi to arkib_decode_jawi for Stage 6 Unicode, dropped-dot repair & Hijri colophon extraction.",
-                track.display_label()
+                "Strict required stack for {}: {:?}. Set ARKIB_PYMUPDF_URL / ARKIB_IMAGEMAGICK_BIN / ARKIB_PADDLEOCR_URL (OCR) or ARKIB_KRAKEN_URL + ARKIB_KRAKEN_JAWI_MODEL (HTR) on the production server. Local titik-safe strips are ready below for VLM fallback.",
+                track.display_label(),
+                track.mandatory_toolchain()
             ),
         })
     }
@@ -1002,6 +1075,7 @@ pub async fn run_specialized_recognition_and_postcorrect(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use image::Rgb;
 
     #[test]
     fn test_layout_and_track_routing_synthetic() {

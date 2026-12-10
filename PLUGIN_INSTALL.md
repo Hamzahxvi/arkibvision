@@ -94,9 +94,11 @@ All **22 ArkibVision Image & Archival tools** will appear automatically under `a
 | `ARKIB_TRANSLATE_MODEL` | *(fallback: `OLLAMA_VISION_MODEL`)* | Dedicated `ms-MY` translation model (e.g. `translategemma:4b` or `translategemma:12b`) |
 | `ARKIB_TRANSLATE_URL` | *(fallback: `OLLAMA_URL`)* | Dedicated translation endpoint (Ollama or OpenAI-compatible GPU server) |
 | `FASTTEXT_LID_MODEL` | *(optional)* | Path to FastText `lid.176.bin` for Indonesian leakage detection (`__label__id > 0.35`) |
-| `ARKIB_PADDLEOCR_URL` | *(optional)* | Track A PaddleOCR (PP-OCRv5/v6) HTTP service URL for printed Rumi/tables |
-| `ARKIB_PADDLEOCR_JAWI_URL` | *(optional)* | Track B PaddleOCR Arabic/Jawi HTTP service URL for printed Jawi |
-| `ARKIB_KRAKEN_URL` | *(optional)* | Track C Kraken `blla` + CRNN HTTP service URL for handwritten manuscripts |
+| `ARKIB_PYMUPDF_URL` | *(strict OCR)* | PyMuPDF (`fitz`) 300 DPI PDF-to-PNG service URL for OCR PDF ingestion |
+| `ARKIB_IMAGEMAGICK_BIN` | `magick` | ImageMagick CLI binary for mandatory OCR & HTR pre-processing (`-auto-orient -deskew 40% -normalize`) |
+| `ARKIB_PADDLEOCR_URL` | *(strict OCR)* | Track A PaddleOCR (PP-OCRv5/v6) HTTP service URL for printed Rumi/tables |
+| `ARKIB_PADDLEOCR_JAWI_URL` | *(strict OCR)* | Track B PaddleOCR Arabic/Jawi HTTP service URL for printed Jawi |
+| `ARKIB_KRAKEN_URL` | *(strict HTR)* | Track C Kraken `blla` + CRNN HTTP service URL for handwritten manuscripts |
 | `ARKIB_KRAKEN_JAWI_MODEL` | `jawi_classical_rtl.mlmodel` | RTL Kraken CRNN checkpoint for Jawi / Classical Malay manuscripts |
 | `ARKIB_KRAKEN_RUMI_MODEL` | *(optional)* | LTR Kraken CRNN checkpoint for Rumi / Colonial cursive manuscripts |
 | `ARKIB_HTR_LINE_HEIGHT` | `64` | Normalized dewarped line-strip height in px (`48` or `64`) |
