@@ -20,7 +20,9 @@ use crate::forensics::{
     analyze_authenticity, extract_file_metadata, fuse_visual_audit, register_checksum_entry,
     sha256_bytes, verify_archive_integrity,
 };
-use crate::jawi::{decode_jawi_text, post_correct_jawi_ocr};
+use crate::jawi::{
+    cross_validate_bilingual_signboard, decode_jawi_text, post_correct_jawi_ocr,
+};
 use crate::metadata::{
     format_identity_name, format_time_12h, merge_profile_metadata, normalize_alnum_lower,
     normalize_other_details, parse_proposed_metadata, profile_slug, public_other_details,
@@ -1875,13 +1877,139 @@ impl ArkibService {
         report
     }
 
-    pub fn tool_enhance_image(&self, image_path: &str, mode: &str) -> Value {
+    /// Focused VLM transcription on an isolated (and inverted dark-on-light) signboard ROI crop,
+    /// followed by Unicode normalization + Bilingual Jawi↔Rumi cross-validation.
+    async fn extract_signboard_roi_text(
+        &self,
+        roi_path: &Path,
+    ) -> Option<(String, String, Value)> {
+        let p = roi_path.to_path_buf();
+        let b64 = tokio::task::spawn_blocking(move || encode_image_b64(&p, 1024))
+            .await
+            .ok()?
+            .ok()?;
+        let client = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(45))
+            .build()
+            .ok()?;
+        let prompt = "Read ONLY the text printed on this cropped Malaysian signboard. Return strict JSON with exactly two string keys: {\"jawi_text\": \"...\", \"rumi_text\": \"...\"}. Put all Jawi/Arabic script lines in jawi_text (empty string if none) and all Latin/Rumi/postcode lines in rumi_text. Output JSON only.";
+        let payload = json!({
+            "model": &self.cfg.vision_model,
+            "stream": false,
+            "format": "json",
+            "options": { "temperature": 0.0, "num_predict": 256, "num_ctx": 4096 },
+            "messages": [
+                { "role": "user", "content": prompt, "images": [b64] }
+            ]
+        });
+        let resp = client
+            .post(&self.cfg.ollama_url)
+            .json(&payload)
+            .send()
+            .await
+            .ok()?;
+        if !resp.status().is_success() {
+            return None;
+        }
+        let body: Value = resp.json().await.ok()?;
+        let content = body
+            .pointer("/message/content")
+            .or_else(|| body.pointer("/choices/0/message/content"))
+            .and_then(Value::as_str)?;
+        let parsed: Value = serde_json::from_str(content.trim()).ok()?;
+        let raw_jawi = parsed
+            .get("jawi_text")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let rumi = parsed
+            .get("rumi_text")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if raw_jawi.is_empty() && rumi.is_empty() {
+            return None;
+        }
+        let post = post_correct_jawi_ocr(&raw_jawi);
+        let norm_jawi = post["normalized_jawi"]
+            .as_str()
+            .unwrap_or(&raw_jawi)
+            .to_string();
+        let bilingual = if !norm_jawi.is_empty() && !rumi.is_empty() {
+            cross_validate_bilingual_signboard(&norm_jawi, &rumi)
+        } else {
+            json!({
+                "verified_jawi": norm_jawi,
+                "reference_rumi": rumi,
+                "bilingual_repairs_count": 0,
+                "bilingual_repairs": []
+            })
+        };
+        let verified_jawi = bilingual["verified_jawi"]
+            .as_str()
+            .unwrap_or(&norm_jawi)
+            .to_string();
+        Some((verified_jawi, rumi, bilingual))
+    }
+
+    pub async fn tool_enhance_image(&self, image_path: &str, mode: &str) -> Value {
         let resolved = match self.resolve_image_path(image_path) {
             Ok(p) => p,
             Err(reason) => return json!({ "status": "unresolved", "reason": reason }),
         };
-        match enhance_archival_image(&self.cfg, &resolved, mode) {
+        let cfg_cl = self.cfg.clone();
+        let res_path = resolved.clone();
+        let mode_owned = mode.to_string();
+        let enh_result = tokio::task::spawn_blocking(move || {
+            enhance_archival_image(&cfg_cl, &res_path, &mode_owned)
+        })
+        .await
+        .unwrap_or_else(|e| Err(format!("Enhancement task panicked: {e}")));
+
+        match enh_result {
             Ok(mut res) => {
+                let is_scene_preserved = res
+                    .get("scene_text_preserved")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let signboard_roi_url = res
+                    .get("signboard_roi_image_url")
+                    .and_then(Value::as_str)
+                    .map(String::from);
+
+                // For Scene-Text signage, extract Jawi + Rumi directly from the isolated inverted OCR crop
+                let mut extracted_jawi: Option<String> = None;
+                let mut extracted_rumi: Option<String> = None;
+                let mut bilingual_check: Option<Value> = None;
+                if is_scene_preserved
+                    && let Some(crop_fname) = res
+                        .get("ocr_ready_filename")
+                        .or_else(|| res.get("signboard_roi_filename"))
+                        .and_then(Value::as_str)
+                {
+                    let crop_path = self
+                        .cfg
+                        .project_root
+                        .join("data")
+                        .join("processed")
+                        .join("enhanced")
+                        .join(crop_fname);
+                    if crop_path.is_file()
+                        && let Some((j, r, bi)) = self.extract_signboard_roi_text(&crop_path).await
+                    {
+                        if let Some(obj) = res.as_object_mut() {
+                            obj.insert("signboard_extracted_jawi".into(), Value::String(j.clone()));
+                            obj.insert("signboard_extracted_rumi".into(), Value::String(r.clone()));
+                            obj.insert("signboard_bilingual_check".into(), bi.clone());
+                        }
+                        extracted_jawi = Some(j);
+                        extracted_rumi = Some(r);
+                        bilingual_check = Some(bi);
+                    }
+                }
+
                 if let Some(out_name) = res
                     .get("enhanced_filename")
                     .and_then(Value::as_str)
@@ -1900,30 +2028,65 @@ impl ArkibService {
                             .and_then(|s| s.to_str())
                             .unwrap_or("original.jpg");
                         let scale_f = res.get("scale_factor").and_then(Value::as_u64).unwrap_or(1);
-                        let title = match (mode.trim().to_ascii_lowercase().as_str(), scale_f) {
-                            (_, 4) => "AI Super-Resolution (4×) Comparison".to_string(),
-                            (_, 2) => "AI Super-Resolution (2×) Comparison".to_string(),
-                            ("deyellow_restore", _) => "De-Yellow & Color Restoration".to_string(),
-                            ("jawi_ink_contrast", _) => "Jawi Ink Contrast Boost".to_string(),
-                            ("denoise_sharpen", _) => "Denoise & Sharpen Restoration".to_string(),
-                            _ => "Archival Image Enhancement Comparison".to_string(),
+                        let title = if is_scene_preserved {
+                            "Scene-Text Signage Preservation & ROI Extraction".to_string()
+                        } else {
+                            match (mode.trim().to_ascii_lowercase().as_str(), scale_f) {
+                                (_, 4) => "AI Super-Resolution (4×) Comparison".to_string(),
+                                (_, 2) => "AI Super-Resolution (2×) Comparison".to_string(),
+                                ("deyellow_restore", _) => "De-Yellow & Color Restoration".to_string(),
+                                ("jawi_ink_contrast", _) => "Jawi Ink Contrast Boost".to_string(),
+                                ("denoise_sharpen", _) => "Denoise & Sharpen Restoration".to_string(),
+                                _ => "Archival Image Enhancement Comparison".to_string(),
+                            }
                         };
                         if let Ok((sid, _)) = crate::compare::build_file_comparison_session(
                             &self.cfg, &title, b_name, &b_bytes, &out_name, &a_bytes,
-                        ) && let Some(obj) = res.as_object_mut()
-                        {
-                            let href = self.canvas_href("compare", &sid);
-                            let link = format!(
-                                "[Open Before/After Comparison Studio]({href})"
-                            );
-                            obj.insert("canvas_compare_session_id".into(), Value::String(sid));
-                            obj.insert("canvas_compare_link".into(), Value::String(link.clone()));
-                            obj.insert(
-                                "display_instruction".into(),
-                                Value::String(format!(
-                                    "Display BOTH Before and After images using ![Before · Original](original_image_url) and ![After · Enhanced](enhanced_image_url), present the Before vs After metrics in a clean Markdown table (| Metric | Before | After |) with readable labels (no raw constants), and include this clickable card on its own line: {link}"
-                                )),
-                            );
+                        ) {
+                            // Persist signboard ROI URL + extracted Jawi/Rumi inside compare session JSON
+                            if signboard_roi_url.is_some() || extracted_jawi.is_some() {
+                                let sess_path = crate::canvas::canvas_sessions_dir(&self.cfg)
+                                    .join(format!("compare_{sid}.json"));
+                                if let Ok(raw) = fs::read_to_string(&sess_path)
+                                    && let Ok(mut sv) = serde_json::from_str::<Value>(&raw)
+                                    && let Some(so) = sv.as_object_mut()
+                                {
+                                    so.insert("scene_text_preserved".into(), Value::Bool(is_scene_preserved));
+                                    if let Some(ref u) = signboard_roi_url {
+                                        so.insert("signboard_roi_image_url".into(), Value::String(u.clone()));
+                                    }
+                                    if let Some(ref j) = extracted_jawi {
+                                        so.insert("signboard_extracted_jawi".into(), Value::String(j.clone()));
+                                    }
+                                    if let Some(ref r) = extracted_rumi {
+                                        so.insert("signboard_extracted_rumi".into(), Value::String(r.clone()));
+                                    }
+                                    if let Some(ref bi) = bilingual_check {
+                                        so.insert("signboard_bilingual_check".into(), bi.clone());
+                                    }
+                                    if let Ok(bytes) = serde_json::to_vec_pretty(&sv) {
+                                        let _ = fs::write(&sess_path, bytes);
+                                    }
+                                }
+                            }
+                            if let Some(obj) = res.as_object_mut() {
+                                let href = self.canvas_href("compare", &sid);
+                                let link = format!(
+                                    "[Open Before/After Comparison Studio]({href})"
+                                );
+                                obj.insert("canvas_compare_session_id".into(), Value::String(sid));
+                                obj.insert("canvas_compare_link".into(), Value::String(link.clone()));
+                                let instr = if is_scene_preserved {
+                                    format!(
+                                        "Scene Photo Detected: Display ![Before · Original](original_image_url) and ![After · Enhanced](enhanced_image_url). Do NOT output a redundant Before/After table when metrics are identical. Include the cropped signboard ROI using ![Cropped Signboard ROI](signboard_roi_image_url) alongside signboard_extracted_jawi and signboard_extracted_rumi, and include this clickable card on its own line: {link}"
+                                    )
+                                } else {
+                                    format!(
+                                        "Display BOTH Before and After images using ![Before · Original](original_image_url) and ![After · Enhanced](enhanced_image_url), present the Before vs After metrics in a clean Markdown table (| Metric | Before | After |) with readable labels (no raw constants), and include this clickable card on its own line: {link}"
+                                    )
+                                };
+                                obj.insert("display_instruction".into(), Value::String(instr));
+                            }
                         }
                     }
                 }

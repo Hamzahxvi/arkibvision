@@ -282,6 +282,11 @@ async fn dispatch_tool(
             let file_path = arg_str(&args, "file_path");
             Ok(service.tool_detect_authenticity(&file_path).await)
         }
+        "arkib_enhance_image" => {
+            let image_path = arg_str(&args, "image_path");
+            let mode = arg_str(&args, "mode");
+            Ok(service.tool_enhance_image(&image_path, &mode).await)
+        }
         "arkib_ocr_document" => {
             let image_path = arg_str(&args, "image_path");
             let max_chunks = arg_i64(&args, "max_chunks", 5);
@@ -307,10 +312,6 @@ async fn dispatch_tool(
                     &arg_str(&args, "text"),
                     &arg_str(&args, "script"),
                 )),
-                "arkib_enhance_image" => {
-                    Ok(svc
-                        .tool_enhance_image(&arg_str(&args, "image_path"), &arg_str(&args, "mode")))
-                }
                 "arkib_verify_integrity" => {
                     Ok(svc.tool_verify_integrity(arg_bool(&args, "update_manifest", true)))
                 }

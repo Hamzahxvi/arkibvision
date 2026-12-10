@@ -8492,6 +8492,56 @@
       } else {
         md.insertBefore(grid, md.firstChild);
       }
+
+      // Deterministic Scene-Text Signboard ROI + Extracted Jawi/Rumi Card right below Before/After grid
+      if (md.getAttribute('data-a2ui-roi-checked') !== '1') {
+        var cmpAnchor = md.querySelector('a[href*="#arkib-canvas:compare:"]');
+        var cmpHref = cmpAnchor ? (cmpAnchor.getAttribute('href') || '') : '';
+        var mSid = cmpHref.match(/#arkib-canvas:compare:([a-zA-Z0-9_-]+)/);
+        if (mSid && mSid[1]) {
+          md.setAttribute('data-a2ui-roi-checked', '1');
+          fetch(CHAT_API_ORIGIN + '/canvas/api/session/compare/' + encodeURIComponent(mSid[1]), { credentials: 'include' })
+            .then(function (r) { return r.ok ? r.json() : null; })
+            .then(function (d) {
+              if (!d || !d.signboard_roi_image_url) return;
+              if (md.querySelector('[data-a2ui-signboard-card="1"]')) return;
+              var jawiTxt = String(d.signboard_extracted_jawi || '').trim();
+              var rumiTxt = String(d.signboard_extracted_rumi || '').trim();
+              var biRepairs = (d.signboard_bilingual_check && Number(d.signboard_bilingual_check.bilingual_repairs_count)) || 0;
+              var roiCard = document.createElement('div');
+              roiCard.className = 'a2ui-ba-card';
+              roiCard.setAttribute('data-a2ui-signboard-card', '1');
+              roiCard.style.margin = '10px 0';
+              roiCard.innerHTML =
+                '<div class="a2ui-ba-head">' +
+                '<span>Isolated Signboard ROI · Scene Photo Preserved</span>' +
+                '<span class="a2ui-ba-tag is-after">' + (biRepairs > 0 ? ('DBP Jawi ↔ Rumi Repaired (' + biRepairs + ')') : 'Signboard ROI') + '</span>' +
+                '</div>' +
+                '<div style="display:grid;grid-template-columns:minmax(180px,1.15fr) minmax(180px,1fr);gap:14px;padding:12px;align-items:center">' +
+                '<div style="cursor:zoom-in;border-radius:8px;overflow:hidden;border:1px solid rgba(148,163,184,0.22);background:rgba(15,23,42,0.4)">' +
+                '<img src="' + escHtml(d.signboard_roi_image_url) + '" alt="Cropped Signboard ROI" data-roi-zoom="1" style="width:100%;height:auto;display:block;max-height:220px;object-fit:contain"/>' +
+                '</div>' +
+                '<div style="display:flex;flex-direction:column;gap:8px">' +
+                (jawiTxt
+                  ? '<div><div style="font-size:11px;font-weight:600;opacity:0.72;margin-bottom:2px">TEKS JAWI (DIEKSTRAK &amp; DISAHKAN)</div><div dir="rtl" style="font-size:20px;font-weight:700;line-height:1.5;padding:6px 10px;border-radius:6px;background:rgba(59,130,246,0.10);border:1px solid rgba(59,130,246,0.25)">' + escHtml(jawiTxt) + '</div></div>'
+                  : '') +
+                (rumiTxt
+                  ? '<div><div style="font-size:11px;font-weight:600;opacity:0.72;margin-bottom:2px">TEKS RUMI / POSKOD</div><div style="font-size:14px;font-weight:600;letter-spacing:0.02em;padding:6px 10px;border-radius:6px;background:rgba(16,185,129,0.09);border:1px solid rgba(16,185,129,0.25)">' + escHtml(rumiTxt) + '</div></div>'
+                  : '') +
+                '<div style="font-size:12px;opacity:0.78">Full street photo kept natural; signboard isolated &amp; polarity-checked for OCR.</div>' +
+                '</div></div>';
+              var zoomImg = roiCard.querySelector('[data-roi-zoom="1"]');
+              if (zoomImg) {
+                zoomImg.onclick = function () {
+                  openChatImageLightbox(d.signboard_roi_image_url, 'Cropped Signboard ROI', jawiTxt || rumiTxt || 'Isolated Signboard');
+                };
+              }
+              if (grid.nextSibling) grid.parentNode.insertBefore(roiCard, grid.nextSibling);
+              else grid.parentNode.appendChild(roiCard);
+            })
+            .catch(function () {});
+        }
+      }
     });
   }
 

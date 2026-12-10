@@ -2737,13 +2737,8 @@ async fn admin_conservation_enhance(
     }
     let svc = state.service.clone();
     let tp = temp_path.clone();
-    let mut result = tokio::task::spawn_blocking(move || {
-        let res = svc.tool_enhance_image(&tp.to_string_lossy(), &mode);
-        let _ = fs::remove_file(&tp);
-        res
-    })
-    .await
-    .unwrap_or_else(|e| json!({ "status": "error", "reason": e.to_string() }));
+    let mut result = svc.tool_enhance_image(&tp.to_string_lossy(), &mode).await;
+    let _ = fs::remove_file(&tp);
     if let Some(fname) = result["enhanced_filename"].as_str().map(String::from)
         && let Some(obj) = result.as_object_mut()
     {
