@@ -465,6 +465,7 @@ pub fn analyze_image_quality_and_conservation(path: &Path) -> Result<Value, Stri
 struct UpscaleSpec {
     scale: u32,
     anime_model: bool,
+    force_deblur: bool,
 }
 
 fn parse_upscale_mode(mode_clean: &str) -> Option<UpscaleSpec> {
@@ -472,17 +473,171 @@ fn parse_upscale_mode(mode_clean: &str) -> Option<UpscaleSpec> {
         "ai_upscale_2x" | "upscale_2x" | "upscale" | "ai_upscale" => Some(UpscaleSpec {
             scale: 2,
             anime_model: false,
+            force_deblur: false,
         }),
         "ai_upscale_4x" | "upscale_4x" | "4x" => Some(UpscaleSpec {
             scale: 4,
             anime_model: false,
+            force_deblur: false,
+        }),
+        "restormer_upscale_4x" | "deblur_upscale_4x" | "deblur_restore" => Some(UpscaleSpec {
+            scale: 4,
+            anime_model: false,
+            force_deblur: true,
         }),
         "ai_upscale_anime" | "upscale_anime" | "ai_upscale_graphic" => Some(UpscaleSpec {
             scale: 4,
             anime_model: true,
+            force_deblur: false,
         }),
         _ => None,
     }
+}
+
+/// Discover optional Stage-1 Restormer ONNX deblurring/denoising model in `models/`.
+fn find_restormer_onnx_model(cfg: &AppConfig) -> Option<PathBuf> {
+    if let Ok(env_p) = std::env::var("RESTORMER_ONNX_PATH") {
+        let p = PathBuf::from(env_p.trim());
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    let models_dir = cfg.project_root.join("models");
+    for name in [
+        "restormer_deblur.onnx",
+        "restormer_denoise.onnx",
+        "restormer.onnx",
+    ] {
+        let p = models_dir.join(name);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    if let Ok(entries) = fs::read_dir(&models_dir) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            let fname = p
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            if p.is_file() && fname.starts_with("restormer") && fname.ends_with(".onnx") {
+                return Some(p);
+            }
+        }
+    }
+    None
+}
+
+/// Stage 1: Pure-Rust tiled ONNX Restormer deblurring & denoising (1:1 scale, 8px-aligned tiles).
+fn run_restormer_onnx_deblur(
+    cfg: &AppConfig,
+    model_path: &Path,
+    orig: &DynamicImage,
+) -> Result<(DynamicImage, String), String> {
+    let env = ort::init_from(&cfg.ort_dylib_path)
+        .map_err(|e| format!("ORT init error: {e}"))?
+        .build()
+        .map_err(|e| format!("ORT env build error: {e}"))?;
+    let mut sess = Session::builder(&env)
+        .map_err(|e| format!("ORT Restormer builder error: {e}"))?
+        .with_optimization_level(GraphOptimizationLevel::Level3)
+        .map_err(|e| format!("ORT Restormer opt error: {e}"))?
+        .with_intra_threads(4)
+        .map_err(|e| format!("ORT Restormer threads error: {e}"))?
+        .commit_from_file(model_path)
+        .map_err(|e| format!("ORT Restormer load error: {e}"))?;
+
+    let input_name = sess
+        .inputs()
+        .first()
+        .map(|i| i.name().to_string())
+        .unwrap_or_else(|| "input".to_string());
+
+    let max_in = 1024u32;
+    let prep = if orig.width() > max_in || orig.height() > max_in {
+        orig.resize(max_in, max_in, FilterType::Lanczos3)
+    } else {
+        orig.clone()
+    };
+    let rgb = prep.to_rgb8();
+    let (w, h) = rgb.dimensions();
+
+    // Tiled 256x256 inference with 16px overlap & 8px multiple padding for Restormer U-Net
+    let tile = 256u32;
+    let pad = 16u32;
+    let mut canvas = RgbImage::new(w, h);
+
+    let mut y0 = 0u32;
+    while y0 < h {
+        let mut x0 = 0u32;
+        while x0 < w {
+            let x1 = (x0 + tile).min(w);
+            let y1 = (y0 + tile).min(h);
+            let px0 = x0.saturating_sub(pad);
+            let py0 = y0.saturating_sub(pad);
+            let px1 = (x1 + pad).min(w);
+            let py1 = (y1 + pad).min(h);
+            let raw_w = (px1 - px0) as usize;
+            let raw_h = (py1 - py0) as usize;
+            let tw = raw_w.div_ceil(8) * 8;
+            let th = raw_h.div_ceil(8) * 8;
+
+            let mut data = vec![0.0f32; 3 * th * tw];
+            for ty in 0..th {
+                let sy = py0 + (ty.min(raw_h - 1)) as u32;
+                for tx in 0..tw {
+                    let sx = px0 + (tx.min(raw_w - 1)) as u32;
+                    let p = rgb.get_pixel(sx, sy).0;
+                    let idx = ty * tw + tx;
+                    data[idx] = f32::from(p[0]) / 255.0;
+                    data[th * tw + idx] = f32::from(p[1]) / 255.0;
+                    data[2 * th * tw + idx] = f32::from(p[2]) / 255.0;
+                }
+            }
+            let tensor = Tensor::from_array(([1usize, 3, th, tw], data))
+                .map_err(|e| format!("ORT Restormer tensor error: {e}"))?;
+            let outputs = sess
+                .run(ort::inputs![input_name.as_str() => tensor])
+                .map_err(|e| format!("ORT Restormer run error: {e}"))?;
+            let (shape, out_slice) = outputs[0]
+                .try_extract_tensor::<f32>()
+                .map_err(|e| format!("ORT Restormer extract error: {e}"))?;
+            if shape.len() != 4 {
+                return Err("Unexpected Restormer ONNX output shape".to_string());
+            }
+            let oh = shape[2] as usize;
+            let ow = shape[3] as usize;
+            let plane = oh * ow;
+
+            let crop_x = (x0 - px0) as usize;
+            let crop_y = (y0 - py0) as usize;
+            let copy_w = (x1 - x0) as usize;
+            let copy_h = (y1 - y0) as usize;
+            for cy in 0..copy_h {
+                for cx in 0..copy_w {
+                    let sy = (crop_y + cy).min(oh - 1);
+                    let sx = (crop_x + cx).min(ow - 1);
+                    let idx = sy * ow + sx;
+                    let r = (out_slice[idx].clamp(0.0, 1.0) * 255.0).round() as u8;
+                    let g = (out_slice[plane + idx].clamp(0.0, 1.0) * 255.0).round() as u8;
+                    let b = (out_slice[2 * plane + idx].clamp(0.0, 1.0) * 255.0).round() as u8;
+                    canvas.put_pixel(x0 + cx as u32, y0 + cy as u32, Rgb([r, g, b]));
+                }
+            }
+            x0 += tile;
+        }
+        y0 += tile;
+    }
+
+    let mname = model_path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("restormer.onnx");
+    Ok((
+        DynamicImage::ImageRgb8(canvas),
+        format!("Restormer ONNX ({mname})"),
+    ))
 }
 
 /// Discover local Vulkan Real-ESRGAN / Upscayl binary + models directory.
@@ -788,10 +943,60 @@ pub fn enhance_archival_image(
     let before_quality = quality_scores_from_stats(&before_stats);
 
     let mode_clean = mode.trim().to_ascii_lowercase();
+    let mut pipeline_stages: Vec<String> = Vec::new();
     let (enhanced_dyn, upscale_engine, steps_applied, scale_factor) =
         if let Some(spec) = parse_upscale_mode(&mode_clean) {
-            let (up_img, engine_label, steps) = run_hybrid_upscale(cfg, &orig, spec);
-            (up_img, engine_label, steps, spec.scale)
+            let mut all_steps: Vec<&'static str> = Vec::new();
+            let mut engine_parts: Vec<String> = Vec::new();
+
+            // Stage 1 (Smart-Routed): Deblur & Denoise via Restormer ONNX (or fast pre-deblur when blurry)
+            let is_blurry = before_stats.laplacian_sharpness < 12.0;
+            let stage1_img = if spec.force_deblur || is_blurry {
+                if let Some(restormer_path) = find_restormer_onnx_model(cfg) {
+                    match run_restormer_onnx_deblur(cfg, &restormer_path, &orig) {
+                        Ok((deblurred, lbl)) => {
+                            all_steps.push("restormer_onnx_deblur_denoise");
+                            engine_parts.push(lbl.clone());
+                            pipeline_stages.push(format!("Stage 1 · {lbl} (deblur & denoise)"));
+                            deblurred
+                        }
+                        Err(_) => orig.clone(),
+                    }
+                } else {
+                    let pre = unsharp_mask_rgb(&orig.to_rgb8(), 1.15);
+                    all_steps.push("archival_pre_deblur_filter");
+                    pipeline_stages.push(
+                        "Stage 1 · Pure-Rust Pre-Deblur (drop models/restormer_deblur.onnx to enable neural Restormer)"
+                            .to_string(),
+                    );
+                    DynamicImage::ImageRgb8(pre)
+                }
+            } else {
+                pipeline_stages
+                    .push("Stage 1 · Deblur skipped (smart router: image already sharp)".to_string());
+                orig.clone()
+            };
+
+            // Stage 2: Neural Super-Resolution (Real-ESRGAN Vulkan GPU / ONNX SR / Lanczos3)
+            let (up_img, sr_label, sr_steps) = run_hybrid_upscale(cfg, &stage1_img, spec);
+            all_steps.extend(sr_steps);
+            engine_parts.push(sr_label.clone());
+            pipeline_stages.push(format!("Stage 2 · {sr_label} ({}× super-resolution)", spec.scale));
+
+            // Stage 3: Final Contrast & Sharpness Polish (OpenCV-equivalent in Pure-Rust, <15ms)
+            let mut polished = autocontrast_rgb(&up_img.to_rgb8(), 0.6);
+            polished = unsharp_mask_rgb(&polished, 0.38);
+            all_steps.push("archival_contrast_sharpness_polish");
+            engine_parts.push("Archival Contrast & Sharpen".to_string());
+            pipeline_stages
+                .push("Stage 3 · Archival Contrast & Sharpness Adjustment (Pure-Rust)".to_string());
+
+            (
+                DynamicImage::ImageRgb8(polished),
+                engine_parts.join(" → "),
+                all_steps,
+                spec.scale,
+            )
         } else {
             let mut rgb = orig.to_rgb8();
             let mut steps: Vec<&str> = Vec::new();
@@ -890,6 +1095,7 @@ pub fn enhance_archival_image(
         "status": "enhanced",
         "mode": if mode_clean.is_empty() { "auto" } else { &mode_clean },
         "upscale_engine": upscale_engine,
+        "pipeline_stages": pipeline_stages,
         "scale_factor": scale_factor,
         "before_dimensions": format!("{before_w}x{before_h}"),
         "after_dimensions": format!("{after_w}x{after_h}"),
