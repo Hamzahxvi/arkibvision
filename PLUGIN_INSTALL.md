@@ -1,7 +1,7 @@
 # ArkibVision — Standalone LibreChat MCP Plugin (Image & Archival AI Tools)
 
 This repository is a **standalone, decoupled MCP (Model Context Protocol) Plugin Server** for **LibreChat**.  
-LibreChat itself is **not** included in this repository — once LibreChat is set up on the Arkib Negara server, simply run this plugin service and register its `/sse` endpoint in `librechat.yaml`.
+LibreChat itself is **not** included in this repository — once LibreChat is set up on the Arkib Negara server, simply run this plugin service and register its `/sse` endpoint in LibreChat.
 
 ---
 
@@ -9,45 +9,62 @@ LibreChat itself is **not** included in this repository — once LibreChat is se
 
 ### Step A — Start the Standalone Plugin Server
 
-**Option 1: Docker Compose (Recommended)**
+**Option 1: Native Rust Binary (No Docker / Zero Python)**
+```bash
+git clone https://github.com/Hamzahxvi/arkibvision.git
+cd arkibvision
+cargo build --release --bin arkib-server
+./target/release/arkib-server        # Linux / macOS
+# .\target\release\arkib-server.exe  # Windows
+```
+
+**Option 2: Docker Compose (Optional)**
 ```bash
 git clone https://github.com/Hamzahxvi/arkibvision.git
 cd arkibvision
 docker compose -f docker-compose.plugin.yml up -d --build
 ```
 
-**Option 2: Native Rust Binary (Zero Docker / Zero Python)**
-```bash
-git clone https://github.com/Hamzahxvi/arkibvision.git
-cd arkibvision
-cargo build --release --bin arkib-server
-./target/release/arkib-server
-```
-
 Verify the plugin server is healthy:
 ```bash
 curl http://127.0.0.1:8005/health
 ```
+*(Note: Ensure the `models/` folder containing the ONNX models is placed in `arkibvision/models/` since large binary model files are excluded from Git.)*
 
-### Step B — Register the Plugin in LibreChat (`librechat.yaml`)
+---
 
-Copy the snippet from [`plugin/librechat-mcp.yaml`](plugin/librechat-mcp.yaml) into the Arkib Negara server's `librechat.yaml`:
+### Step B — Connect to LibreChat
+
+#### Method 1: Via `librechat.yaml` (Recommended for all users on server)
+Copy the snippet from [`plugin/librechat-mcp.yaml`](plugin/librechat-mcp.yaml) into the server's `librechat.yaml`, then restart LibreChat:
 
 ```yaml
 mcpSettings:
+  allowedDomains:
+    - "http://127.0.0.1:8005"
+    - "http://localhost:8005"
   allowedAddresses:
-    - "arkibvision-tools:8005"
-    - "host.docker.internal:8005"
+    - "127.0.0.1:8005"
+    - "localhost:8005"
 
 mcpServers:
   arkib-tools:
     type: sse
-    url: "http://arkibvision-tools:8005/sse"
+    url: "http://127.0.0.1:8005/sse"   # Use http://<server-ip>:8005/sse if on a different host
     timeout: 120000
     requiresOAuth: false
 ```
 
-Restart LibreChat — all **21 ArkibVision Image & Archival tools** will appear automatically under `arkib-tools`.
+#### Method 2: Via LibreChat UI (`MCP Servers` → `+ Add MCP`)
+1. First add `mcpSettings.allowedDomains` (above) in `librechat.yaml` and restart LibreChat so localhost is permitted.
+2. In LibreChat sidebar → **MCP Servers** → **`+ Add MCP`**:
+   - **Name:** `arkib-tools`
+   - **MCP Server URL:** `http://127.0.0.1:8005/sse`
+   - **Transport:** `SSE`
+   - **Authentication:** `None (Auto-detect)`
+   - Tick **`I trust this application`** → click **`Create`**.
+
+All **21 ArkibVision Image & Archival tools** will appear automatically under `arkib-tools`.
 
 ---
 
@@ -70,6 +87,7 @@ Restart LibreChat — all **21 ArkibVision Image & Archival tools** will appear 
 |---|---|---|
 | `ARKIB_HOST` | `0.0.0.0` | Bind address |
 | `ARKIB_PORT` | `8005` | Plugin HTTP/SSE port |
+| `ARKIB_PUBLIC_URL` | `http://localhost:8005` | Public base URL used for clickable `/ui` links in chat |
 | `OLLAMA_URL` | `http://127.0.0.1:11434/api/chat` | Local LLM / VLM endpoint (or GPU server endpoint) |
 | `OLLAMA_VISION_MODEL` | `qwen3-vl:4b-instruct-16k` | Vision model name |
 | `LIBRECHAT_URL` | `http://localhost:3080` | Server LibreChat URL (CORS allowlist) |
@@ -82,4 +100,4 @@ Restart LibreChat — all **21 ArkibVision Image & Archival tools** will appear 
 `arkib-server` automatically serves the full **ArkibVision Workbench & Admin Portal** directly at `http://<server>:8005/ui` — **no LibreChat UI files need to be copied or edited**:
 - MCP tools return clickable links (e.g. `http://<server>:8005/ui#arkib-canvas:ocr:<id>`, `#arkib-canvas:enroll:<id>`, `#arkib-canvas:compare:<id>`).
 - Clicking any link in **stock vanilla LibreChat** opens the full Jawi OCR Workbench, Identity Enrollment, Before/After Comparison Studio, or Admin Portal (`http://<server>:8005/ui#arkib-admin`) directly in the browser.
-- Set `ARKIB_PUBLIC_URL=http://<your-server-ip>:8005` in `docker-compose.plugin.yml` if users access the server from another machine on the LAN.
+- Set `ARKIB_PUBLIC_URL=http://<your-server-ip>:8005` if users access the server from another machine on the LAN.

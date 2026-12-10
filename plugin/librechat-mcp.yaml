@@ -5,16 +5,25 @@
 # ─────────────────────────────────────────────────────────────────────────────
 
 mcpSettings:
+  # Required if adding via LibreChat UI ("+ Add MCP") on localhost / LAN
+  allowedDomains:
+    - "http://127.0.0.1:8005"
+    - "http://localhost:8005"
+    - "http://host.docker.internal:8005"
+    - "http://arkibvision-tools:8005"
   allowedAddresses:
-    - "arkibvision-tools:8005"      # When running via Docker Compose on same network
-    - "host.docker.internal:8005"   # When running arkib-server on the Docker host
-    - "127.0.0.1:8005"              # Same-host Linux deployment
+    - "127.0.0.1:8005"
+    - "localhost:8005"
+    - "host.docker.internal:8005"
+    - "arkibvision-tools:8005"
 
 mcpServers:
   arkib-tools:
     type: sse
-    # Change host to `host.docker.internal:8005` or your internal server IP if not on the same Docker network
-    url: "http://arkibvision-tools:8005/sse"
+    # Without Docker (same machine): http://127.0.0.1:8005/sse
+    # With Docker Compose:           http://arkibvision-tools:8005/sse
+    # Different LAN server:          http://<server-ip>:8005/sse
+    url: "http://127.0.0.1:8005/sse"
     timeout: 120000
     requiresOAuth: false
 
