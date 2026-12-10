@@ -94,6 +94,10 @@ All **22 ArkibVision Image & Archival tools** will appear automatically under `a
 | `ARKIB_TRANSLATE_MODEL` | *(fallback: `OLLAMA_VISION_MODEL`)* | Dedicated `ms-MY` translation model (e.g. `translategemma:4b` or `translategemma:12b`) |
 | `ARKIB_TRANSLATE_URL` | *(fallback: `OLLAMA_URL`)* | Dedicated translation endpoint (Ollama or OpenAI-compatible GPU server) |
 | `FASTTEXT_LID_MODEL` | *(optional)* | Path to FastText `lid.176.bin` for Indonesian leakage detection (`__label__id > 0.35`) |
+| `ARKIB_PADDLEOCR_URL` | *(optional)* | Track A PaddleOCR (PP-OCRv5/v6) HTTP service URL for printed Rumi/tables |
+| `ARKIB_PADDLEOCR_JAWI_URL` | *(optional)* | Track B PaddleOCR Arabic/Jawi HTTP service URL for printed Jawi |
+| `ARKIB_KRAKEN_URL` | *(optional)* | Track C Kraken HTR HTTP service URL for handwritten Jawi/Rumi manuscripts |
+| `ARKIB_JAWI_VLM_MODEL` | *(optional)* | Track C dedicated GPU Jawi VLM (e.g. `budaya-lab/Jawi-OCR-Qwen-v2`) |
 | `LIBRECHAT_URL` | `http://localhost:3080` | Server LibreChat URL (CORS allowlist) |
 | `LIBRECHAT_DIR` | `../LibreChat` | Shared LibreChat folder to read uploaded chat images |
 

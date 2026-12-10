@@ -1208,9 +1208,201 @@ pub fn decode_jawi_text(text: String) -> Result<Value, String> {
     }))
 }
 
+/// Maps a Jawi/Arabic token to its dotless archival glyph skeleton (*rasm*) so dropped-dot
+/// (*titik*) OCR errors (e.g. ب/ت/ث, ج/چ/ح/خ, ف/ڤ/ق, ك/ݢ, ن/ڽ) collapse to the same key.
+pub fn jawi_rasm_skeleton(s: &str) -> String {
+    let norm = normalize_jawi_key(s);
+    let mut out = String::with_capacity(norm.len());
+    for ch in norm.chars() {
+        let mapped = match ch {
+            'ا' | 'أ' | 'إ' | 'آ' | 'ٱ' => 'A',
+            'ب' | 'ت' | 'ث' | 'ن' | 'ڽ' | 'پ' | 'ي' | 'ی' | 'ى' => 'B',
+            'ج' | 'چ' | 'ح' | 'خ' => 'H',
+            'د' | 'ذ' => 'D',
+            'ر' | 'ز' => 'R',
+            'س' | 'ش' => 'S',
+            'ص' | 'ض' => 'C',
+            'ط' | 'ظ' => 'T',
+            'ع' | 'غ' | 'ڠ' => 'G',
+            'ف' | 'ڤ' | 'ق' => 'F',
+            'ك' | 'ک' | 'ݢ' | 'گ' => 'K',
+            'ل' => 'L',
+            'م' => 'M',
+            'و' | 'ۏ' | 'ؤ' => 'W',
+            'ه' | 'ة' | 'ھ' | 'ۀ' => 'E',
+            'ء' | 'ئ' => '\'',
+            other => other,
+        };
+        out.push(mapped);
+    }
+    out
+}
+
+fn jawi_rasm_index() -> &'static HashMap<String, Vec<(&'static str, &'static str)>> {
+    static IDX: OnceLock<HashMap<String, Vec<(&'static str, &'static str)>>> = OnceLock::new();
+    IDX.get_or_init(|| {
+        let mut map: HashMap<String, Vec<(&'static str, &'static str)>> = HashMap::new();
+        for &(jawi, rumi) in &jawi_fst().values {
+            let skel = jawi_rasm_skeleton(jawi);
+            if skel.chars().count() >= 3 {
+                map.entry(skel).or_default().push((jawi, rumi));
+            }
+        }
+        map
+    })
+}
+
+/// Stage 4A: Canonical Jawi Unicode Normalization for display & archival storage.
+/// - Folds Arabic Presentation Forms-A/B & Lam-Alif ligatures (`ﻻ`/`ﻼ` -> `لا`) via NFKC
+/// - Normalizes Kaf (`ك`/`ڪ` -> `ک`), Yeh (`ي`/`ے`/`ى` -> `ی`), Ga (`گ`/`ڬ`/`ݣ` -> `ݢ`)
+/// - Strips stray ZWNJ/ZWJ/BiDi control marks and calligraphic tatweel (`ـ`)
+pub fn normalize_jawi_unicode_display(s: &str) -> (String, Vec<String>) {
+    let mut out = String::with_capacity(s.len());
+    let mut kaf_norm = false;
+    let mut yeh_norm = false;
+    let mut ga_norm = false;
+    let mut ligature_norm = false;
+    let mut control_strip = false;
+
+    for raw_ch in s.chars() {
+        if matches!(raw_ch, '\u{FB50}'..='\u{FDFF}' | '\u{FE70}'..='\u{FEFE}') {
+            ligature_norm = true;
+        }
+        for ch in raw_ch.to_string().nfkc() {
+            match ch {
+                '\u{0640}'
+                | '\u{200B}'..='\u{200F}'
+                | '\u{202A}'..='\u{202E}'
+                | '\u{2066}'..='\u{2069}'
+                | '\u{FEFF}' => {
+                    control_strip = true;
+                }
+                'ك' | 'ڪ' => {
+                    kaf_norm = true;
+                    out.push('ک');
+                }
+                'ي' | 'ے' | 'ى' => {
+                    yeh_norm = true;
+                    out.push('ی');
+                }
+                'گ' | 'ڬ' | 'ݣ' => {
+                    ga_norm = true;
+                    out.push('ݢ');
+                }
+                'ھ' | 'ۀ' => out.push('ه'),
+                other => out.push(other),
+            }
+        }
+    }
+
+    let mut applied = Vec::new();
+    if ligature_norm {
+        applied.push("nfkc_presentation_and_lam_alif_ligatures".to_string());
+    }
+    if kaf_norm {
+        applied.push("kaf_u0643_to_jawi_u06a9".to_string());
+    }
+    if yeh_norm {
+        applied.push("yeh_u064a_to_jawi_u06cc".to_string());
+    }
+    if ga_norm {
+        applied.push("ga_variant_to_jawi_u0762".to_string());
+    }
+    if control_strip {
+        applied.push("strip_tatweel_zwnj_bidi".to_string());
+    }
+    (out, applied)
+}
+
+/// Stage 4B: Unicode Normalization + Dropped-Dot (*Titik*) Rasm-Skeleton Lexicon Post-Correction.
+/// Repairs OCR tokens whose dots were dropped or misread (e.g. `جاري` -> `چاري`, `فڠكيل` -> `ڤڠݢيل`,
+/// `بنتو` vs `ينتو`) using the embedded DBP Jawi-Rumi FST lexicon.
+pub fn post_correct_jawi_ocr(text: &str) -> Value {
+    let (normalized, unicode_rules) = normalize_jawi_unicode_display(text);
+    let lex = jawi_fst();
+    let rasm_idx = jawi_rasm_index();
+
+    let mut repaired_tokens: Vec<String> = Vec::new();
+    let mut repairs: Vec<Value> = Vec::new();
+
+    for raw_tok in normalized.split_whitespace() {
+        let norm_key = normalize_jawi_key(raw_tok);
+        let has_arabic = norm_key
+            .chars()
+            .any(|c| ('\u{0600}'..='\u{06FF}').contains(&c) || ('\u{0750}'..='\u{077F}').contains(&c));
+        if !has_arabic || norm_key.chars().count() < 3 {
+            repaired_tokens.push(raw_tok.to_string());
+            continue;
+        }
+        // Already an exact DBP lexicon match — keep as-is
+        if lookup_jawi_exact(&norm_key, lex).is_some() {
+            repaired_tokens.push(raw_tok.to_string());
+            continue;
+        }
+        // Check dotless rasm skeleton for dropped-dot repairs (Hamming/edit distance 1..=2)
+        let skel = jawi_rasm_skeleton(&norm_key);
+        if let Some(cands) = rasm_idx.get(&skel) {
+            let key_chars: Vec<char> = norm_key.chars().collect();
+            let mut best: Option<(usize, &str, &str)> = None;
+            for &(cand_jawi, cand_rumi) in cands {
+                let cand_norm = normalize_jawi_key(cand_jawi);
+                let cand_chars: Vec<char> = cand_norm.chars().collect();
+                if cand_chars.len() != key_chars.len() {
+                    continue;
+                }
+                let diff = key_chars
+                    .iter()
+                    .zip(cand_chars.iter())
+                    .filter(|(a, b)| a != b)
+                    .count();
+                if (1..=2).contains(&diff) && best.is_none_or(|(b_diff, _, _)| diff < b_diff) {
+                    best = Some((diff, cand_jawi, cand_rumi));
+                }
+            }
+            if let Some((dot_diffs, cand_jawi, cand_rumi)) = best {
+                let (display_jawi, _) = normalize_jawi_unicode_display(cand_jawi);
+                repairs.push(json!({
+                    "original": raw_tok,
+                    "repaired": display_jawi,
+                    "rumi": cand_rumi,
+                    "dot_changes": dot_diffs,
+                    "reason": "dropped_dot_rasm_repair",
+                }));
+                repaired_tokens.push(display_jawi);
+                continue;
+            }
+        }
+        repaired_tokens.push(raw_tok.to_string());
+    }
+
+    json!({
+        "normalized_jawi": repaired_tokens.join(" "),
+        "unicode_normalizations_applied": unicode_rules,
+        "titik_repairs_count": repairs.len(),
+        "titik_repairs": repairs,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_jawi_unicode_normalization_and_titik_repair() {
+        // Presentation form Lam-Alif (\u{FEFB}) + Arabic Kaf (ك) + Yeh (ي) + ZWNJ (\u{200C}) + tatweel
+        let raw = "\u{FEFB} \u{200C}اركـيب نـگـارا مليسبا";
+        let out = post_correct_jawi_ocr(raw);
+        let norm = out["normalized_jawi"].as_str().unwrap_or("");
+        assert!(norm.contains("لا"), "Lam-Alif ligature should unfold: {norm}");
+        assert!(norm.contains('ک'), "Kaf should normalize to Jawi U+06A9: {norm}");
+        assert!(norm.contains('ی'), "Yeh should normalize to Jawi U+06CC: {norm}");
+        assert!(norm.contains('ݢ'), "Ga should normalize to Jawi U+0762: {norm}");
+        // Dropped-dot token "مليسبا" (ba instead of ya) should repair via rasm skeleton to Malaysia
+        assert!(
+            out["titik_repairs_count"].as_u64().unwrap_or(0) >= 1,
+            "Expected dropped-dot rasm repair for مليسبا: {out}"
+        );
+    }
 
     #[test]
     fn test_al_fatihah_rough_rumi() {

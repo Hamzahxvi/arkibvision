@@ -282,6 +282,14 @@ async fn dispatch_tool(
             let file_path = arg_str(&args, "file_path");
             Ok(service.tool_detect_authenticity(&file_path).await)
         }
+        "arkib_ocr_document" => {
+            let image_path = arg_str(&args, "image_path");
+            let max_chunks = arg_i64(&args, "max_chunks", 5);
+            let track = arg_str(&args, "track");
+            Ok(service
+                .tool_ocr_document(&image_path, max_chunks, &track)
+                .await)
+        }
         "arkib_assess_conservation" => {
             let image_path = arg_str(&args, "image_path");
             Ok(service.tool_assess_conservation(&image_path).await)
@@ -294,10 +302,6 @@ async fn dispatch_tool(
                     Ok(svc.tool_choose_image_action(&arg_str(&args, "image_path")))
                 }
                 "arkib_detect_faces" => Ok(svc.tool_detect_faces(&arg_str(&args, "image_path"))),
-                "arkib_ocr_document" => Ok(svc.tool_ocr_document(
-                    &arg_str(&args, "image_path"),
-                    arg_i64(&args, "max_chunks", 5),
-                )),
                 "arkib_decode_jawi" => Ok(svc.tool_decode_jawi(&arg_str(&args, "text"))),
                 "arkib_decode_ancient_script" => Ok(svc.tool_decode_ancient_script(
                     &arg_str(&args, "text"),
@@ -442,12 +446,13 @@ pub fn tool_definitions() -> Vec<Value> {
                 }),
                 json!({
                     "name": "arkib_ocr_document",
-                    "description": "Slice manuscript/doc image into OCR strips (rubrication + Sauvola). Pass image_path=\"\" for uploads; send Jawi to arkib_decode_jawi.",
+                    "description": "4-stage OCR/HTR pipeline: layout analysis (lines/tables/marginalia/stamps) -> Track A/B/C script router -> PaddleOCR/Kraken/VLM -> Jawi Unicode & titik repair. Pass image_path=\"\" for uploads.",
                     "inputSchema": {
                         "type": "object",
                         "properties": {
                             "image_path": { "type": "string" },
-                            "max_chunks": { "type": "integer", "default": 5 }
+                            "max_chunks": { "type": "integer", "default": 5 },
+                            "track": { "type": "string", "description": "auto (default), track_a (printed Rumi), track_b (printed Jawi), or track_c (handwritten manuscript)" }
                         }
                     }
                 }),

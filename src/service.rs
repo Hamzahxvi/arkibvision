@@ -20,12 +20,13 @@ use crate::forensics::{
     analyze_authenticity, extract_file_metadata, fuse_visual_audit, register_checksum_entry,
     sha256_bytes, verify_archive_integrity,
 };
-use crate::jawi::decode_jawi_text;
+use crate::jawi::{decode_jawi_text, post_correct_jawi_ocr};
 use crate::metadata::{
     format_identity_name, format_time_12h, merge_profile_metadata, normalize_alnum_lower,
     normalize_other_details, parse_proposed_metadata, profile_slug, public_other_details,
 };
 use crate::monitor::{ArchiveCounts, SystemMonitor};
+use crate::ocr_pipeline::{analyze_layout_and_route, run_specialized_recognition_and_postcorrect};
 use crate::vector_store::{FacePoint, VectorStore};
 use crate::vision_ops::{
     build_ocr_document_chunks, encode_image_b64, hash_distance, perceptual_hash,
@@ -1436,11 +1437,35 @@ impl ArkibService {
         })
     }
 
-    pub fn tool_ocr_document(&self, image_path: &str, max_chunks: i64) -> Value {
+    pub async fn tool_ocr_document(
+        &self,
+        image_path: &str,
+        max_chunks: i64,
+        track_override: &str,
+    ) -> Value {
         let resolved = match self.resolve_image_path(image_path) {
             Ok(p) => p,
             Err(reason) => return json!({ "status": "unresolved", "reason": reason }),
         };
+
+        // Stage 1 (Layout Analysis) + Stage 2 (Script & Modality Track Router: Track A / B / C)
+        let p_layout = resolved.clone();
+        let override_owned = track_override.to_string();
+        let layout_routing = tokio::task::spawn_blocking(move || {
+            analyze_layout_and_route(&p_layout, &override_owned)
+        })
+        .await
+        .ok()
+        .and_then(|r| r.ok());
+
+        // Stage 3 (Specialized Engine: PaddleOCR / Tesseract / Kraken / Jawi-OCR-Qwen-v2 -> fallback)
+        // + Stage 4 (Unicode Normalization & Dropped-Dot Titik Lexicon Repair)
+        let stage34 = if let Some(ref lr) = layout_routing {
+            Some(run_specialized_recognition_and_postcorrect(&self.cfg, &resolved, lr.track).await)
+        } else {
+            None
+        };
+
         match build_ocr_document_chunks(&self.cfg, &resolved, max_chunks) {
             Ok(mut v) => {
                 let mut sess = Map::new();
@@ -1455,6 +1480,19 @@ impl ArkibService {
                 );
                 sess.insert("has_rubrication".to_string(), v["has_rubrication"].clone());
                 sess.insert("chunks".to_string(), v["chunks"].clone());
+                if let Some(ref lr) = layout_routing {
+                    sess.insert("layout_analysis".to_string(), lr.layout_json.clone());
+                    sess.insert("script_modality_routing".to_string(), lr.routing_json.clone());
+                }
+                if let Some(obj) = v.as_object_mut() {
+                    if let Some(lr) = layout_routing {
+                        obj.insert("layout_analysis".to_string(), lr.layout_json);
+                        obj.insert("script_modality_routing".to_string(), lr.routing_json);
+                    }
+                    if let Some(s34) = stage34 {
+                        obj.insert("specialized_ocr_stage".to_string(), s34);
+                    }
+                }
                 if let Ok(cid) = save_canvas_session(&self.cfg, "ocr", sess)
                     && let Some(obj) = v.as_object_mut()
                 {
@@ -1472,9 +1510,17 @@ impl ArkibService {
     }
 
     pub fn tool_decode_jawi(&self, text: &str) -> Value {
-        let mut res = decode_jawi_text(text.to_string())
+        let stage4 = post_correct_jawi_ocr(text);
+        let decode_input = stage4["normalized_jawi"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .unwrap_or(text);
+        let mut res = decode_jawi_text(decode_input.to_string())
             .unwrap_or_else(|e| json!({ "status": "error", "reason": e }));
         if res.get("status").and_then(Value::as_str) != Some("error") {
+            if let Some(obj) = res.as_object_mut() {
+                obj.insert("stage4_post_correction".to_string(), stage4);
+            }
             let mut sess = Map::new();
             sess.insert("raw_jawi_text".to_string(), Value::String(text.to_string()));
             if let Ok(cid) = save_canvas_session(&self.cfg, "ocr", sess)

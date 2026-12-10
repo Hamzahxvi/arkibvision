@@ -17,6 +17,7 @@ mod jawi;
 mod mcp_sse;
 mod metadata;
 mod monitor;
+mod ocr_pipeline;
 mod preferences;
 mod revisions;
 mod service;
