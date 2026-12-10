@@ -944,8 +944,22 @@ pub fn enhance_archival_image(
 
     let mode_clean = mode.trim().to_ascii_lowercase();
     let mut pipeline_stages: Vec<String> = Vec::new();
+    let mut ocr_ready_dyn: Option<DynamicImage> = None;
     let (enhanced_dyn, upscale_engine, steps_applied, scale_factor) =
-        if let Some(spec) = parse_upscale_mode(&mode_clean) {
+        if matches!(
+            mode_clean.as_str(),
+            "jawi_ink_contrast" | "manuscript_ocr" | "jawi_manuscript" | "jawi_restore"
+        ) {
+            let jawi_out = run_jawi_manuscript_pipeline(cfg, &orig);
+            pipeline_stages.extend(jawi_out.stages);
+            ocr_ready_dyn = Some(jawi_out.ocr_ready_copy);
+            (
+                jawi_out.visual_archival_copy,
+                jawi_out.engine_label,
+                jawi_out.steps,
+                1u32,
+            )
+        } else if let Some(spec) = parse_upscale_mode(&mode_clean) {
             let mut all_steps: Vec<&'static str> = Vec::new();
             let mut engine_parts: Vec<String> = Vec::new();
 
@@ -1091,7 +1105,20 @@ pub fn enhance_archival_image(
     let orig_url = format!("http://localhost:{port}/media/enhanced/{before_name}");
     let enh_url = format!("http://localhost:{port}/media/enhanced/{out_name}");
 
-    Ok(json!({
+    let mut ocr_ready_name: Option<String> = None;
+    let mut ocr_ready_url: Option<String> = None;
+    if let Some(ocr_img) = ocr_ready_dyn {
+        let oname = format!("{safe_stem}_ocr_ready_{short}.jpg");
+        if let Ok(ojpeg) = encode_jpeg(&ocr_img, 94)
+            && fs::write(local_out_dir.join(&oname), &ojpeg).is_ok()
+        {
+            let _ = fs::write(lc_out_dir.join(&oname), &ojpeg);
+            ocr_ready_url = Some(format!("http://localhost:{port}/media/enhanced/{oname}"));
+            ocr_ready_name = Some(oname);
+        }
+    }
+
+    let mut resp = json!({
         "status": "enhanced",
         "mode": if mode_clean.is_empty() { "auto" } else { &mode_clean },
         "upscale_engine": upscale_engine,
@@ -1107,7 +1134,494 @@ pub fn enhance_archival_image(
         "before_quality": before_quality,
         "after_quality": after_quality,
         "display_instruction": "Display BOTH Before and After images side-by-side using ![Before · Original](original_image_url) and ![After · Enhanced](enhanced_image_url), followed by a clean Markdown table (| Metric | Before | After |) using plain readable labels (no raw variable names).",
-    }))
+    });
+    if let (Some(oname), Some(ourl), Some(obj)) = (ocr_ready_name, ocr_ready_url, resp.as_object_mut()) {
+        obj.insert("ocr_ready_filename".to_string(), Value::String(oname));
+        obj.insert("ocr_ready_image_url".to_string(), Value::String(ourl));
+    }
+    Ok(resp)
+}
+
+// ─── 5-Step Jawi Manuscript Enhancement Pipeline (Fast, Zero-Hallucination) ──
+
+struct JawiPipelineOutput {
+    visual_archival_copy: DynamicImage,
+    ocr_ready_copy: DynamicImage,
+    engine_label: String,
+    stages: Vec<String>,
+    steps: Vec<&'static str>,
+}
+
+fn find_nafnet_onnx_model(cfg: &AppConfig) -> Option<PathBuf> {
+    if let Ok(env_p) = std::env::var("NAFNET_ONNX_PATH") {
+        let p = PathBuf::from(env_p.trim());
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    let models_dir = cfg.project_root.join("models");
+    for name in ["nafnet_sidd.onnx", "nafnet_denoise.onnx", "nafnet.onnx"] {
+        let p = models_dir.join(name);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    None
+}
+
+/// Step 1a: Estimate small document skew (-8°..+8°, 0.5° step) via horizontal ink-projection variance.
+fn estimate_jawi_skew_deg(rgb: &RgbImage) -> f32 {
+    let (w, h) = rgb.dimensions();
+    if w < 32 || h < 32 {
+        return 0.0;
+    }
+    let scale = (320.0 / (w.max(h) as f32)).min(1.0);
+    let sw = ((w as f32 * scale).round() as u32).max(24);
+    let sh = ((h as f32 * scale).round() as u32).max(24);
+    let small = DynamicImage::ImageRgb8(rgb.clone())
+        .resize_exact(sw, sh, FilterType::Triangle)
+        .to_luma8();
+
+    let mut sum = 0u64;
+    for p in small.pixels() {
+        sum += u64::from(p.0[0]);
+    }
+    let mean = (sum as f32) / ((sw * sh) as f32);
+    let thresh = (mean * 0.82).clamp(40.0, 210.0) as u8;
+
+    let mut ink_pts: Vec<(f32, f32)> = Vec::new();
+    let cx = (sw as f32) * 0.5;
+    let cy = (sh as f32) * 0.5;
+    for y in 0..sh {
+        for x in 0..sw {
+            if small.get_pixel(x, y).0[0] < thresh {
+                ink_pts.push((x as f32 - cx, y as f32 - cy));
+            }
+        }
+    }
+    if ink_pts.len() < 40 {
+        return 0.0;
+    }
+
+    let mut best_angle = 0.0f32;
+    let mut best_var = -1.0f64;
+    let bins = sh as usize;
+    let mut hist = vec![0u32; bins];
+
+    let mut deg = -8.0f32;
+    while deg <= 8.01 {
+        let rad = deg.to_radians();
+        let sin_a = rad.sin();
+        let cos_a = rad.cos();
+        hist.fill(0);
+        for &(dx, dy) in &ink_pts {
+            let ry = (dx * sin_a + dy * cos_a + cy).round() as isize;
+            if ry >= 0 && (ry as usize) < bins {
+                hist[ry as usize] += 1;
+            }
+        }
+        let n = bins as f64;
+        let mean_h = hist.iter().map(|&v| f64::from(v)).sum::<f64>() / n;
+        let var = hist
+            .iter()
+            .map(|&v| {
+                let d = f64::from(v) - mean_h;
+                d * d
+            })
+            .sum::<f64>()
+            / n;
+        if var > best_var {
+            best_var = var;
+            best_angle = deg;
+        }
+        deg += 0.5;
+    }
+    if best_angle.abs() < 0.5 { 0.0 } else { best_angle }
+}
+
+/// Step 1b: Bilinear rotation filled with median paper background color (no black triangles).
+fn rotate_rgb_bilinear(rgb: &RgbImage, deg: f32, bg: Rgb<u8>) -> RgbImage {
+    let (w, h) = rgb.dimensions();
+    let rad = (-deg).to_radians();
+    let cos_a = rad.cos();
+    let sin_a = rad.sin();
+    let cx = (w as f32) * 0.5;
+    let cy = (h as f32) * 0.5;
+    let wf = w as f32;
+    let hf = h as f32;
+
+    ImageBuffer::from_fn(w, h, |x, y| {
+        let dx = x as f32 - cx;
+        let dy = y as f32 - cy;
+        let sx = dx * cos_a - dy * sin_a + cx;
+        let sy = dx * sin_a + dy * cos_a + cy;
+        if sx < 0.0 || sy < 0.0 || sx >= wf - 1.0 || sy >= hf - 1.0 {
+            return bg;
+        }
+        let x0 = sx.floor() as u32;
+        let y0 = sy.floor() as u32;
+        let fx = sx - x0 as f32;
+        let fy = sy - y0 as f32;
+        let p00 = rgb.get_pixel(x0, y0).0;
+        let p10 = rgb.get_pixel(x0 + 1, y0).0;
+        let p01 = rgb.get_pixel(x0, y0 + 1).0;
+        let p11 = rgb.get_pixel(x0 + 1, y0 + 1).0;
+        let mut out = [0u8; 3];
+        for c in 0..3 {
+            let top = f32::from(p00[c]) * (1.0 - fx) + f32::from(p10[c]) * fx;
+            let bot = f32::from(p01[c]) * (1.0 - fx) + f32::from(p11[c]) * fx;
+            out[c] = (top * (1.0 - fy) + bot * fy).round().clamp(0.0, 255.0) as u8;
+        }
+        Rgb(out)
+    })
+}
+
+/// Step 1c: Trim dark scanner borders / excess empty margin while preserving a 2.5% archival safety margin.
+fn crop_archival_margins(rgb: &RgbImage) -> RgbImage {
+    let (w, h) = rgb.dimensions();
+    if w < 64 || h < 64 {
+        return rgb.clone();
+    }
+    let mut min_x = w;
+    let mut min_y = h;
+    let mut max_x = 0u32;
+    let mut max_y = 0u32;
+    let mut count = 0usize;
+
+    // Sample interior content (ignoring 2px outer scanner edge noise)
+    for y in 2..(h - 2) {
+        for x in 2..(w - 2) {
+            let p = rgb.get_pixel(x, y).0;
+            let luma = 0.299 * f32::from(p[0]) + 0.587 * f32::from(p[1]) + 0.114 * f32::from(p[2]);
+            let is_red = p[0] > 95 && p[0] > p[1].saturating_add(28) && p[0] > p[2].saturating_add(28);
+            // Content pixel: darker ink OR rubricated red ink (not pure dark black scanner border < 18)
+            if (luma > 18.0 && luma < 175.0) || is_red {
+                min_x = min_x.min(x);
+                min_y = min_y.min(y);
+                max_x = max_x.max(x);
+                max_y = max_y.max(y);
+                count += 1;
+            }
+        }
+    }
+    if count < 80 || max_x <= min_x + 24 || max_y <= min_y + 24 {
+        return rgb.clone();
+    }
+    let pad_x = ((w as f32) * 0.025).round().max(8.0) as u32;
+    let pad_y = ((h as f32) * 0.025).round().max(8.0) as u32;
+    let x0 = min_x.saturating_sub(pad_x);
+    let y0 = min_y.saturating_sub(pad_y);
+    let x1 = (max_x + pad_x).min(w);
+    let y1 = (max_y + pad_y).min(h);
+    let cw = x1.saturating_sub(x0);
+    let ch = y1.saturating_sub(y0);
+    // Only crop if we trim meaningful excess (>4% area) and keep >=45% of image
+    if cw * ch < (w * h) * 96 / 100 && cw >= w * 45 / 100 && ch >= h * 45 / 100 {
+        DynamicImage::ImageRgb8(rgb.clone())
+            .crop_imm(x0, y0, cw, ch)
+            .to_rgb8()
+    } else {
+        rgb.clone()
+    }
+}
+
+/// Step 2: O(1) integral-image large-kernel background division (flattens shadows, stains & yellowing).
+fn jawi_flatten_illumination(rgb: &RgbImage) -> RgbImage {
+    let (w, h) = rgb.dimensions();
+    let wi = w as usize;
+    let hi = h as usize;
+    let stride = wi + 1;
+    let mut int_r = vec![0u64; (hi + 1) * stride];
+    let mut int_g = vec![0u64; (hi + 1) * stride];
+    let mut int_b = vec![0u64; (hi + 1) * stride];
+
+    for y in 0..hi {
+        let mut row_r = 0u64;
+        let mut row_g = 0u64;
+        let mut row_b = 0u64;
+        for x in 0..wi {
+            let p = rgb.get_pixel(x as u32, y as u32).0;
+            row_r += u64::from(p[0]);
+            row_g += u64::from(p[1]);
+            row_b += u64::from(p[2]);
+            let cur = (y + 1) * stride + (x + 1);
+            let up = y * stride + (x + 1);
+            int_r[cur] = int_r[up] + row_r;
+            int_g[cur] = int_g[up] + row_g;
+            int_b[cur] = int_b[up] + row_b;
+        }
+    }
+
+    let radius = (wi.min(hi) / 24).clamp(15, 65) as isize;
+    let box_mean = |integ: &[u64], x: isize, y: isize| -> f32 {
+        let x0 = (x - radius).max(0) as usize;
+        let y0 = (y - radius).max(0) as usize;
+        let x1 = (x + radius + 1).min(wi as isize) as usize;
+        let y1 = (y + radius + 1).min(hi as isize) as usize;
+        let area = ((x1 - x0) * (y1 - y0)).max(1) as f32;
+        let sum = integ[y1 * stride + x1] + integ[y0 * stride + x0]
+            - integ[y0 * stride + x1]
+            - integ[y1 * stride + x0];
+        (sum as f32) / area
+    };
+
+    // Warm archival ivory paper target (248, 245, 238) removes yellow cast cleanly without harsh clinical clipping
+    ImageBuffer::from_fn(w, h, |x, y| {
+        let p = rgb.get_pixel(x, y).0;
+        let xi = x as isize;
+        let yi = y as isize;
+        let br = box_mean(&int_r, xi, yi).max(32.0);
+        let bg = box_mean(&int_g, xi, yi).max(32.0);
+        let bb = box_mean(&int_b, xi, yi).max(32.0);
+        let nr = (f32::from(p[0]) / br * 248.0).clamp(0.0, 255.0);
+        let ng = (f32::from(p[1]) / bg * 245.0).clamp(0.0, 255.0);
+        let nb = (f32::from(p[2]) / bb * 238.0).clamp(0.0, 255.0);
+        Rgb([nr.round() as u8, ng.round() as u8, nb.round() as u8])
+    })
+}
+
+/// Step 3: Isolate Jawi red-ink rubrication mask (headings, vocalization, punctuation).
+fn detect_jawi_red_ink_mask(rgb: &RgbImage) -> Vec<bool> {
+    let (w, h) = rgb.dimensions();
+    let mut mask = vec![false; (w as usize) * (h as usize)];
+    for y in 0..h {
+        for x in 0..w {
+            let p = rgb.get_pixel(x, y).0;
+            let r = f32::from(p[0]);
+            let g = f32::from(p[1]);
+            let b = f32::from(p[2]);
+            let min_gb = g.min(b);
+            if r > 90.0 && (r - g) > 26.0 && (r - b) > 26.0 && (r - min_gb) / r.max(1.0) > 0.24 {
+                mask[(y as usize) * (w as usize) + (x as usize)] = true;
+            }
+        }
+    }
+    mask
+}
+
+/// Step 4: Fast Pure-Rust 3x3 edge-preserving bilateral filter (removes paper grain without blurring *titik*).
+fn bilateral_filter_3x3(rgb: &RgbImage) -> RgbImage {
+    let (w, h) = rgb.dimensions();
+    if w < 3 || h < 3 {
+        return rgb.clone();
+    }
+    let sigma_r_sq = 24.0f32 * 24.0f32 * 2.0;
+    let spatial = [0.6f32, 0.85, 0.6, 0.85, 1.0, 0.85, 0.6, 0.85, 0.6];
+    let mut out = rgb.clone();
+    for y in 1..(h - 1) {
+        for x in 1..(w - 1) {
+            let c = rgb.get_pixel(x, y).0;
+            let cr = f32::from(c[0]);
+            let cg = f32::from(c[1]);
+            let cb = f32::from(c[2]);
+            let (mut sr, mut sg, mut sb, mut sw) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
+            let mut k = 0usize;
+            for dy in -1i32..=1 {
+                for dx in -1i32..=1 {
+                    let n = rgb.get_pixel((x as i32 + dx) as u32, (y as i32 + dy) as u32).0;
+                    let dr = f32::from(n[0]) - cr;
+                    let dg = f32::from(n[1]) - cg;
+                    let db = f32::from(n[2]) - cb;
+                    let dist_sq = (dr * dr + dg * dg + db * db) / 3.0;
+                    let w_val = spatial[k] * (-dist_sq / sigma_r_sq).exp();
+                    sr += f32::from(n[0]) * w_val;
+                    sg += f32::from(n[1]) * w_val;
+                    sb += f32::from(n[2]) * w_val;
+                    sw += w_val;
+                    k += 1;
+                }
+            }
+            if sw > 0.0 {
+                out.put_pixel(
+                    x,
+                    y,
+                    Rgb([
+                        (sr / sw).round().clamp(0.0, 255.0) as u8,
+                        (sg / sw).round().clamp(0.0, 255.0) as u8,
+                        (sb / sw).round().clamp(0.0, 255.0) as u8,
+                    ]),
+                );
+            }
+        }
+    }
+    out
+}
+
+/// Step 5b: O(1) Integral-Image Sauvola Adaptive Binarization + red-ink foreground preservation
+/// + titik-safe 1px isolated dust removal (strictly protects 2x2 / 3x3 single-dot *titik*).
+fn jawi_sauvola_binarize_preserve_titik(rgb: &RgbImage, red_mask: &[bool]) -> RgbImage {
+    let (w, h) = rgb.dimensions();
+    let wi = w as usize;
+    let hi = h as usize;
+    let stride = wi + 1;
+    let mut int_sum = vec![0.0f64; (hi + 1) * stride];
+    let mut int_sq = vec![0.0f64; (hi + 1) * stride];
+    let mut gray = vec![0u8; wi * hi];
+
+    for y in 0..hi {
+        let mut r_sum = 0.0f64;
+        let mut r_sq = 0.0f64;
+        for x in 0..wi {
+            let p = rgb.get_pixel(x as u32, y as u32).0;
+            let l = (0.299 * f64::from(p[0]) + 0.587 * f64::from(p[1]) + 0.114 * f64::from(p[2]))
+                .round()
+                .clamp(0.0, 255.0);
+            gray[y * wi + x] = l as u8;
+            r_sum += l;
+            r_sq += l * l;
+            let cur = (y + 1) * stride + (x + 1);
+            let up = y * stride + (x + 1);
+            int_sum[cur] = int_sum[up] + r_sum;
+            int_sq[cur] = int_sq[up] + r_sq;
+        }
+    }
+
+    let rad = ((wi.min(hi) / 36).clamp(7, 20)) as isize;
+    let k_val = 0.22f64;
+    let mut fg = vec![false; wi * hi];
+
+    for y in 0..hi {
+        let y0 = (y as isize - rad).max(0) as usize;
+        let y1 = (y as isize + rad + 1).min(hi as isize) as usize;
+        for x in 0..wi {
+            let idx = y * wi + x;
+            if red_mask.get(idx).copied().unwrap_or(false) {
+                fg[idx] = true;
+                continue;
+            }
+            let x0 = (x as isize - rad).max(0) as usize;
+            let x1 = (x as isize + rad + 1).min(wi as isize) as usize;
+            let area = ((x1 - x0) * (y1 - y0)).max(1) as f64;
+            let s1 = int_sum[y1 * stride + x1] + int_sum[y0 * stride + x0]
+                - int_sum[y0 * stride + x1]
+                - int_sum[y1 * stride + x0];
+            let s2 = int_sq[y1 * stride + x1] + int_sq[y0 * stride + x0]
+                - int_sq[y0 * stride + x1]
+                - int_sq[y1 * stride + x0];
+            let mean = s1 / area;
+            let var = (s2 / area - mean * mean).max(0.0);
+            let std = var.sqrt();
+            let thresh = mean * (1.0 + k_val * (std / 128.0 - 1.0));
+            fg[idx] = f64::from(gray[idx]) < thresh;
+        }
+    }
+
+    // Remove ONLY isolated 1-pixel dust specks (all 8 neighbors white) so real 1-dot *titik* are 100% preserved
+    let mut clean_fg = fg.clone();
+    if wi >= 3 && hi >= 3 {
+        for y in 1..(hi - 1) {
+            for x in 1..(wi - 1) {
+                let idx = y * wi + x;
+                if !fg[idx] {
+                    continue;
+                }
+                let mut neighbors = 0u8;
+                for dy in -1isize..=1 {
+                    for dx in -1isize..=1 {
+                        if dx == 0 && dy == 0 {
+                            continue;
+                        }
+                        let ny = (y as isize + dy) as usize;
+                        let nx = (x as isize + dx) as usize;
+                        if fg[ny * wi + nx] {
+                            neighbors += 1;
+                        }
+                    }
+                }
+                if neighbors == 0 {
+                    clean_fg[idx] = false;
+                }
+            }
+        }
+    }
+
+    ImageBuffer::from_fn(w, h, |x, y| {
+        if clean_fg[(y as usize) * wi + (x as usize)] {
+            Rgb([14, 14, 14])
+        } else {
+            Rgb([255, 255, 255])
+        }
+    })
+}
+
+fn run_jawi_manuscript_pipeline(cfg: &AppConfig, orig: &DynamicImage) -> JawiPipelineOutput {
+    let mut stages: Vec<String> = Vec::new();
+    let mut steps: Vec<&'static str> = Vec::new();
+
+    // Step 1: Deskew & Archival Margin Cropping
+    let mut rgb = orig.to_rgb8();
+    let skew_deg = estimate_jawi_skew_deg(&rgb);
+    if skew_deg.abs() >= 0.5 {
+        let p0 = *rgb.get_pixel(rgb.width() / 2, 2.min(rgb.height() - 1));
+        rgb = rotate_rgb_bilinear(&rgb, skew_deg, p0);
+        steps.push("jawi_projection_deskew");
+        stages.push(format!("Step 1 · Deskew ({skew_deg:+.1}°) & Margin Crop"));
+    } else {
+        stages.push("Step 1 · Skew < 0.5° (straight) & Margin Crop".to_string());
+    }
+    rgb = crop_archival_margins(&rgb);
+    steps.push("archival_margin_crop");
+
+    // Step 2: Illumination Flattening & De-Yellowing (Large-Kernel Background Division)
+    let flattened = jawi_flatten_illumination(&rgb);
+    steps.push("illumination_flattening_background_division");
+    stages.push("Step 2 · Illumination Flattening & De-Yellowing (Background Division)".to_string());
+
+    // Step 3: Rubrication (Red Ink) Separation
+    let red_mask = detect_jawi_red_ink_mask(&flattened);
+    let red_count = red_mask.iter().filter(|&&b| b).count();
+    steps.push("rubrication_red_ink_separation");
+    stages.push(format!(
+        "Step 3 · Rubrication Red-Ink Mask ({red_count} px isolated)"
+    ));
+
+    // Step 4: Edge-Preserving Denoising (NAFNet-SIDD ONNX if present, else Fast Bilateral Filter)
+    let (denoised_rgb, denoise_label) = if let Some(nafnet_path) = find_nafnet_onnx_model(cfg)
+        && let Ok((img, lbl)) = run_restormer_onnx_deblur(cfg, &nafnet_path, &DynamicImage::ImageRgb8(flattened.clone()))
+    {
+        steps.push("nafnet_sidd_onnx_denoise");
+        (img.to_rgb8(), lbl)
+    } else {
+        steps.push("edge_preserving_bilateral_denoise");
+        (bilateral_filter_3x3(&flattened), "Fast Bilateral Filter".to_string())
+    };
+    stages.push(format!("Step 4 · Edge-Preserving Denoise ({denoise_label})"));
+
+    // Step 5a: Visual Archival Copy (clean color-restored + boosted red rubrication + crisp black ink)
+    let mut visual = autocontrast_rgb(&denoised_rgb, 1.0);
+    visual = unsharp_mask_rgb(&visual, 0.75);
+    let (vw, vh) = visual.dimensions();
+    if red_count > 0 && red_mask.len() == (vw as usize) * (vh as usize) {
+        for y in 0..vh {
+            for x in 0..vw {
+                let idx = (y as usize) * (vw as usize) + (x as usize);
+                if red_mask[idx] {
+                    let p = visual.get_pixel(x, y).0;
+                    // Enhance crimson clarity for human readers without losing natural parchment look
+                    let nr = (f32::from(p[0]) * 1.12).min(215.0) as u8;
+                    let ng = (f32::from(p[1]) * 0.78) as u8;
+                    let nb = (f32::from(p[2]) * 0.78) as u8;
+                    visual.put_pixel(x, y, Rgb([nr, ng, nb]));
+                }
+            }
+        }
+    }
+    steps.push("visual_archival_color_restoration");
+
+    // Step 5b: HTR/OCR Copy (Sauvola Adaptive Binarization + red-ink foreground + titik-safe 1px dust removal)
+    let ocr_ready = jawi_sauvola_binarize_preserve_titik(&denoised_rgb, &red_mask);
+    steps.push("sauvola_htr_ocr_binarization_titik_safe");
+    stages.push(
+        "Step 5 · Dual Output (Visual Archival Copy + Titik-Safe Sauvola HTR/OCR Copy)".to_string(),
+    );
+
+    JawiPipelineOutput {
+        visual_archival_copy: DynamicImage::ImageRgb8(visual),
+        ocr_ready_copy: DynamicImage::ImageRgb8(ocr_ready),
+        engine_label: format!("Jawi 5-Step Pipeline ({denoise_label} + Sauvola Dual Output)"),
+        stages,
+        steps,
+    }
 }
 
 fn white_balance_deyellow(img: &RgbImage, strength: f64) -> RgbImage {
