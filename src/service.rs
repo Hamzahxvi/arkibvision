@@ -206,6 +206,7 @@ impl ArkibService {
             768,
         )?);
         let http = reqwest::Client::builder()
+            .no_proxy()
             .timeout(std::time::Duration::from_secs(90))
             .build()
             .map_err(|e| format!("HTTP client build error: {e}"))?;
