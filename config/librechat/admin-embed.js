@@ -9878,44 +9878,15 @@
     return etaState.barEl;
   }
 
-  function syncChatSkeleton(show) {
-    var existing = document.getElementById('sh-chat-skeleton');
-    if (!show) {
-      if (existing) existing.remove();
-      return;
-    }
-    var bar = etaState.barEl;
-    if (!bar || !bar.parentNode) return;
-    if (!existing) {
-      existing = document.createElement('div');
-      existing.id = 'sh-chat-skeleton';
-      existing.className = 'sh-skeleton-card';
-      existing.setAttribute('aria-busy', 'true');
-      existing.setAttribute('aria-label', 'Menjana jawapan');
-      existing.innerHTML =
-        '<div class="sh-skeleton sh-skeleton-avatar"></div>' +
-        '<div class="sh-skeleton-lines">' +
-        '<div class="sh-skeleton sh-skeleton-line" style="width:42%;height:11px"></div>' +
-        '<div class="sh-skeleton sh-skeleton-line" style="width:92%"></div>' +
-        '<div class="sh-skeleton sh-skeleton-line" style="width:74%"></div>' +
-        '</div>';
-      bar.parentNode.insertBefore(existing, bar);
-    } else if (existing.nextSibling !== bar) {
-      bar.parentNode.insertBefore(existing, bar);
-    }
-  }
-
   function renderEtaBar(mode, elapsedSec) {
     var bar = ensureEtaBar(document.getElementById('root'));
     if (!bar) return;
     if (mode === 'hidden') {
       bar.style.display = 'none';
-      syncChatSkeleton(false);
       return;
     }
     bar.style.display = 'flex';
     if (mode === 'cancelled') {
-      syncChatSkeleton(false);
       var cLabel = CANCEL_TASK_BM[etaState.lastCancelledKey] || 'pemprosesan arkib';
       bar.className = 'arkib-eta-bar sh-progress-root is-cancelled';
       bar.innerHTML =
@@ -9929,7 +9900,6 @@
       return;
     }
     if (mode === 'done') {
-      syncChatSkeleton(false);
       bar.className = 'arkib-eta-bar sh-progress-root is-done';
       bar.innerHTML =
         '<div class="sh-progress-row">' +
@@ -9941,7 +9911,6 @@
         '</div>';
       return;
     }
-    syncChatSkeleton(true);
     var info = getEstimatedInfo(etaState.etaKey);
     var elRounded = Math.floor(elapsedSec);
     var pct = Math.max(4, Math.min(96, Math.round(calcEtaProgress(elapsedSec, info.max))));
@@ -10541,23 +10510,7 @@
     '  transition: width .35s cubic-bezier(.4,0,.2,1);',
     '}',
     '.sh-progress-indicator.is-done { background: var(--sh-success); }',
-    '.sh-progress-indicator.is-cancelled { background: var(--sh-warning); }',
-
-    /* 10. shadcn Base: Skeleton Component (Centered & Width-Matched to Chat Composer) */
-    '.sh-skeleton-card {',
-    '  display: flex; align-items: flex-start; gap: 12px; padding: 12px 14px;',
-    '  width: 100%; max-width: 768px; margin: 0 auto 8px auto; box-sizing: border-box;',
-    '  border-radius: var(--sh-radius); border: 1px solid var(--sh-border);',
-    '  background: var(--sh-card); animation: shToastIn .15s ease-out;',
-    '}',
-    '.sh-skeleton {',
-    '  border-radius: 6px; background: var(--sh-secondary);',
-    '  animation: shPulse 1.6s cubic-bezier(.4,0,.6,1) infinite;',
-    '}',
-    '.sh-skeleton-avatar { width: 32px; height: 32px; border-radius: 9999px; flex-shrink: 0; }',
-    '.sh-skeleton-lines { flex: 1; display: flex; flex-direction: column; gap: 8px; padding-top: 2px; }',
-    '.sh-skeleton-line { height: 12px; border-radius: 5px; }',
-    '@keyframes shPulse { 0%, 100% { opacity: 1; } 50% { opacity: .42; } }'
+    '.sh-progress-indicator.is-cancelled { background: var(--sh-warning); }'
   ].join('\n');
 
   if (!document.getElementById('arkib-shadcn-ui-css')) {
