@@ -8770,59 +8770,7 @@
       };
     }
 
-    // 4. Image Quality / Restoration / Enhancement — ONLY when an image is actually present or explicitly discussed!
-    var explicitImageQuality = /(gambar yang dimuat naik|semak kualiti|kualiti rendah|kualiti gambar|kualiti imej|peningkatan kualiti|gambar.*kabur|imej.*kabur|kekuningan|tajamkan|pulihkan gambar|upscale|super-resolution|image quality|blurry image|yellowed photo)/i.test(combined);
-    if (explicitImageQuality && (hasChatImage || /gambar yang dimuat naik|semak kualiti|kualiti gambar|kualiti imej|kualiti rendah/i.test(combined))) {
-      return {
-        surfaceId: 'quality-restore-followup',
-        breadcrumb: ['Arkib', 'Pemuliharaan Imej', 'Cadangan Tindakan'],
-        title: 'Cadangan Pemuliharaan & Peningkatan Gambar',
-        subtitle: 'Pilih satu teknik pemuliharaan di bawah untuk baiki gambar ini dengan 1 klik.',
-        badge: 'Pilihan Tunggal',
-        choicePicker: {
-          selectionMode: 'single',
-          defaultValue: 'auto_2x',
-          options: [
-            {
-              id: 'auto_2x',
-              label: 'Pulih & Tajamkan Automatik (2×)',
-              description: 'Tingkatkan kejelasan, baiki kualiti rendah, dan paparkan gambar sebelum & selepas',
-              prompt: 'Pulihkan, tajamkan, dan tingkatkan kualiti gambar terakhir (2×) serta paparkan perbandingan gambar dan metrik sebelum dan selepas.'
-            },
-            {
-              id: 'ai_4x',
-              label: 'AI Super-Resolution (4×)',
-              description: 'Maksimumkan ketajaman dan besarkan resolusi sehingga 4× untuk gambar sangat kabur',
-              prompt: 'Tingkatkan resolusi gambar terakhir menggunakan AI Super-Resolution (4×) serta paparkan perbandingan sebelum dan selepas.'
-            },
-            {
-              id: 'deyellow',
-              label: 'Buang Kesan Kuning & Pulih Warna',
-              description: 'Hilangkan kekuningan, kotoran, dan kembalikan tona warna asal arkib',
-              prompt: 'Hilangkan kesan kuning dan pulihkan warna asal gambar arkib terakhir serta paparkan perbandingan sebelum dan selepas.'
-            },
-            {
-              id: 'jawi_ink',
-              label: 'Tingkatkan Kontras Dakwat Jawi / Dokumen',
-              description: 'Perjelaskan dakwat pudar supaya tulisan manuskrip dan dokumen lebih mudah dibaca',
-              prompt: 'Tingkatkan kontras dakwat pada gambar dokumen terakhir untuk bacaan yang lebih jelas.'
-            },
-            {
-              id: 'auth',
-              label: 'Semak Ketulenan & Forensik Gambar',
-              description: 'Periksa sama ada gambar asli dan kesan sebarang tanda suntingan atau manipulasi',
-              prompt: 'Semak ketulenan dan analisis forensik gambar terakhir yang dimuat naik.'
-            }
-          ]
-        },
-        modifier: {
-          label: 'Sertakan jadual perbandingan metrik sebelum & selepas',
-          checked: true,
-          appendPrompt: ' Sila sertakan jadual perbandingan metrik sebelum dan selepas yang jelas.'
-        },
-        primaryButton: 'Jalankan Pemuliharaan'
-      };
-    }
+    // 4. Image Quality / Restoration / Enhancement — handled by the context-aware shadcn Questionnaire (sh-q-inline)
 
     // 5. Jawi / OCR / Manuscript / Transcription (also catches collapsed "Ran 2 actions · arkib-tools" OCR turns!)
     var hasJawiChars = /[\u0600-\u06FF]/.test(txt);
