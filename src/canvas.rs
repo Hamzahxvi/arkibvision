@@ -1514,7 +1514,7 @@ async fn canvas_inspect_image(
     let engine = state.service.engine.clone();
     let tmp_clone = tmp_path.clone();
     let (face_count, is_natural_scene, is_blurry, b64_small) = tokio::task::spawn_blocking(move || {
-        let faces = engine.detect_faces(&tmp_clone).map(|v| v.len()).unwrap_or(0);
+        let faces = engine.extract_features_from_path(&tmp_clone).map(|v| v.len()).unwrap_or(0);
         let is_nat = crate::vision_ops::load_rgb_image(&tmp_clone)
             .ok()
             .map(|img| crate::conservation::classify_image_domain(&img.to_rgb8()).is_natural_scene)
