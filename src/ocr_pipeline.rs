@@ -909,7 +909,39 @@ async fn call_kraken_htr_service(
     })
 }
 
-/// Optional dedicated GPU Jawi VLM endpoint (`budaya-lab/Jawi-OCR-Qwen-v2` via Ollama / OpenAI-compatible API).
+/// Auto-resolve `budaya-lab/Jawi-OCR-Qwen-v2` model name:
+/// 1. Explicit `ARKIB_JAWI_VLM_MODEL` env var (e.g. `jawi-ocr-qwen-v2`), OR
+/// 2. Auto-detect `jawi-ocr-qwen-v2` in local Ollama `/api/tags` so zero manual env setup is needed.
+pub async fn resolve_jawi_vlm_model(cfg: &AppConfig) -> Option<String> {
+    if let Ok(m) = std::env::var("ARKIB_JAWI_VLM_MODEL") {
+        let trimmed = m.trim();
+        if !trimmed.is_empty() {
+            return Some(trimmed.to_string());
+        }
+    }
+    let tags_url = cfg.ollama_url.replace("/api/chat", "/api/tags");
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(2))
+        .build()
+        .ok()?;
+    let resp = client.get(&tags_url).send().await.ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let body: Value = resp.json().await.ok()?;
+    let models = body.get("models")?.as_array()?;
+    for item in models {
+        if let Some(name) = item.get("name").and_then(Value::as_str) {
+            let low = name.to_ascii_lowercase();
+            if low.starts_with("jawi-ocr-qwen-v2") || low.contains("jawi-ocr-qwen") {
+                return Some(name.to_string());
+            }
+        }
+    }
+    None
+}
+
+/// Optional dedicated Jawi VLM endpoint (`budaya-lab/Jawi-OCR-Qwen-v2` via Ollama / OpenAI-compatible API).
 async fn call_dedicated_jawi_vlm_b64(
     cfg: &AppConfig,
     b64: &str,
@@ -922,13 +954,15 @@ async fn call_dedicated_jawi_vlm_b64(
         .build()
         .ok()?;
     let prompt = if single_line {
-        "Transcribe this single dewarped archival manuscript line verbatim. Preserve all Jawi letters (چ ڠ ڤ ݢ ۏ ڽ) and punctuation. Output only the transcribed line."
+        "Transcribe this single dewarped archival manuscript line verbatim in pure unvocalized Jawi ONLY (NO Arabic harakat/baris marks). Preserve all Jawi letters (چ ڠ ڤ ݢ ۏ ڽ) and punctuation. Output only the transcribed line."
     } else {
-        "Transcribe all visible Jawi/Arabic and Rumi text in this archival manuscript line by line verbatim. Preserve all Jawi letters (چ ڠ ڤ ݢ ۏ ڽ) and punctuation. Do not translate or summarize."
+        "Transcribe all visible Jawi and Rumi text line by line verbatim in pure unvocalized Jawi ONLY (NO Arabic harakat/baris marks). Preserve all Jawi letters (چ ڠ ڤ ݢ ۏ ڽ) and punctuation. Do not translate or summarize."
     };
     let payload = json!({
         "model": model,
         "stream": false,
+        "think": false,
+        "keep_alive": "10m",
         "options": { "temperature": 0.0, "num_predict": if single_line { 256 } else { 1536 } },
         "messages": [
             { "role": "user", "content": prompt, "images": [b64] }
@@ -943,7 +977,7 @@ async fn call_dedicated_jawi_vlm_b64(
     body.pointer("/message/content")
         .or_else(|| body.pointer("/choices/0/message/content"))
         .and_then(Value::as_str)
-        .map(|s| s.trim().to_string())
+        .map(|s| crate::jawi::strip_arabic_harakat(s).trim().to_string())
         .filter(|s| !s.is_empty())
 }
 
@@ -1266,6 +1300,14 @@ pub async fn run_specialized_recognition_and_postcorrect(
             {
                 engine_used = "paddleocr-ar-shape-only";
                 raw_text = Some(txt);
+            } else if let Some(model) = resolve_jawi_vlm_model(cfg).await {
+                let url = std::env::var("ARKIB_JAWI_VLM_URL").unwrap_or_default();
+                if let Some(txt) =
+                    call_dedicated_jawi_vlm(cfg, &branch_a_path, url.trim(), model.trim()).await
+                {
+                    engine_used = "ImageMagick + Jawi-OCR-Qwen-v2 (Suggestion Mode)";
+                    raw_text = Some(txt);
+                }
             }
         }
         OcrTrack::TrackCHandwrittenManuscript => {
@@ -1290,7 +1332,7 @@ pub async fn run_specialized_recognition_and_postcorrect(
                     engine_used = "ImageMagick Grayscale + Kraken blla & CRNN (.mlmodel)";
                     alto_xml = kresp.alto_xml;
 
-                    let jawi_vlm_model = std::env::var("ARKIB_JAWI_VLM_MODEL").unwrap_or_default();
+                    let jawi_vlm_model = resolve_jawi_vlm_model(cfg).await.unwrap_or_default();
                     let jawi_vlm_url = std::env::var("ARKIB_JAWI_VLM_URL").unwrap_or_default();
                     let rgb_opt = if !jawi_vlm_model.trim().is_empty() && !kresp.lines.is_empty() {
                         let p_img = branch_a_path.clone();
@@ -1364,14 +1406,12 @@ pub async fn run_specialized_recognition_and_postcorrect(
                         raw_text = Some(kresp.joined_text);
                     }
                 }
-            } else if let Ok(model) = std::env::var("ARKIB_JAWI_VLM_MODEL")
-                && !model.trim().is_empty()
-            {
+            } else if let Some(model) = resolve_jawi_vlm_model(cfg).await {
                 let url = std::env::var("ARKIB_JAWI_VLM_URL").unwrap_or_default();
                 if let Some(txt) =
                     call_dedicated_jawi_vlm(cfg, &branch_a_path, url.trim(), model.trim()).await
                 {
-                    engine_used = "ImageMagick + Dedicated Jawi VLM (Suggestion Mode)";
+                    engine_used = "ImageMagick + Jawi-OCR-Qwen-v2 (Suggestion Mode)";
                     raw_text = Some(txt);
                 }
             }
