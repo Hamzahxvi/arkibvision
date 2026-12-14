@@ -1572,6 +1572,44 @@ impl ArkibService {
                         }),
                     );
                 }
+
+                // Build clean deterministic Markdown table + full Rumi reading blockquote
+                let j_lines: Vec<String> = text
+                    .lines()
+                    .map(str::trim)
+                    .filter(|l| !l.is_empty())
+                    .map(str::to_string)
+                    .collect();
+                let r_lines: Vec<String> = obj
+                    .get("standard_malay_rumi_lines")
+                    .and_then(Value::as_array)
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(Value::as_str)
+                            .map(|s| s.trim().to_string())
+                            .filter(|s| !s.is_empty())
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                if !j_lines.is_empty() && !r_lines.is_empty() {
+                    let mut md = String::from("| Teks Jawi | Rumi (DBP) |\n| :--- | :--- |\n");
+                    let mut full_items: Vec<String> = Vec::new();
+                    for (idx, jl) in j_lines.iter().enumerate() {
+                        let rl = r_lines.get(idx).map(String::as_str).unwrap_or("");
+                        let cap = if let Some(first) = rl.chars().next() {
+                            format!("{}{}", first.to_uppercase(), &rl[first.len_utf8()..])
+                        } else {
+                            String::new()
+                        };
+                        md.push_str(&format!("| {} | {} |\n", jl.replace('|', " "), cap.replace('|', " ")));
+                        if !cap.is_empty() {
+                            full_items.push(cap);
+                        }
+                    }
+                    let sep = if full_items.iter().all(|s| !s.contains(' ')) { ", " } else { " " };
+                    md.push_str(&format!("\n**Bacaan Penuh (Rumi DBP):**\n> {}", full_items.join(sep)));
+                    obj.insert("formatted_markdown_table".to_string(), Value::String(md));
+                }
             }
             let mut sess = Map::new();
             sess.insert("raw_jawi_text".to_string(), Value::String(text.to_string()));
