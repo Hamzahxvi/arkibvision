@@ -10780,15 +10780,22 @@
     if (!form || form.closest('#rf-admin-stage') || form.closest('#ac-drawer')) return;
     var textVal = (ta.tagName === 'TEXTAREA' || ta.tagName === 'INPUT') ? (ta.value || '') : (ta.textContent || '');
     if (textVal.trim().length > 0) return;
-    var hasImg = !!form.querySelector('img, [data-testid*="file"], [aria-label*="Remove" i]');
+    var scope = form.parentElement || form;
+    var hasImg = !!scope.querySelector('img[src^="blob:"], img[src*="/images/"], [data-testid*="file"], [aria-label*="Remove" i], button[aria-label*="Delete" i]');
     if (!hasImg) return;
     e.preventDefault();
     e.stopImmediatePropagation();
     showInstantImageActionConfirmation(form);
   }
 
+  document.addEventListener('submit', function (e) {
+    if (e.target && e.target.querySelector && e.target.querySelector('#prompt-textarea')) {
+      interceptEmptyImageSend(e);
+    }
+  }, true);
+
   document.addEventListener('click', function (e) {
-    var btn = e.target && e.target.closest && e.target.closest('button[data-testid="send-button"], button[type="submit"]');
+    var btn = e.target && e.target.closest && e.target.closest('button[data-testid="send-button"], button[type="submit"], button[aria-label*="Send" i]');
     if (btn && btn.closest && btn.closest('form') && btn.closest('form').querySelector('#prompt-textarea')) {
       interceptEmptyImageSend(e);
     }
