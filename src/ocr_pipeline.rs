@@ -23,11 +23,15 @@ use crate::vision_ops::{
     detect_red_ink_rubrication, encode_image_b64, encode_jpeg, load_rgb_image, sauvola_blend_70_30,
 };
 use base64::Engine as _;
-use image::{DynamicImage, RgbImage, imageops};
+use image::{DynamicImage, GenericImageView, RgbImage, imageops};
+use ort::session::Session;
+use ort::session::builder::GraphOptimizationLevel;
+use ort::value::Tensor;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Instant;
+use uuid::Uuid;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OcrTrack {
@@ -1289,6 +1293,20 @@ pub async fn run_specialized_recognition_and_postcorrect(
     }
 
     let elapsed_ms = t0.elapsed().as_millis() as u64;
+    // Stage 3: DocLayout-YOLO ONNX zone detection (or deterministic fallback zones)
+    let stage3_zones = detect_page_zones(cfg, image_path, track, segmented_lines);
+    let stage3_zones_json: Vec<Value> = stage3_zones
+        .iter()
+        .map(|z| {
+            json!({
+                "type": z.zone_type,
+                "bbox": z.bbox,
+                "confidence": (z.confidence * 1000.0).round() / 1000.0,
+                "detector": z.detector,
+            })
+        })
+        .collect();
+
     if let Some(extracted) = raw_text {
         // Stage 6: Unicode normalization + dropped-dot rasm lexicon repair + Rumi decode + Hijri colophon dates
         let post = post_correct_jawi_ocr(&extracted);
@@ -1297,7 +1315,25 @@ pub async fn run_specialized_recognition_and_postcorrect(
             .unwrap_or(&extracted)
             .to_string();
         let decoded = decode_jawi_text(norm_jawi.clone()).ok();
+        let rumi_text = decoded
+            .as_ref()
+            .and_then(|v| v["standard_malay_rumi_text"].as_str())
+            .unwrap_or("")
+            .to_string();
         let colophon_dates = extract_hijri_colophon_dates(&norm_jawi);
+
+        // Stage 8: Per-zone JSON archive ({ page, zone, engine, jawi, rumi, confidence, bbox })
+        // + optional PyMuPDF invisible-text Searchable PDF builder
+        let stage8_records = build_stage8_archive_records(
+            track,
+            &stage3_zones,
+            &alto_line_coordinates,
+            &norm_jawi,
+            &rumi_text,
+        );
+        let (archive_json_path, searchable_pdf_path, searchable_pdf_status) =
+            persist_stage8_archive_outputs(cfg, image_path, &stage8_records).await;
+
         json!({
             "mode": "specialized_engine_completed",
             "mandatory_toolchain": track.mandatory_toolchain(),
@@ -1305,6 +1341,10 @@ pub async fn run_specialized_recognition_and_postcorrect(
             "imagemagick_status": imagemagick_status,
             "engine_used": engine_used,
             "elapsed_ms": elapsed_ms,
+            "stage3_detected_zones": {
+                "page": 1,
+                "zones": stage3_zones_json,
+            },
             "confidence_gate_threshold": conf_threshold,
             "low_confidence_lines_count": low_confidence_lines.len(),
             "low_confidence_lines": low_confidence_lines,
@@ -1316,6 +1356,10 @@ pub async fn run_specialized_recognition_and_postcorrect(
             "stage6_post_correction": post,
             "stage6_colophon_hijri_dates": colophon_dates,
             "jawi_decode": decoded,
+            "stage8_archive_records": stage8_records,
+            "stage8_archive_json_path": archive_json_path,
+            "stage8_searchable_pdf_path": searchable_pdf_path,
+            "stage8_searchable_pdf_status": searchable_pdf_status,
         })
     } else {
         json!({
@@ -1325,10 +1369,14 @@ pub async fn run_specialized_recognition_and_postcorrect(
             "imagemagick_status": imagemagick_status,
             "engine_used": engine_used,
             "elapsed_ms": elapsed_ms,
+            "stage3_detected_zones": {
+                "page": 1,
+                "zones": stage3_zones_json,
+            },
             "confidence_gate_threshold": conf_threshold,
             "dewarped_strip_target_height_px": target_strip_h,
             "note": format!(
-                "Strict required stack for {}: {:?}. Set ARKIB_PYMUPDF_URL / ARKIB_IMAGEMAGICK_BIN / ARKIB_PADDLEOCR_URL (OCR) or ARKIB_KRAKEN_URL + ARKIB_KRAKEN_JAWI_MODEL (HTR) on the production server. Local titik-safe strips are ready below for VLM fallback.",
+                "Strict required stack for {}: {:?}. Set ARKIB_PYMUPDF_URL / ARKIB_IMAGEMAGICK_BIN / ARKIB_PADDLEOCR_URL (OCR) or ARKIB_KRAKEN_URL + ARKIB_KRAKEN_JAWI_MODEL (HTR) and optional models/doclayout_yolo.onnx on the production server. Local titik-safe strips are ready below for VLM fallback.",
                 track.display_label(),
                 track.mandatory_toolchain()
             ),
@@ -1336,10 +1384,421 @@ pub async fn run_specialized_recognition_and_postcorrect(
     }
 }
 
+// ─── Stage 3: DocLayout-YOLO ONNX Zone Detector (Ryzen CPU Friendly) ─────────
+
+#[derive(Debug, Clone)]
+pub struct DetectedZone {
+    pub zone_type: &'static str,
+    pub bbox: [u32; 4], // [x1, y1, x2, y2]
+    pub confidence: f64,
+    pub detector: &'static str,
+}
+
+fn find_doclayout_yolo_onnx(cfg: &AppConfig) -> Option<PathBuf> {
+    if let Ok(env_p) = std::env::var("DOCLAYOUT_YOLO_ONNX_PATH") {
+        let p = PathBuf::from(env_p.trim());
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    let models_dir = cfg.project_root.join("models");
+    for name in [
+        "doclayout_yolo.onnx",
+        "doclayout_yolo_docstructbench.onnx",
+        "yolov8n_doclayout.onnx",
+        "yolov8n.onnx",
+    ] {
+        let p = models_dir.join(name);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    None
+}
+
+fn map_doclayout_class(cls_id: usize, is_jawi_track: bool) -> &'static str {
+    match cls_id {
+        0 => {
+            if is_jawi_track {
+                "main_jawi"
+            } else {
+                "main_text"
+            }
+        }
+        1 => {
+            if is_jawi_track {
+                "main_jawi"
+            } else {
+                "main_text"
+            }
+        }
+        2 => "marginalia",
+        3 => "seal",
+        4 => "rubrication",
+        5 => "table",
+        6 => "damage",
+        _ => {
+            if is_jawi_track {
+                "main_jawi"
+            } else {
+                "main_text"
+            }
+        }
+    }
+}
+
+fn bbox_iou(a: [u32; 4], b: [u32; 4]) -> f64 {
+    let ix1 = a[0].max(b[0]);
+    let iy1 = a[1].max(b[1]);
+    let ix2 = a[2].min(b[2]);
+    let iy2 = a[3].min(b[3]);
+    if ix2 <= ix1 || iy2 <= iy1 {
+        return 0.0;
+    }
+    let inter = f64::from(ix2 - ix1) * f64::from(iy2 - iy1);
+    let area_a = f64::from(a[2].saturating_sub(a[0])) * f64::from(a[3].saturating_sub(a[1]));
+    let area_b = f64::from(b[2].saturating_sub(b[0])) * f64::from(b[3].saturating_sub(b[1]));
+    inter / (area_a + area_b - inter).max(1.0)
+}
+
+/// Runs DocLayout-YOLO / YOLOv8n ONNX (`640x640` or `1024x1024`) on CPU via ONNX Runtime (`ort`).
+fn run_doclayout_yolo_onnx(
+    cfg: &AppConfig,
+    model_path: &Path,
+    orig: &DynamicImage,
+    is_jawi_track: bool,
+) -> Result<Vec<DetectedZone>, String> {
+    let env = ort::init_from(&cfg.ort_dylib_path)
+        .map_err(|e| format!("ORT init error: {e}"))?
+        .build()
+        .map_err(|e| format!("ORT env error: {e}"))?;
+    let mut sess = Session::builder(&env)
+        .map_err(|e| format!("ORT YOLO builder error: {e}"))?
+        .with_optimization_level(GraphOptimizationLevel::Level3)
+        .map_err(|e| format!("ORT YOLO opt error: {e}"))?
+        .with_intra_threads(4)
+        .map_err(|e| format!("ORT YOLO threads error: {e}"))?
+        .commit_from_file(model_path)
+        .map_err(|e| format!("ORT YOLO load error: {e}"))?;
+
+    let in_name = sess
+        .inputs()
+        .first()
+        .map(|i| i.name().to_string())
+        .unwrap_or_else(|| "images".to_string());
+    let side: usize = std::env::var("DOCLAYOUT_YOLO_IMG_SIZE")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(640)
+        .clamp(320, 1280);
+
+    let (orig_w, orig_h) = orig.dimensions();
+    let resized = orig.resize_exact(side as u32, side as u32, imageops::FilterType::Triangle);
+    let rgb = resized.to_rgb8();
+    let plane = side * side;
+    let mut data = vec![0.0f32; 3 * plane];
+    for y in 0..side {
+        for x in 0..side {
+            let p = rgb.get_pixel(x as u32, y as u32).0;
+            let idx = y * side + x;
+            data[idx] = f32::from(p[0]) / 255.0;
+            data[plane + idx] = f32::from(p[1]) / 255.0;
+            data[2 * plane + idx] = f32::from(p[2]) / 255.0;
+        }
+    }
+
+    let tensor = Tensor::from_array(([1usize, 3, side, side], data))
+        .map_err(|e| format!("YOLO tensor error: {e}"))?;
+    let outputs = sess
+        .run(ort::inputs![in_name.as_str() => tensor])
+        .map_err(|e| format!("YOLO run error: {e}"))?;
+    let (shape, out) = outputs[0]
+        .try_extract_tensor::<f32>()
+        .map_err(|e| format!("YOLO extract error: {e}"))?;
+
+    let sx = f64::from(orig_w) / (side as f64);
+    let sy = f64::from(orig_h) / (side as f64);
+    let mut cands: Vec<DetectedZone> = Vec::new();
+
+    if shape.len() == 3 && shape[2] == 6 {
+        // NMS-fused DocLayout-YOLO format: [1, N, 6] => [x1, y1, x2, y2, conf, cls]
+        let n = shape[1] as usize;
+        for i in 0..n {
+            let base = i * 6;
+            let conf = f64::from(out[base + 4]);
+            if conf < 0.30 {
+                continue;
+            }
+            let x1 = (f64::from(out[base]) * sx).clamp(0.0, f64::from(orig_w - 1)) as u32;
+            let y1 = (f64::from(out[base + 1]) * sy).clamp(0.0, f64::from(orig_h - 1)) as u32;
+            let x2 = (f64::from(out[base + 2]) * sx).clamp(f64::from(x1 + 1), f64::from(orig_w)) as u32;
+            let y2 = (f64::from(out[base + 3]) * sy).clamp(f64::from(y1 + 1), f64::from(orig_h)) as u32;
+            let cls = out[base + 5].round().max(0.0) as usize;
+            cands.push(DetectedZone {
+                zone_type: map_doclayout_class(cls, is_jawi_track),
+                bbox: [x1, y1, x2, y2],
+                confidence: conf,
+                detector: "DocLayout-YOLO ONNX",
+            });
+        }
+    } else if shape.len() == 3 && shape[1] >= 5 {
+        // Raw YOLOv8 format: [1, 4+C, N]
+        let dims = shape[1] as usize;
+        let n = shape[2] as usize;
+        let num_cls = dims - 4;
+        for i in 0..n {
+            let mut best_c = 0usize;
+            let mut best_s = 0.0f32;
+            for c in 0..num_cls {
+                let s = out[(4 + c) * n + i];
+                if s > best_s {
+                    best_s = s;
+                    best_c = c;
+                }
+            }
+            if best_s < 0.30 {
+                continue;
+            }
+            let cx = f64::from(out[i]);
+            let cy = f64::from(out[n + i]);
+            let bw = f64::from(out[2 * n + i]);
+            let bh = f64::from(out[3 * n + i]);
+            let x1 = ((cx - bw * 0.5) * sx).clamp(0.0, f64::from(orig_w - 1)) as u32;
+            let y1 = ((cy - bh * 0.5) * sy).clamp(0.0, f64::from(orig_h - 1)) as u32;
+            let x2 = ((cx + bw * 0.5) * sx).clamp(f64::from(x1 + 1), f64::from(orig_w)) as u32;
+            let y2 = ((cy + bh * 0.5) * sy).clamp(f64::from(y1 + 1), f64::from(orig_h)) as u32;
+            cands.push(DetectedZone {
+                zone_type: map_doclayout_class(best_c, is_jawi_track),
+                bbox: [x1, y1, x2, y2],
+                confidence: f64::from(best_s),
+                detector: "YOLOv8n-DocLayout ONNX",
+            });
+        }
+    }
+
+    // Greedy NMS (IoU = 0.45)
+    cands.sort_by(|a, b| b.confidence.total_cmp(&a.confidence));
+    let mut kept: Vec<DetectedZone> = Vec::new();
+    for cand in cands {
+        if kept.iter().all(|k| bbox_iou(k.bbox, cand.bbox) < 0.45) {
+            kept.push(cand);
+        }
+    }
+    Ok(kept)
+}
+
+/// Stage 3 Zone Detector: runs DocLayout-YOLO ONNX if dropped in `models/`, otherwise builds
+/// clean archival zones (`main_jawi`/`main_text`, `marginalia`, `colophon`) from segmented lines.
+pub fn detect_page_zones(
+    cfg: &AppConfig,
+    image_path: &Path,
+    track: OcrTrack,
+    segmented_lines: &[SegmentedLine],
+) -> Vec<DetectedZone> {
+    let is_jawi = track != OcrTrack::TrackAPrintedRumi;
+    if let Some(yolo_path) = find_doclayout_yolo_onnx(cfg)
+        && let Ok(img) = load_rgb_image(image_path)
+        && let Ok(zones) = run_doclayout_yolo_onnx(cfg, &yolo_path, &img, is_jawi)
+        && !zones.is_empty()
+    {
+        return zones;
+    }
+
+    // Deterministic zone grouping fallback from Stage 2 segmented lines
+    let mut zones: Vec<DetectedZone> = Vec::new();
+    for &rtype in &["matan", "colophon", "marginalia"] {
+        let mut min_x = u32::MAX;
+        let mut min_y = u32::MAX;
+        let mut max_x = 0u32;
+        let mut max_y = 0u32;
+        let mut count = 0usize;
+        for l in segmented_lines.iter().filter(|l| l.region_type == rtype) {
+            min_x = min_x.min(l.x0 as u32);
+            min_y = min_y.min(l.y0 as u32);
+            max_x = max_x.max(l.x1 as u32);
+            max_y = max_y.max(l.y1 as u32);
+            count += 1;
+        }
+        if count > 0 && max_x > min_x && max_y > min_y {
+            let ztype = match rtype {
+                "matan" => {
+                    if is_jawi {
+                        "main_jawi"
+                    } else {
+                        "main_text"
+                    }
+                }
+                "colophon" => "colophon",
+                _ => "marginalia",
+            };
+            zones.push(DetectedZone {
+                zone_type: ztype,
+                bbox: [min_x, min_y, max_x, max_y],
+                confidence: 0.85,
+                detector: "Native Layout Zone Fallback (drop models/doclayout_yolo.onnx for YOLO)",
+            });
+        }
+    }
+    zones
+}
+
+// ─── Stage 8: Per-Zone JSON Archive & PyMuPDF Searchable PDF Builder ─────────
+
+/// Builds the Stage 8 structured archival JSON records per page, per zone, per line:
+/// `{ page, zone, engine, jawi, rumi, confidence, bbox }`.
+/// For PaddleOCR zones: `engine: "paddleocr"` and `jawi: null`.
+pub fn build_stage8_archive_records(
+    track: OcrTrack,
+    zones: &[DetectedZone],
+    alto_lines: &[Value],
+    jawi_text: &str,
+    rumi_text: &str,
+) -> Vec<Value> {
+    let is_kraken = track == OcrTrack::TrackCHandwrittenManuscript;
+    let engine = if is_kraken { "kraken" } else { "paddleocr" };
+    let primary_zone = zones
+        .first()
+        .map(|z| z.zone_type)
+        .unwrap_or(if is_kraken { "main_jawi" } else { "main_text" });
+    let primary_bbox = zones.first().map(|z| z.bbox).unwrap_or([0, 0, 0, 0]);
+
+    if !alto_lines.is_empty() {
+        return alto_lines
+            .iter()
+            .map(|l| {
+                let txt = l.get("text").and_then(Value::as_str).unwrap_or("");
+                let conf = l.get("confidence").and_then(Value::as_f64).unwrap_or(0.90);
+                let decoded_line = if is_kraken {
+                    decode_jawi_text(txt.to_string())
+                        .ok()
+                        .and_then(|v| v["standard_malay_rumi_text"].as_str().map(str::to_string))
+                        .unwrap_or_else(|| txt.to_string())
+                } else {
+                    txt.to_string()
+                };
+                json!({
+                    "page": 1,
+                    "zone": primary_zone,
+                    "engine": engine,
+                    "jawi": if is_kraken { Value::String(txt.to_string()) } else { Value::Null },
+                    "rumi": decoded_line,
+                    "confidence": (conf * 1000.0).round() / 1000.0,
+                    "bbox": primary_bbox,
+                })
+            })
+            .collect();
+    }
+
+    vec![json!({
+        "page": 1,
+        "zone": primary_zone,
+        "engine": engine,
+        "jawi": if is_kraken { Value::String(jawi_text.to_string()) } else { Value::Null },
+        "rumi": if rumi_text.is_empty() { jawi_text } else { rumi_text },
+        "confidence": 0.90,
+        "bbox": primary_bbox,
+    })]
+}
+
+/// Persists Stage 8 per-zone JSON archive to `data/processed/ocr_archives/` and optionally calls
+/// `ARKIB_PYMUPDF_SEARCHABLE_PDF_URL` to embed an invisible searchable text layer over the scan.
+async fn persist_stage8_archive_outputs(
+    cfg: &AppConfig,
+    image_path: &Path,
+    records: &[Value],
+) -> (Option<String>, Option<String>, &'static str) {
+    let out_dir = cfg.project_root.join("data").join("processed").join("ocr_archives");
+    let _ = std::fs::create_dir_all(&out_dir);
+    let stem = image_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("archival_page");
+    let short = &Uuid::new_v4().simple().to_string()[..8];
+
+    let json_path = out_dir.join(format!("{stem}_archive_{short}.json"));
+    let saved_json = serde_json::to_vec_pretty(&json!({
+        "page": 1,
+        "source_file": image_path.file_name().and_then(|s| s.to_str()).unwrap_or(""),
+        "records": records,
+    }))
+    .ok()
+    .and_then(|bytes| std::fs::write(&json_path, bytes).ok())
+    .map(|_| json_path.to_string_lossy().to_string());
+
+    if let Ok(url) = std::env::var("ARKIB_PYMUPDF_SEARCHABLE_PDF_URL")
+        && !url.trim().is_empty()
+    {
+        let p = image_path.to_path_buf();
+        if let Ok(Ok(b64)) = tokio::task::spawn_blocking(move || encode_image_b64(&p, 2400)).await
+            && let Ok(client) = reqwest::Client::builder()
+                .no_proxy()
+                .timeout(std::time::Duration::from_secs(60))
+                .build()
+            && let Ok(resp) = client
+                .post(url.trim())
+                .json(&json!({ "image_base64": b64, "records": records }))
+                .send()
+                .await
+            && resp.status().is_success()
+            && let Ok(body) = resp.json::<Value>().await
+            && let Some(pdf_b64) = body.get("pdf_base64").and_then(Value::as_str)
+            && let Ok(pdf_bytes) = base64::engine::general_purpose::STANDARD.decode(pdf_b64)
+        {
+            let pdf_path = out_dir.join(format!("{stem}_searchable_{short}.pdf"));
+            if std::fs::write(&pdf_path, pdf_bytes).is_ok() {
+                return (
+                    saved_json,
+                    Some(pdf_path.to_string_lossy().to_string()),
+                    "PyMuPDF Searchable PDF built (original scan + invisible text layer)",
+                );
+            }
+        }
+    }
+
+    (
+        saved_json,
+        None,
+        "JSON archive saved (set ARKIB_PYMUPDF_SEARCHABLE_PDF_URL for invisible-text Searchable PDF)",
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use image::Rgb;
+
+    #[test]
+    fn test_stage3_zones_and_stage8_archive_json() {
+        let zones = vec![DetectedZone {
+            zone_type: "main_jawi",
+            bbox: [40, 60, 760, 1020],
+            confidence: 0.94,
+            detector: "DocLayout-YOLO ONNX",
+        }];
+        let kraken_recs = build_stage8_archive_records(
+            OcrTrack::TrackCHandwrittenManuscript,
+            &zones,
+            &[],
+            "اركيب نڬارا مليسيا",
+            "Arkib Negara Malaysia",
+        );
+        assert_eq!(kraken_recs.len(), 1);
+        assert_eq!(kraken_recs[0]["engine"], "kraken");
+        assert_eq!(kraken_recs[0]["zone"], "main_jawi");
+        assert_eq!(kraken_recs[0]["jawi"], "اركيب نڬارا مليسيا");
+        assert_eq!(kraken_recs[0]["rumi"], "Arkib Negara Malaysia");
+
+        let paddle_recs = build_stage8_archive_records(
+            OcrTrack::TrackAPrintedRumi,
+            &zones,
+            &[],
+            "",
+            "ARKIB NEGARA MALAYSIA 1957",
+        );
+        assert_eq!(paddle_recs[0]["engine"], "paddleocr");
+        assert!(paddle_recs[0]["jawi"].is_null());
+        assert_eq!(paddle_recs[0]["rumi"], "ARKIB NEGARA MALAYSIA 1957");
+    }
 
     #[test]
     fn test_layout_and_track_routing_synthetic() {

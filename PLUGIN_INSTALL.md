@@ -94,7 +94,9 @@ All **22 ArkibVision Image & Archival tools** will appear automatically under `a
 | `ARKIB_TRANSLATE_MODEL` | *(fallback: `OLLAMA_VISION_MODEL`)* | Dedicated `ms-MY` translation model (e.g. `translategemma:4b` or `translategemma:12b`) |
 | `ARKIB_TRANSLATE_URL` | *(fallback: `OLLAMA_URL`)* | Dedicated translation endpoint (Ollama or OpenAI-compatible GPU server) |
 | `FASTTEXT_LID_MODEL` | *(optional)* | Path to FastText `lid.176.bin` for Indonesian leakage detection (`__label__id > 0.35`) |
-| `ARKIB_PYMUPDF_URL` | *(strict OCR)* | PyMuPDF (`fitz`) 300 DPI PDF-to-PNG service URL for OCR PDF ingestion |
+| `ARKIB_PYMUPDF_URL` | *(strict OCR)* | PyMuPDF (`fitz`) 300 DPI PDF-to-PNG & native text gate service URL |
+| `ARKIB_PYMUPDF_SEARCHABLE_PDF_URL` | *(optional Stage 8)* | PyMuPDF service URL to build invisible-text Searchable PDF from OCR/HTR records |
+| `DOCLAYOUT_YOLO_ONNX_PATH` | `models/doclayout_yolo.onnx` | Optional DocLayout-YOLO / YOLOv8n ONNX zone detector (`main_jawi / marginalia / seal / rubrication / damage`) |
 | `ARKIB_IMAGEMAGICK_BIN` | `magick` | ImageMagick CLI binary for mandatory OCR & HTR pre-processing (`-auto-orient -deskew 40% -normalize`) |
 | `ARKIB_PADDLEOCR_URL` | *(strict OCR)* | Track A PaddleOCR (PP-OCRv5/v6) HTTP service URL for printed Rumi/tables |
 | `ARKIB_PADDLEOCR_JAWI_URL` | *(strict OCR)* | Track B PaddleOCR Arabic/Jawi HTTP service URL for printed Jawi |
