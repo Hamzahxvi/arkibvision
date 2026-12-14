@@ -1524,7 +1524,6 @@ fn find_doclayout_yolo_onnx(cfg: &AppConfig) -> Option<PathBuf> {
         "doclayout_yolo.onnx",
         "doclayout_yolo_docstructbench.onnx",
         "yolov8n_doclayout.onnx",
-        "yolov8n.onnx",
     ] {
         let p = models_dir.join(name);
         if p.is_file() {
@@ -1586,10 +1585,7 @@ fn run_doclayout_yolo_onnx(
     orig: &DynamicImage,
     is_jawi_track: bool,
 ) -> Result<Vec<DetectedZone>, String> {
-    let env = ort::init_from(&cfg.ort_dylib_path)
-        .map_err(|e| format!("ORT init error: {e}"))?
-        .build()
-        .map_err(|e| format!("ORT env error: {e}"))?;
+    let env = crate::biometrics::shared_ort_env(&cfg.ort_dylib_path)?;
     let mut sess = Session::builder(&env)
         .map_err(|e| format!("ORT YOLO builder error: {e}"))?
         .with_optimization_level(GraphOptimizationLevel::Level3)
@@ -1604,10 +1600,16 @@ fn run_doclayout_yolo_onnx(
         .first()
         .map(|i| i.name().to_string())
         .unwrap_or_else(|| "images".to_string());
+    let model_fname = model_path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let default_side = if model_fname.contains("doclayout") { 1024usize } else { 640usize };
     let side: usize = std::env::var("DOCLAYOUT_YOLO_IMG_SIZE")
         .ok()
         .and_then(|v| v.parse().ok())
-        .unwrap_or(640)
+        .unwrap_or(default_side)
         .clamp(320, 1280);
 
     let (orig_w, orig_h) = orig.dimensions();
@@ -1704,6 +1706,164 @@ fn run_doclayout_yolo_onnx(
         }
     }
     Ok(kept)
+}
+
+// ─── General Object / Vehicle-Plate / Form-Field YOLOv8n ONNX Detector ───────
+
+#[derive(Debug, Clone)]
+pub struct DetectedObject {
+    pub label: String,
+    #[allow(dead_code)]
+    pub class_id: usize,
+    pub bbox: [u32; 4], // [x1, y1, x2, y2]
+    pub confidence: f64,
+    pub detector: &'static str,
+}
+
+const COCO80_LABELS: &[&str] = &[
+    "person", "bicycle", "car", "motorcycle", "airplane", "bus", "train", "truck", "boat",
+    "traffic light", "fire hydrant", "stop sign", "parking meter", "bench", "bird", "cat", "dog",
+    "horse", "sheep", "cow", "elephant", "bear", "zebra", "giraffe", "backpack", "umbrella",
+    "handbag", "tie", "suitcase", "frisbee", "skis", "snowboard", "sports ball", "kite",
+    "baseball bat", "baseball glove", "skateboard", "surfboard", "tennis racket", "bottle",
+    "wine glass", "cup", "fork", "knife", "spoon", "bowl", "banana", "apple", "sandwich",
+    "orange", "broccoli", "carrot", "hot dog", "pizza", "donut", "cake", "chair", "couch",
+    "potted plant", "bed", "dining table", "toilet", "tv", "laptop", "mouse", "remote",
+    "keyboard", "cell phone", "microwave", "oven", "toaster", "sink", "refrigerator", "book",
+    "clock", "vase", "scissors", "teddy bear", "hair drier", "toothbrush",
+];
+
+pub fn find_yolov8n_onnx(cfg: &AppConfig) -> Option<PathBuf> {
+    if let Ok(env_p) = std::env::var("YOLOV8N_ONNX_PATH") {
+        let p = PathBuf::from(env_p.trim());
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    let models_dir = cfg.project_root.join("models");
+    for name in ["yolov8n.onnx", "yolov8n_objects.onnx", "yolov8n_plate.onnx"] {
+        let p = models_dir.join(name);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    None
+}
+
+/// Runs general object / vehicle / signage / document YOLOv8n ONNX (640x640) on CPU via ONNX Runtime (`ort`).
+pub fn detect_objects_yolov8n(
+    cfg: &AppConfig,
+    orig: &DynamicImage,
+) -> Result<Vec<DetectedObject>, String> {
+    let Some(model_path) = find_yolov8n_onnx(cfg) else {
+        return Ok(Vec::new());
+    };
+    let env = crate::biometrics::shared_ort_env(&cfg.ort_dylib_path)?;
+    let mut sess = Session::builder(&env)
+        .map_err(|e| format!("ORT YOLOv8n builder error: {e}"))?
+        .with_optimization_level(GraphOptimizationLevel::Level3)
+        .map_err(|e| format!("ORT YOLOv8n opt error: {e}"))?
+        .with_intra_threads(4)
+        .map_err(|e| format!("ORT YOLOv8n threads error: {e}"))?
+        .commit_from_file(&model_path)
+        .map_err(|e| format!("ORT YOLOv8n load error: {e}"))?;
+
+    let in_name = sess
+        .inputs()
+        .first()
+        .map(|i| i.name().to_string())
+        .unwrap_or_else(|| "images".to_string());
+    let side = 640usize;
+    let (orig_w, orig_h) = orig.dimensions();
+    let resized = orig.resize_exact(side as u32, side as u32, imageops::FilterType::Triangle);
+    let rgb = resized.to_rgb8();
+    let plane = side * side;
+    let mut data = vec![0.0f32; 3 * plane];
+    for y in 0..side {
+        for x in 0..side {
+            let p = rgb.get_pixel(x as u32, y as u32).0;
+            let idx = y * side + x;
+            data[idx] = f32::from(p[0]) / 255.0;
+            data[plane + idx] = f32::from(p[1]) / 255.0;
+            data[2 * plane + idx] = f32::from(p[2]) / 255.0;
+        }
+    }
+
+    let tensor = Tensor::from_array(([1usize, 3, side, side], data))
+        .map_err(|e| format!("YOLOv8n tensor error: {e}"))?;
+    let outputs = sess
+        .run(ort::inputs![in_name.as_str() => tensor])
+        .map_err(|e| format!("YOLOv8n run error: {e}"))?;
+    let (shape, out) = outputs[0]
+        .try_extract_tensor::<f32>()
+        .map_err(|e| format!("YOLOv8n extract error: {e}"))?;
+
+    let sx = f64::from(orig_w) / (side as f64);
+    let sy = f64::from(orig_h) / (side as f64);
+    let mut cands: Vec<DetectedObject> = Vec::new();
+
+    if shape.len() == 3 && shape[1] >= 5 {
+        let dims = shape[1] as usize;
+        let n = shape[2] as usize;
+        let num_cls = dims - 4;
+        for i in 0..n {
+            let mut best_c = 0usize;
+            let mut best_s = 0.0f32;
+            for c in 0..num_cls {
+                let s = out[(4 + c) * n + i];
+                if s > best_s {
+                    best_s = s;
+                    best_c = c;
+                }
+            }
+            if best_s < 0.30 {
+                continue;
+            }
+            let cx = f64::from(out[i]);
+            let cy = f64::from(out[n + i]);
+            let bw = f64::from(out[2 * n + i]);
+            let bh = f64::from(out[3 * n + i]);
+            let x1 = ((cx - bw * 0.5) * sx).clamp(0.0, f64::from(orig_w.saturating_sub(1))) as u32;
+            let y1 = ((cy - bh * 0.5) * sy).clamp(0.0, f64::from(orig_h.saturating_sub(1))) as u32;
+            let x2 = ((cx + bw * 0.5) * sx).clamp(f64::from(x1 + 1), f64::from(orig_w)) as u32;
+            let y2 = ((cy + bh * 0.5) * sy).clamp(f64::from(y1 + 1), f64::from(orig_h)) as u32;
+            let label = COCO80_LABELS
+                .get(best_c)
+                .copied()
+                .unwrap_or("object")
+                .to_string();
+            cands.push(DetectedObject {
+                label,
+                class_id: best_c,
+                bbox: [x1, y1, x2, y2],
+                confidence: (f64::from(best_s) * 1000.0).round() / 1000.0,
+                detector: "YOLOv8n ONNX",
+            });
+        }
+    }
+
+    cands.sort_by(|a, b| b.confidence.total_cmp(&a.confidence));
+    let mut kept: Vec<DetectedObject> = Vec::new();
+    for mut cand in cands {
+        if kept.iter().all(|k| bbox_iou(k.bbox, cand.bbox) < 0.45) {
+            cand.bbox = pad_zone_bbox(cand.bbox, 10, orig_w, orig_h);
+            kept.push(cand);
+        }
+    }
+    Ok(kept)
+}
+
+/// Derives a candidate license-plate / lower-front bumper ROI from a detected vehicle box (`car`/`motorcycle`/`bus`/`truck`).
+#[allow(dead_code)]
+pub fn derive_vehicle_plate_roi(vehicle_bbox: [u32; 4]) -> [u32; 4] {
+    let [x1, y1, x2, y2] = vehicle_bbox;
+    let w = x2.saturating_sub(x1);
+    let h = y2.saturating_sub(y1);
+    let px1 = x1 + (w * 15 / 100);
+    let px2 = x2.saturating_sub(w * 15 / 100).max(px1 + 1);
+    let py1 = y1 + (h * 52 / 100);
+    let py2 = y2.saturating_sub(h * 5 / 100).max(py1 + 1);
+    [px1, py1, px2, py2]
 }
 
 /// Stage 3 Zone Detector: runs DocLayout-YOLO ONNX if dropped in `models/`, otherwise builds
@@ -2247,5 +2407,24 @@ mod tests {
         // Stage 5 confidence gate (< 0.75 triggers fallback, >= 0.75 skips)
         assert!(should_trigger_vlm_fallback(0.62, 0.75));
         assert!(!should_trigger_vlm_fallback(0.88, 0.75));
+    }
+
+    #[test]
+    fn test_doclayout_yolo_and_yolov8n_onnx_inference() {
+        let roi = derive_vehicle_plate_roi([100, 100, 300, 300]);
+        assert_eq!(roi, [130, 204, 270, 290]);
+
+        let cfg = AppConfig::load();
+        let img = DynamicImage::ImageRgb8(RgbImage::from_pixel(320, 240, Rgb([236, 228, 210])));
+        if let Some(doc_model) = find_doclayout_yolo_onnx(&cfg) {
+            let zones = run_doclayout_yolo_onnx(&cfg, &doc_model, &img, true)
+                .expect("DocLayout-YOLO ONNX should run cleanly on CPU");
+            assert!(zones.len() < 500);
+        }
+        if find_yolov8n_onnx(&cfg).is_some() {
+            let objs = detect_objects_yolov8n(&cfg, &img)
+                .expect("YOLOv8n ONNX should run cleanly on CPU");
+            assert!(objs.len() < 500);
+        }
     }
 }

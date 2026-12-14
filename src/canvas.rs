@@ -1510,25 +1510,35 @@ async fn canvas_inspect_image(
             .into_response();
     }
 
-    // Step 1: Fast deterministic YuNet face count + domain/quality metrics (<30 ms)
+    // Step 1: Fast deterministic YuNet face count + YOLOv8n object detection + domain/quality metrics
     let engine = state.service.engine.clone();
+    let cfg_clone = state.service.cfg.clone();
     let tmp_clone = tmp_path.clone();
-    let (face_count, is_natural_scene, is_blurry, b64_small) = tokio::task::spawn_blocking(move || {
+    let (face_count, is_natural_scene, is_blurry, yolo_objects, b64_small) = tokio::task::spawn_blocking(move || {
         let faces = engine.extract_features_from_path(&tmp_clone).map(|v| v.len()).unwrap_or(0);
-        let is_nat = crate::vision_ops::load_rgb_image(&tmp_clone)
-            .ok()
+        let loaded = crate::vision_ops::load_rgb_image(&tmp_clone).ok();
+        let is_nat = loaded
+            .as_ref()
             .map(|img| crate::conservation::classify_image_domain(&img.to_rgb8()).is_natural_scene)
             .unwrap_or(true);
+        let yolo_objs: Vec<Value> = loaded
+            .as_ref()
+            .and_then(|img| crate::ocr_pipeline::detect_objects_yolov8n(&cfg_clone, img).ok())
+            .unwrap_or_default()
+            .into_iter()
+            .take(10)
+            .map(|o| json!({ "label": o.label, "confidence": o.confidence, "bbox": o.bbox, "detector": o.detector }))
+            .collect();
         let blurry = crate::conservation::analyze_image_quality_and_conservation(&tmp_clone)
             .ok()
             .and_then(|v| v["image_quality"]["readability"]["sharpness_index"].as_f64())
             .is_some_and(|s| s < 14.0);
         let small = crate::vision_ops::encode_image_bytes_b64(&bytes, 384, 78)
             .unwrap_or_else(|_| base64::engine::general_purpose::STANDARD.encode(&bytes));
-        (faces, is_nat, blurry, small)
+        (faces, is_nat, blurry, yolo_objs, small)
     })
     .await
-    .unwrap_or((0, true, false, b64_clean.to_string()));
+    .unwrap_or((0, true, false, Vec::new(), b64_clean.to_string()));
     let _ = fs::remove_file(&tmp_path);
 
     // Step 2: Fast single-shot local Ollama vision description (384px, no tool schemas)
@@ -1658,6 +1668,7 @@ async fn canvas_inspect_image(
         "has_text": has_text,
         "has_jawi": has_jawi,
         "face_count": face_count,
+        "yolo_objects": yolo_objects,
         "is_blurry": is_blurry,
         "is_natural_scene": is_natural_scene,
         "category": category,

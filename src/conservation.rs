@@ -706,10 +706,7 @@ fn run_restormer_onnx_deblur(
     model_path: &Path,
     orig: &DynamicImage,
 ) -> Result<(DynamicImage, String), String> {
-    let env = ort::init_from(&cfg.ort_dylib_path)
-        .map_err(|e| format!("ORT init error: {e}"))?
-        .build()
-        .map_err(|e| format!("ORT env build error: {e}"))?;
+    let env = crate::biometrics::shared_ort_env(&cfg.ort_dylib_path)?;
     let mut sess = Session::builder(&env)
         .map_err(|e| format!("ORT Restormer builder error: {e}"))?
         .with_optimization_level(GraphOptimizationLevel::Level3)
@@ -960,10 +957,7 @@ fn run_onnx_sr_upscale(
     orig: &DynamicImage,
     spec: UpscaleSpec,
 ) -> Result<(DynamicImage, String), String> {
-    let env = ort::init_from(&cfg.ort_dylib_path)
-        .map_err(|e| format!("ORT init error: {e}"))?
-        .build()
-        .map_err(|e| format!("ORT env build error: {e}"))?;
+    let env = crate::biometrics::shared_ort_env(&cfg.ort_dylib_path)?;
     let mut sess = Session::builder(&env)
         .map_err(|e| format!("ORT SR builder error: {e}"))?
         .with_optimization_level(GraphOptimizationLevel::Level3)
@@ -2480,10 +2474,7 @@ fn run_codeformer_onnx_face(
     face_rgb: &RgbImage,
     fidelity_w: f64,
 ) -> Result<RgbImage, String> {
-    let env = ort::init_from(&cfg.ort_dylib_path)
-        .map_err(|e| format!("ORT init error: {e}"))?
-        .build()
-        .map_err(|e| format!("ORT env build error: {e}"))?;
+    let env = crate::biometrics::shared_ort_env(&cfg.ort_dylib_path)?;
     let mut sess = Session::builder(&env)
         .map_err(|e| format!("ORT CodeFormer builder error: {e}"))?
         .with_optimization_level(GraphOptimizationLevel::Level3)

@@ -12,7 +12,27 @@ use ort::session::Session;
 use ort::session::builder::GraphOptimizationLevel;
 use ort::value::Tensor;
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, OnceLock};
+
+/// Process-wide singleton ONNX Runtime environment (required by `ort`: only one environment per process).
+pub fn shared_ort_env(dylib_path: &Path) -> Result<Arc<ort::environment::Environment>, String> {
+    static ORT_ENV: OnceLock<Arc<ort::environment::Environment>> = OnceLock::new();
+    if let Some(existing) = ORT_ENV.get() {
+        return Ok(existing.clone());
+    }
+    let env = ort::init_from(dylib_path)
+        .map_err(|e| {
+            format!(
+                "Failed initializing ONNX Runtime from {}: {e}",
+                dylib_path.display()
+            )
+        })?
+        .build()
+        .map_err(|e| format!("Failed building ONNX Runtime environment: {e}"))?;
+    let arc = Arc::new(env);
+    let _ = ORT_ENV.set(arc.clone());
+    Ok(ORT_ENV.get().cloned().unwrap_or(arc))
+}
 
 const YUNET_INPUT_SIZE: u32 = 640;
 const YUNET_SCORE_THRESHOLD: f32 = 0.70;
@@ -159,7 +179,7 @@ pub struct DetectedFace {
 }
 
 pub struct FaceEngine {
-    _env: ort::environment::Environment,
+    _env: Arc<ort::environment::Environment>,
     yunet: Mutex<Session>,
     mobilefacenet: Option<(Mutex<Session>, String)>,
     clip: Mutex<Session>,
@@ -186,15 +206,7 @@ impl FaceEngine {
             ));
         }
 
-        let env = ort::init_from(&cfg.ort_dylib_path)
-            .map_err(|e| {
-                format!(
-                    "Failed initializing ONNX Runtime from {}: {e}",
-                    cfg.ort_dylib_path.display()
-                )
-            })?
-            .build()
-            .map_err(|e| format!("Failed building ONNX Runtime environment: {e}"))?;
+        let env = shared_ort_env(&cfg.ort_dylib_path)?;
 
         let threads = std::thread::available_parallelism()
             .map(|n| n.get().clamp(2, 4))
