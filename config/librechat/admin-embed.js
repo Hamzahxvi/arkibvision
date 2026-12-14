@@ -10406,7 +10406,79 @@
     '.sh-cmd-footer {',
     '  display: flex; align-items: center; justify-content: space-between; padding: 8px 14px;',
     '  border-top: 1px solid var(--sh-border); font-size: 11px; color: var(--sh-muted-fg); background: var(--sh-muted);',
-    '}'
+    '}',
+
+    /* 7. shadcn Base: Attachment Component (AttachmentGroup / Attachment / Media / Content / Actions) */
+    '.sh-attachment-group { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0; }',
+    '.sh-attachment {',
+    '  display: flex; align-items: center; gap: 10px; padding: 8px 10px;',
+    '  border-radius: var(--sh-radius); border: 1px solid var(--sh-border);',
+    '  background: var(--sh-card); color: var(--sh-card-fg); min-width: 210px; max-width: 100%;',
+    '  transition: border-color .15s ease, background .15s ease;',
+    '}',
+    '.sh-attachment:hover { border-color: var(--sh-ring); background: var(--sh-muted); }',
+    '.sh-attachment-media {',
+    '  width: 38px; height: 38px; border-radius: 6px; overflow: hidden; flex-shrink: 0;',
+    '  display: flex; align-items: center; justify-content: center;',
+    '  background: var(--sh-muted); border: 1px solid var(--sh-border); color: var(--sh-muted-fg);',
+    '}',
+    '.sh-attachment-media img { width: 100%; height: 100%; object-fit: cover; display: block; }',
+    '.sh-attachment-content { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }',
+    '.sh-attachment-title { font-size: 12.5px; font-weight: 600; color: var(--sh-fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }',
+    '.sh-attachment-desc { font-size: 11px; color: var(--sh-muted-fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }',
+    '.sh-attachment-actions { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }',
+    '.sh-attachment-action {',
+    '  display: inline-flex; align-items: center; justify-content: center; gap: 4px;',
+    '  height: 28px; padding: 0 9px; border-radius: 6px; font-size: 11.5px; font-weight: 500;',
+    '  border: 1px solid var(--sh-border); background: var(--sh-bg); color: var(--sh-fg);',
+    '  cursor: pointer; text-decoration: none; transition: background .15s ease;',
+    '}',
+    '.sh-attachment-action:hover { background: var(--sh-accent); }',
+
+    /* 8. shadcn Base: Questionnaire Component (Root / Progress / Item / Choices / Choice / Shortcut / Submit) */
+    '.sh-q-root {',
+    '  margin: 0 0 8px 0; padding: 14px 16px; border-radius: 10px;',
+    '  border: 1px solid var(--sh-border); background: var(--sh-card); color: var(--sh-card-fg);',
+    '  box-shadow: 0 8px 24px rgba(0,0,0,.14); display: flex; flex-direction: column; gap: 12px;',
+    '  animation: shToastIn .15s ease-out;',
+    '}',
+    '.sh-q-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }',
+    '.sh-q-title { font-size: 13.5px; font-weight: 600; color: var(--sh-fg); margin: 0; }',
+    '.sh-q-desc { font-size: 12px; color: var(--sh-muted-fg); margin: 2px 0 0; }',
+    '.sh-q-choices { display: flex; flex-direction: column; gap: 6px; border: none; padding: 0; margin: 0; }',
+    '.sh-q-choice {',
+    '  display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px 12px;',
+    '  border-radius: var(--sh-radius); border: 1px solid var(--sh-border);',
+    '  background: var(--sh-bg); color: var(--sh-fg); cursor: pointer; text-align: left;',
+    '  transition: border-color .15s ease, background .15s ease;',
+    '}',
+    '.sh-q-choice:hover { background: var(--sh-muted); border-color: var(--sh-ring); }',
+    '.sh-q-choice.is-selected { border-color: var(--sh-primary); background: var(--sh-muted); box-shadow: 0 0 0 1px var(--sh-primary); }',
+    '.sh-q-radio {',
+    '  width: 15px; height: 15px; border-radius: 9999px; flex-shrink: 0;',
+    '  border: 1.5px solid var(--sh-muted-fg); display: flex; align-items: center; justify-content: center;',
+    '}',
+    '.sh-q-choice.is-selected .sh-q-radio { border-color: var(--sh-primary); }',
+    '.sh-q-choice.is-selected .sh-q-radio::after { content: ""; width: 7px; height: 7px; border-radius: 9999px; background: var(--sh-primary); }',
+    '.sh-q-choice-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }',
+    '.sh-q-choice-label { font-size: 12.5px; font-weight: 600; color: var(--sh-fg); }',
+    '.sh-q-choice-sub { font-size: 11.5px; color: var(--sh-muted-fg); }',
+    '.sh-q-shortcut {',
+    '  font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10.5px;',
+    '  padding: 2px 6px; border-radius: 5px; border: 1px solid var(--sh-border);',
+    '  background: var(--sh-muted); color: var(--sh-muted-fg); flex-shrink: 0;',
+    '}',
+    '.sh-q-footer { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding-top: 4px; }',
+    '.sh-q-btn-cancel {',
+    '  height: 32px; padding: 0 12px; border-radius: 6px; font-size: 12px; font-weight: 500;',
+    '  border: 1px solid var(--sh-border); background: transparent; color: var(--sh-muted-fg); cursor: pointer;',
+    '}',
+    '.sh-q-btn-cancel:hover { background: var(--sh-accent); color: var(--sh-fg); }',
+    '.sh-q-btn-submit {',
+    '  height: 32px; padding: 0 14px; border-radius: 6px; font-size: 12px; font-weight: 600;',
+    '  border: 1px solid var(--sh-primary); background: var(--sh-primary); color: var(--sh-primary-fg); cursor: pointer;',
+    '}',
+    '.sh-q-btn-submit:disabled { opacity: .45; cursor: not-allowed; }'
   ].join('\n');
 
   if (!document.getElementById('arkib-shadcn-ui-css')) {
@@ -10707,56 +10779,134 @@
   shObs.observe(document.documentElement, { childList: true, subtree: true });
   setTimeout(enhanceReplyBoxesWithShadcn, 500);
 
-  /* --- Pipeline 1 Instant Image-Only Send Handler (Single Clean Dock, No Duplicate Box) --- */
+  /* --- Pipeline 1: shadcn Base Attachment + Questionnaire (Clean Single-Step Card) --- */
   function showInstantImageActionConfirmation(form) {
     var existing = document.getElementById('sh-img-confirm-card');
     if (existing) existing.remove();
+
+    // Hide the quick dock while Questionnaire is open so there is NEVER more than 1 box
     var dock = document.querySelector('[data-arkib-quick-dock="1"]');
-    if (dock && dock.style.display !== 'none') {
-      dock.style.boxShadow = '0 0 0 2px var(--sh-ring)';
-      dock.style.borderColor = 'var(--sh-primary)';
-      var firstChip = dock.querySelector('.arkib-quick-chip');
-      if (firstChip) firstChip.focus();
-      setTimeout(function () {
-        dock.style.boxShadow = '';
-        dock.style.borderColor = '';
-      }, 1600);
-      arkibShadcnToast('Pilih tindakan gambar', 'Klik salah satu pilihan di atas kotak mesej.', 'info');
-      return;
-    }
-    var card = document.createElement('div');
-    card.id = 'sh-img-confirm-card';
-    card.className = 'arkib-a2ui-card';
-    card.style.cssText = 'margin:0 0 8px 0;padding:10px 12px;display:flex;flex-direction:column;gap:8px;';
+    if (dock) dock.style.display = 'none';
+
+    var scope = (form && form.parentElement) || form || document;
+    var thumbEl = scope.querySelector('img[src^="blob:"], img[src*="/images/"]');
+    var thumbSrc = thumbEl ? thumbEl.getAttribute('src') : '';
+
     var opts = [
-      { label: 'Baca Jawi / OCR', prompt: 'Baca dan transkripsikan teks atau tulisan Jawi dalam gambar ini ke Bahasa Melayu (DBP).' },
-      { label: 'Cam Wajah', prompt: 'Kenal pasti wajah dalam gambar yang dimuat naik dan paparkan profil arkib yang sepadan.' },
-      { label: 'Pulihara Gambar', prompt: 'Pulihkan dan tingkatkan kualiti gambar ini serta paparkan perbandingan sebelum dan selepas.' },
-      { label: 'Semak Ketulenan', prompt: 'Semak ketulenan gambar ini dan analisis sebarang tanda suntingan atau kerosakan.' }
+      { key: '1', label: 'Baca Jawi / OCR', sub: 'Transkripsikan tulisan Jawi atau teks dokumen ke Bahasa Melayu (DBP)', prompt: 'Baca dan transkripsikan teks atau tulisan Jawi dalam gambar ini ke Bahasa Melayu (DBP).' },
+      { key: '2', label: 'Cam Wajah', sub: 'Kenal pasti individu dalam gambar daripada direktori arkib', prompt: 'Kenal pasti wajah dalam gambar yang dimuat naik dan paparkan profil arkib yang sepadan.' },
+      { key: '3', label: 'Pulihara Gambar', sub: 'Pulihkan dan tajamkan gambar serta bandingkan sebelum & selepas', prompt: 'Pulihkan dan tingkatkan kualiti gambar ini serta paparkan perbandingan sebelum dan selepas.' },
+      { key: '4', label: 'Semak Ketulenan', sub: 'Semak ketulenan, tanda suntingan AI, atau tahap kerosakan', prompt: 'Semak ketulenan gambar ini dan analisis sebarang tanda suntingan atau kerosakan.' }
     ];
-    card.innerHTML =
-      '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px">' +
-      '<strong style="font-size:12.5px">Pilih tindakan untuk gambar ini:</strong>' +
-      '<button type="button" class="sh-action-btn" data-sh-close-picker="1" title="Tutup">✕</button>' +
+    var selectedIdx = 0;
+
+    var root = document.createElement('div');
+    root.id = 'sh-img-confirm-card';
+    root.className = 'sh-q-root';
+
+    function closeQ() {
+      root.remove();
+      document.removeEventListener('keydown', onQKey);
+      if (dock) dock.style.display = 'flex';
+    }
+
+    function submitQ() {
+      var chosen = opts[selectedIdx];
+      closeQ();
+      if (chosen) shDispatchPrompt(chosen.prompt, false);
+    }
+
+    function onQKey(e) {
+      if (!document.body.contains(root)) {
+        document.removeEventListener('keydown', onQKey);
+        return;
+      }
+      if (e.key === 'Escape') { e.preventDefault(); closeQ(); }
+      else if (e.key >= '1' && e.key <= String(opts.length)) {
+        e.preventDefault();
+        selectedIdx = parseInt(e.key, 10) - 1;
+        syncChoiceUI();
+      } else if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        selectedIdx = (selectedIdx + 1) % opts.length;
+        syncChoiceUI();
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        selectedIdx = (selectedIdx - 1 + opts.length) % opts.length;
+        syncChoiceUI();
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        submitQ();
+      }
+    }
+
+    var attachmentHtml =
+      '<div class="sh-attachment-group">' +
+      '<div class="sh-attachment" style="width:100%">' +
+      '<div class="sh-attachment-media">' +
+      (thumbSrc
+        ? '<img src="' + thumbSrc + '" alt="Lampiran gambar" />'
+        : '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>') +
       '</div>' +
-      '<div style="display:flex;flex-wrap:wrap;gap:6px">' +
-      opts.map(function (o, i) {
-        return '<button type="button" class="arkib-quick-chip sh-suggestion" data-sh-pick="' + i + '">' + o.label + '</button>';
-      }).join('') +
+      '<div class="sh-attachment-content">' +
+      '<div class="sh-attachment-title">Lampiran Gambar</div>' +
+      '<div class="sh-attachment-desc">Sedia untuk diproses</div>' +
+      '</div>' +
+      '</div>' +
       '</div>';
 
-    card.querySelector('[data-sh-close-picker]').onclick = function () { card.remove(); };
-    card.querySelectorAll('[data-sh-pick]').forEach(function (btn) {
-      btn.onclick = function () {
-        var idx = parseInt(btn.getAttribute('data-sh-pick'), 10);
-        var chosen = opts[idx];
-        card.remove();
-        if (chosen) shDispatchPrompt(chosen.prompt, false);
+    root.innerHTML =
+      '<div class="sh-q-header">' +
+      '<div>' +
+      '<h4 class="sh-q-title">Apakah yang anda ingin lakukan dengan gambar ini?</h4>' +
+      '<p class="sh-q-desc">Pilih satu tindakan (atau tekan kekunci 1–4) dan klik Teruskan.</p>' +
+      '</div>' +
+      '<button type="button" class="sh-action-btn" data-q-close="1" title="Tutup">✕</button>' +
+      '</div>' +
+      attachmentHtml +
+      '<fieldset class="sh-q-choices">' +
+      opts.map(function (o, i) {
+        return '<button type="button" class="sh-q-choice' + (i === 0 ? ' is-selected' : '') + '" data-q-idx="' + i + '" role="radio" aria-checked="' + (i === 0 ? 'true' : 'false') + '">' +
+          '<span class="sh-q-radio"></span>' +
+          '<span class="sh-q-choice-text">' +
+          '<span class="sh-q-choice-label">' + o.label + '</span>' +
+          '<span class="sh-q-choice-sub">' + o.sub + '</span>' +
+          '</span>' +
+          '<kbd class="sh-q-shortcut">' + o.key + '</kbd>' +
+          '</button>';
+      }).join('') +
+      '</fieldset>' +
+      '<div class="sh-q-footer">' +
+      '<button type="button" class="sh-q-btn-cancel" data-q-close="1">Batal</button>' +
+      '<button type="button" class="sh-q-btn-submit" data-q-submit="1">Teruskan</button>' +
+      '</div>';
+
+    function syncChoiceUI() {
+      root.querySelectorAll('[data-q-idx]').forEach(function (el) {
+        var idx = parseInt(el.getAttribute('data-q-idx'), 10);
+        var active = idx === selectedIdx;
+        el.classList.toggle('is-selected', active);
+        el.setAttribute('aria-checked', active ? 'true' : 'false');
+      });
+    }
+
+    root.querySelectorAll('[data-q-close]').forEach(function (b) { b.onclick = closeQ; });
+    root.querySelector('[data-q-submit]').onclick = submitQ;
+    root.querySelectorAll('[data-q-idx]').forEach(function (b) {
+      b.onclick = function () {
+        selectedIdx = parseInt(b.getAttribute('data-q-idx'), 10);
+        syncChoiceUI();
+      };
+      b.ondblclick = function () {
+        selectedIdx = parseInt(b.getAttribute('data-q-idx'), 10);
+        submitQ();
       };
     });
+
     if (form && form.parentNode) {
-      form.parentNode.insertBefore(card, form);
+      form.parentNode.insertBefore(root, form);
     }
+    document.addEventListener('keydown', onQKey);
   }
 
   function interceptEmptyImageSend(e) {
