@@ -10014,14 +10014,6 @@
 
   var QUICK_ACTIONS_IMAGE = [
     {
-      id: 'img_face',
-      icon: 'face',
-      label: 'Cam Wajah',
-      title: 'Kenal pasti individu dalam gambar daripada direktori arkib',
-      mode: 'send',
-      prompt: 'Kenal pasti wajah dalam gambar yang dimuat naik dan paparkan profil arkib yang sepadan.'
-    },
-    {
       id: 'img_jawi',
       icon: 'doc',
       label: 'Baca Jawi / OCR',
@@ -10030,36 +10022,28 @@
       prompt: 'Baca dan transkripsikan teks atau tulisan Jawi dalam gambar ini ke Bahasa Melayu (DBP).'
     },
     {
-      id: 'img_enhance',
-      icon: 'wand',
-      label: 'Pulih & Tajamkan (2×)',
-      title: 'Tingkatkan kualiti gambar & tunjukkan perbandingan sebelum dan selepas',
+      id: 'img_face',
+      icon: 'face',
+      label: 'Cam Wajah',
+      title: 'Kenal pasti individu dalam gambar daripada direktori arkib',
       mode: 'send',
-      prompt: 'Pulihkan, tajamkan, dan tingkatkan kualiti gambar ini (2×) serta paparkan perbandingan sebelum dan selepas.'
+      prompt: 'Kenal pasti wajah dalam gambar yang dimuat naik dan paparkan profil arkib yang sepadan.'
     },
     {
-      id: 'img_deyellow',
+      id: 'img_enhance',
       icon: 'wand',
-      label: 'Buang Kesan Kuning',
-      title: 'Hilangkan kekuningan pada gambar lama dan seimbangkan warna asal',
+      label: 'Pulihara Gambar',
+      title: 'Pulihkan dan tingkatkan kualiti gambar serta tunjukkan perbandingan sebelum dan selepas',
       mode: 'send',
-      prompt: 'Hilangkan kesan kuning dan pulihkan warna asal gambar arkib ini serta paparkan perbandingan sebelum dan selepas.'
+      prompt: 'Pulihkan dan tingkatkan kualiti gambar ini serta paparkan perbandingan sebelum dan selepas.'
     },
     {
       id: 'img_auth',
       icon: 'shield',
       label: 'Semak Ketulenan',
-      title: 'Kesan sebarang suntingan, manipulasi, atau anomali imej',
+      title: 'Semak ketulenan, tanda AI, atau tahap kerosakan gambar',
       mode: 'send',
-      prompt: 'Semak ketulenan gambar ini dan analisis sebarang tanda suntingan atau manipulasi.'
-    },
-    {
-      id: 'img_damage',
-      icon: 'doc',
-      label: 'Nilai Kerosakan',
-      title: 'Nilai tahap kerosakan, kejelasan, dan keutamaan pemuliharaan',
-      mode: 'send',
-      prompt: 'Nilai tahap kerosakan, kualiti imej, dan keutamaan pemuliharaan bagi gambar arkib ini.'
+      prompt: 'Semak ketulenan gambar ini dan analisis sebarang tanda suntingan atau kerosakan.'
     }
   ];
 
@@ -10723,35 +10707,41 @@
   shObs.observe(document.documentElement, { childList: true, subtree: true });
   setTimeout(enhanceReplyBoxesWithShadcn, 500);
 
-  /* --- Pipeline 1 Instant 0-Token Image-Only Send Interceptor (<50ms, 0 LLM wait) --- */
+  /* --- Pipeline 1 Instant Image-Only Send Handler (Single Clean Dock, No Duplicate Box) --- */
   function showInstantImageActionConfirmation(form) {
     var existing = document.getElementById('sh-img-confirm-card');
     if (existing) existing.remove();
+    var dock = document.querySelector('[data-arkib-quick-dock="1"]');
+    if (dock && dock.style.display !== 'none') {
+      dock.style.boxShadow = '0 0 0 2px var(--sh-ring)';
+      dock.style.borderColor = 'var(--sh-primary)';
+      var firstChip = dock.querySelector('.arkib-quick-chip');
+      if (firstChip) firstChip.focus();
+      setTimeout(function () {
+        dock.style.boxShadow = '';
+        dock.style.borderColor = '';
+      }, 1600);
+      arkibShadcnToast('Pilih tindakan gambar', 'Klik salah satu pilihan di atas kotak mesej.', 'info');
+      return;
+    }
     var card = document.createElement('div');
     card.id = 'sh-img-confirm-card';
     card.className = 'arkib-a2ui-card';
-    card.style.cssText = 'margin:0 0 8px 0;padding:12px 14px;display:flex;flex-direction:column;gap:10px;';
+    card.style.cssText = 'margin:0 0 8px 0;padding:10px 12px;display:flex;flex-direction:column;gap:8px;';
     var opts = [
-      { id: 'ocr', label: 'OCR & Transkripsi Jawi → Rumi (DBP)', eta: '~30s CPU', prompt: 'Baca teks Jawi/Rumi dalam gambar ini dan berikan transkripsi rasmi DBP.' },
-      { id: 'face', label: 'Cam Wajah & Profil Identiti', eta: '~3s CPU', prompt: 'Siapakah individu dalam gambar ini? Semak dalam pangkalan data identiti arkib.' },
-      { id: 'jawi_enh', label: 'Pulihara Manuskrip Jawi (Bacaan & OCR)', eta: '~15s CPU', prompt: 'Enhance this Jawi manuscript for reading and OCR' },
-      { id: 'face_rest', label: 'Pulihara Wajah Potret (CodeFormer)', eta: '~60s CPU', prompt: 'Pulihara wajah dalam gambar potret ini dengan mod face_restore.' },
-      { id: 'auth', label: 'Semak Ketulenan, Watermark & Kerosakan', eta: '~8s CPU', prompt: 'Semak ketulenan gambar ini, kesan sebarang tanda AI/suntingan, dan nilai tahap kerosakan.' }
+      { label: 'Baca Jawi / OCR', prompt: 'Baca dan transkripsikan teks atau tulisan Jawi dalam gambar ini ke Bahasa Melayu (DBP).' },
+      { label: 'Cam Wajah', prompt: 'Kenal pasti wajah dalam gambar yang dimuat naik dan paparkan profil arkib yang sepadan.' },
+      { label: 'Pulihara Gambar', prompt: 'Pulihkan dan tingkatkan kualiti gambar ini serta paparkan perbandingan sebelum dan selepas.' },
+      { label: 'Semak Ketulenan', prompt: 'Semak ketulenan gambar ini dan analisis sebarang tanda suntingan atau kerosakan.' }
     ];
     card.innerHTML =
       '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px">' +
-      '<div style="display:flex;align-items:center;gap:8px">' +
-      '<span class="sh-badge is-success">0 Token · Pantas</span>' +
-      '<strong style="font-size:13px">Gambar diterima — pilih tindakan yang ingin dijalankan:</strong>' +
-      '</div>' +
+      '<strong style="font-size:12.5px">Pilih tindakan untuk gambar ini:</strong>' +
       '<button type="button" class="sh-action-btn" data-sh-close-picker="1" title="Tutup">✕</button>' +
       '</div>' +
       '<div style="display:flex;flex-wrap:wrap;gap:6px">' +
       opts.map(function (o, i) {
-        return '<button type="button" class="arkib-quick-chip sh-suggestion" data-sh-pick="' + i + '" style="display:inline-flex;align-items:center;gap:6px">' +
-          '<span>' + o.label + '</span>' +
-          '<span class="sh-badge is-outline" style="font-size:10px;padding:1px 6px">' + o.eta + '</span>' +
-          '</button>';
+        return '<button type="button" class="arkib-quick-chip sh-suggestion" data-sh-pick="' + i + '">' + o.label + '</button>';
       }).join('') +
       '</div>';
 
@@ -10761,16 +10751,12 @@
         var idx = parseInt(btn.getAttribute('data-sh-pick'), 10);
         var chosen = opts[idx];
         card.remove();
-        if (chosen) {
-          arkibShadcnToast('Tindakan dipilih', chosen.label + ' (' + chosen.eta + ')', 'success');
-          shDispatchPrompt(chosen.prompt, false);
-        }
+        if (chosen) shDispatchPrompt(chosen.prompt, false);
       };
     });
     if (form && form.parentNode) {
       form.parentNode.insertBefore(card, form);
     }
-    arkibShadcnToast('Pilih tindakan gambar', 'Tiada token LLM digunakan — klik salah satu pilihan.', 'info');
   }
 
   function interceptEmptyImageSend(e) {
