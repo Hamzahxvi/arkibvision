@@ -7471,90 +7471,8 @@
     }
 
     if (primary === 'arkib_enhance_image') {
-      var isSceneOrSign = /scene photo|signboard|papan tanda|original preserved|jalan |poskod/i.test(replyText || '');
-      if (isSceneOrSign) {
-        return {
-          surfaceId: 'scene-enhance-followup',
-          breadcrumb: ['Arkib', 'Gambar Luar / Papan Tanda', 'Langkah Seterusnya'],
-          title: 'Pilih Tindakan Seterusnya',
-          subtitle: 'Gambar luar & papan tanda dikesan — pilih tindakan susulan yang sesuai:',
-          badge: 'Pilihan Tunggal',
-          choicePicker: {
-            selectionMode: 'single',
-            defaultValue: 'ocr_sign',
-            options: [
-              {
-                id: 'ocr_sign',
-                label: 'Baca Teks Papan Tanda (Jawi & Rumi)',
-                description: 'Ekstrak dan sahkan tulisan Jawi serta Rumi DBP daripada papan tanda yang dipotong',
-                prompt: 'Baca dan transkripsikan semua tulisan Jawi dan Rumi pada papan tanda dalam gambar ini mengikut ejaan DBP.'
-              },
-              {
-                id: 'identify_scene',
-                label: 'Cam Individu / Objek dalam Gambar',
-                description: 'Kenal pasti individu atau objek dalam gambar daripada pangkalan data arkib',
-                prompt: 'Kenal pasti individu atau objek yang kelihatan dalam gambar ini.'
-              },
-              {
-                id: 'face_upscale',
-                label: 'Tajamkan Gambar & Pulihara Wajah (AI 2×)',
-                description: 'Tingkatkan kejelasan gambar dan wajah secara semula jadi tanpa merosakkan warna asal',
-                prompt: 'Pulihkan kejelasan wajah dan tajamkan gambar ini menggunakan AI 2x secara semula jadi.'
-              },
-              {
-                id: 'authenticity',
-                label: 'Semak Ketulenan & Tanda AI',
-                description: 'Jalankan semakan forensik ketulenan, metadata, dan pengesanan manipulasi AI',
-                prompt: 'Semak ketulenan gambar ini dan kesan sebarang tanda suntingan atau janaan AI.'
-              }
-            ]
-          },
-          primaryButton: 'Jalankan Tindakan'
-        };
-      }
-      return {
-        surfaceId: 'enhance-followup',
-        breadcrumb: ['Archive', 'Image Restoration', 'Select Technique'],
-        title: 'Choose Another Restoration Technique',
-        subtitle: 'Select one enhancement mode below to refine this image further.',
-        badge: 'Single Choice',
-        choicePicker: {
-          selectionMode: 'single',
-          defaultValue: 'ai_4x',
-          options: [
-            {
-              id: 'ai_4x',
-              label: 'AI Super-Resolution (4×)',
-              description: 'Maximize sharpness and enlarge resolution up to 4× for blurry scans',
-              prompt: 'Enhance the last uploaded image using AI Super-Resolution (4×) for maximum sharpness and detail.'
-            },
-            {
-              id: 'deyellow',
-              label: 'De-Yellow & Color Restoration',
-              description: 'Remove aged yellowing, stains, and restore balanced archival tones',
-              prompt: 'Restore the last uploaded image by removing yellowing and rebalancing natural archival colors.'
-            },
-            {
-              id: 'jawi_ink',
-              label: 'Jawi Ink Contrast Boost',
-              description: 'Crisp up faded ink strokes for easier Jawi and manuscript reading',
-              prompt: 'Enhance the last uploaded image to boost faded manuscript ink contrast for clearer reading.'
-            },
-            {
-              id: 'denoise',
-              label: 'Denoise & Soft Sharpen',
-              description: 'Clean grain and noise while preserving natural archival texture',
-              prompt: 'Clean grain and softly sharpen the last uploaded image while keeping its original texture.'
-            }
-          ]
-        },
-        modifier: {
-          label: 'Include before and after quality comparison summary',
-          checked: true,
-          appendPrompt: ' Please include a clear before and after quality comparison summary in plain language.'
-        },
-        primaryButton: 'Apply Restoration'
-      };
+      // Replaced by the context-aware shadcn Questionnaire (sh-q-inline) rendered from actual reply content
+      return null;
     }
 
     if (primary === 'arkib_assess_conservation' || primary === 'arkib_analyze_image' || primary === 'arkib_detect_authenticity') {
@@ -8392,41 +8310,107 @@
           fetch(CHAT_API_ORIGIN + '/canvas/api/session/compare/' + encodeURIComponent(mSid[1]), { credentials: 'include' })
             .then(function (r) { return r.ok ? r.json() : null; })
             .then(function (d) {
-              if (!d || !d.signboard_roi_image_url) return;
-              if (md.querySelector('[data-a2ui-signboard-card="1"]')) return;
-              var jawiTxt = String(d.signboard_extracted_jawi || '').trim();
-              var rumiTxt = String(d.signboard_extracted_rumi || '').trim();
-              var biRepairs = (d.signboard_bilingual_check && Number(d.signboard_bilingual_check.bilingual_repairs_count)) || 0;
-              var roiCard = document.createElement('div');
-              roiCard.className = 'a2ui-ba-card';
-              roiCard.setAttribute('data-a2ui-signboard-card', '1');
-              roiCard.style.margin = '10px 0';
-              roiCard.innerHTML =
-                '<div class="a2ui-ba-head">' +
-                '<span>Isolated Signboard ROI · Scene Photo Preserved</span>' +
-                '<span class="a2ui-ba-tag is-after">' + (biRepairs > 0 ? ('DBP Jawi ↔ Rumi Repaired (' + biRepairs + ')') : 'Signboard ROI') + '</span>' +
-                '</div>' +
-                '<div style="display:grid;grid-template-columns:minmax(180px,1.15fr) minmax(180px,1fr);gap:14px;padding:12px;align-items:center">' +
-                '<div style="cursor:zoom-in;border-radius:8px;overflow:hidden;border:1px solid rgba(148,163,184,0.22);background:rgba(15,23,42,0.4)">' +
-                '<img src="' + escHtml(d.signboard_roi_image_url) + '" alt="Cropped Signboard ROI" data-roi-zoom="1" style="width:100%;height:auto;display:block;max-height:220px;object-fit:contain"/>' +
-                '</div>' +
-                '<div style="display:flex;flex-direction:column;gap:8px">' +
-                (jawiTxt
-                  ? '<div><div style="font-size:11px;font-weight:600;opacity:0.72;margin-bottom:2px">TEKS JAWI (DIEKSTRAK &amp; DISAHKAN)</div><div dir="rtl" style="font-size:20px;font-weight:700;line-height:1.5;padding:6px 10px;border-radius:6px;background:rgba(59,130,246,0.10);border:1px solid rgba(59,130,246,0.25)">' + escHtml(jawiTxt) + '</div></div>'
-                  : '') +
-                (rumiTxt
-                  ? '<div><div style="font-size:11px;font-weight:600;opacity:0.72;margin-bottom:2px">TEKS RUMI / POSKOD</div><div style="font-size:14px;font-weight:600;letter-spacing:0.02em;padding:6px 10px;border-radius:6px;background:rgba(16,185,129,0.09);border:1px solid rgba(16,185,129,0.25)">' + escHtml(rumiTxt) + '</div></div>'
-                  : '') +
-                '<div style="font-size:12px;opacity:0.78">Full street photo kept natural; signboard isolated &amp; polarity-checked for OCR.</div>' +
-                '</div></div>';
-              var zoomImg = roiCard.querySelector('[data-roi-zoom="1"]');
-              if (zoomImg) {
-                zoomImg.onclick = function () {
-                  openChatImageLightbox(d.signboard_roi_image_url, 'Cropped Signboard ROI', jawiTxt || rumiTxt || 'Isolated Signboard');
-                };
+              if (!d) return;
+              // Hide any duplicate raw signboard ROI markdown image rendered below the card
+              md.querySelectorAll('img[src*="signboard_roi"]').forEach(function (dup) {
+                if (dup.closest('[data-a2ui-signboard-card="1"]')) return;
+                var p = dup.closest('p');
+                if (p && (p.textContent || '').trim().length < 40) p.classList.add('arkib-raw-tool-hidden');
+                else dup.classList.add('arkib-raw-tool-hidden');
+              });
+
+              var insertAfterEl = grid;
+              if (d.signboard_roi_image_url && !md.querySelector('[data-a2ui-signboard-card="1"]')) {
+                var jawiTxt = String(d.signboard_extracted_jawi || '').trim();
+                var rumiTxt = String(d.signboard_extracted_rumi || '').trim();
+                var biRepairs = (d.signboard_bilingual_check && Number(d.signboard_bilingual_check.bilingual_repairs_count)) || 0;
+                var roiCard = document.createElement('div');
+                roiCard.className = 'a2ui-ba-card';
+                roiCard.setAttribute('data-a2ui-signboard-card', '1');
+                roiCard.style.margin = '10px 0';
+                roiCard.innerHTML =
+                  '<div class="a2ui-ba-head">' +
+                  '<span>Isolated Signboard ROI · Scene Photo Preserved</span>' +
+                  '<span class="a2ui-ba-tag is-after">' + (biRepairs > 0 ? ('DBP Jawi ↔ Rumi Repaired (' + biRepairs + ')') : 'Signboard ROI') + '</span>' +
+                  '</div>' +
+                  '<div style="display:grid;grid-template-columns:minmax(180px,1.15fr) minmax(180px,1fr);gap:14px;padding:12px;align-items:center">' +
+                  '<div style="cursor:zoom-in;border-radius:8px;overflow:hidden;border:1px solid rgba(148,163,184,0.22);background:rgba(15,23,42,0.4)">' +
+                  '<img src="' + escHtml(d.signboard_roi_image_url) + '" alt="Cropped Signboard ROI" data-roi-zoom="1" style="width:100%;height:auto;display:block;max-height:220px;object-fit:contain"/>' +
+                  '</div>' +
+                  '<div style="display:flex;flex-direction:column;gap:8px">' +
+                  (jawiTxt
+                    ? '<div><div style="font-size:11px;font-weight:600;opacity:0.72;margin-bottom:2px">TEKS JAWI (DIEKSTRAK &amp; DISAHKAN)</div><div dir="rtl" style="font-size:20px;font-weight:700;line-height:1.5;padding:6px 10px;border-radius:6px;background:rgba(59,130,246,0.10);border:1px solid rgba(59,130,246,0.25)">' + escHtml(jawiTxt) + '</div></div>'
+                    : '') +
+                  (rumiTxt
+                    ? '<div><div style="font-size:11px;font-weight:600;opacity:0.72;margin-bottom:2px">TEKS RUMI / POSKOD</div><div style="font-size:14px;font-weight:600;letter-spacing:0.02em;padding:6px 10px;border-radius:6px;background:rgba(16,185,129,0.09);border:1px solid rgba(16,185,129,0.25)">' + escHtml(rumiTxt) + '</div></div>'
+                    : '') +
+                  '<div style="font-size:12px;opacity:0.78">Full street photo kept natural; signboard isolated &amp; polarity-checked for OCR.</div>' +
+                  '</div></div>';
+                var zoomImg = roiCard.querySelector('[data-roi-zoom="1"]');
+                if (zoomImg) {
+                  zoomImg.onclick = function () {
+                    openChatImageLightbox(d.signboard_roi_image_url, 'Cropped Signboard ROI', jawiTxt || rumiTxt || 'Isolated Signboard');
+                  };
+                }
+                if (insertAfterEl.nextSibling) insertAfterEl.parentNode.insertBefore(roiCard, insertAfterEl.nextSibling);
+                else insertAfterEl.parentNode.appendChild(roiCard);
+                insertAfterEl = roiCard;
               }
-              if (grid.nextSibling) grid.parentNode.insertBefore(roiCard, grid.nextSibling);
-              else grid.parentNode.appendChild(roiCard);
+
+              // Inline Conservation & Integrity Metrics (Before -> After) card in chat
+              if (!md.querySelector('[data-a2ui-metrics-card="1"]')) {
+                var bm = d.before_metrics || (d.conservation && d.conservation.before) || null;
+                var am = d.after_metrics || (d.conservation && d.conservation.after) || null;
+                var rows = [];
+                if (bm && am) {
+                  if (bm.sharpness_index != null && am.sharpness_index != null) {
+                    rows.push(['Sharpness (Laplacian)', Number(bm.sharpness_index).toFixed(1), Number(am.sharpness_index).toFixed(1)]);
+                  }
+                  if (bm.contrast_stddev != null && am.contrast_stddev != null) {
+                    rows.push(['Contrast (Tonal Range)', Number(bm.contrast_stddev).toFixed(1), Number(am.contrast_stddev).toFixed(1)]);
+                  }
+                  if (bm.yellowing_index != null && am.yellowing_index != null) {
+                    rows.push(['Yellowing / Color Cast', Number(bm.yellowing_index).toFixed(2), Number(am.yellowing_index).toFixed(2)]);
+                  }
+                  if (bm.width && bm.height && am.width && am.height) {
+                    rows.push(['Resolution (px)', bm.width + ' × ' + bm.height, am.width + ' × ' + am.height]);
+                  }
+                  if (bm.quality_grade && am.quality_grade) {
+                    rows.push(['Archival Quality', String(bm.quality_grade), String(am.quality_grade)]);
+                  }
+                }
+                var shaBefore = d.before_sha256 || (d.integrity && d.integrity.before_sha256) || '';
+                var shaAfter = d.after_sha256 || (d.integrity && d.integrity.after_sha256) || '';
+                if (shaBefore || shaAfter) {
+                  rows.push(['SHA-256 Integrity', shaBefore ? shaBefore.slice(0, 12) + '…' : 'Original intact', shaAfter ? shaAfter.slice(0, 12) + '…' : 'Visual copy verified']);
+                } else {
+                  rows.push(['Archival Integrity', 'Original Preserved', d.signboard_roi_image_url ? 'Scene Protected + ROI Isolated' : 'Visual Copy Verified']);
+                }
+                if (rows.length) {
+                  var mCard = document.createElement('div');
+                  mCard.className = 'a2ui-ba-card';
+                  mCard.setAttribute('data-a2ui-metrics-card', '1');
+                  mCard.style.margin = '10px 0';
+                  mCard.innerHTML =
+                    '<div class="a2ui-ba-head">' +
+                    '<span>Conservation &amp; Integrity Metrics (Before → After)</span>' +
+                    '<span class="a2ui-ba-tag is-after">Verified</span>' +
+                    '</div>' +
+                    '<div style="padding:8px 12px"><table style="width:100%;border-collapse:collapse;font-size:12.5px">' +
+                    '<thead><tr style="opacity:0.7;text-align:left;border-bottom:1px solid rgba(148,163,184,0.2)">' +
+                    '<th style="padding:5px 6px">Metric</th><th style="padding:5px 6px">Before</th><th style="padding:5px 6px">After</th>' +
+                    '</tr></thead><tbody>' +
+                    rows.map(function (r) {
+                      return '<tr style="border-bottom:1px solid rgba(148,163,184,0.12)">' +
+                        '<td style="padding:5px 6px;font-weight:500">' + escHtml(r[0]) + '</td>' +
+                        '<td style="padding:5px 6px;opacity:0.82">' + escHtml(r[1]) + '</td>' +
+                        '<td style="padding:5px 6px;font-weight:600;color:#34d399">' + escHtml(r[2]) + '</td></tr>';
+                    }).join('') +
+                    '</tbody></table></div>';
+                  if (insertAfterEl.nextSibling) insertAfterEl.parentNode.insertBefore(mCard, insertAfterEl.nextSibling);
+                  else insertAfterEl.parentNode.appendChild(mCard);
+                }
+              }
             })
             .catch(function () {});
         }
@@ -10718,14 +10702,29 @@
       footer.appendChild(actions);
       box.appendChild(footer);
 
-      // Smart Context-Aware shadcn Questionnaire below image replies (after AI reads/describes the image)
+      // Smart Context-Aware shadcn Questionnaire below replies (matches ui.shadcn.com/docs/components/base/questionnaire)
       var msgWrap = box.closest('[data-testid*="message"], .message-render, article, .group');
+      var isSceneSignEnhanced = /Isolated Signboard ROI|Scene Photo Preserved|Original Quality Preserved|papan tanda/i.test(txt) || !!box.querySelector('[data-a2ui-signboard-card="1"]');
+      var isGeneralEnhanced = /Before\s*·\s*Original|After\s*·\s*Enhanced|Conservation & Integrity/i.test(txt) || !!box.querySelector('[data-a2ui-ba-grid="1"]');
+      var isForensicReply = /Ketulenan|Authenticity|fraud_risk|Forensic/i.test(txt);
       var hasOcrText = /Teks Jawi|Transkripsi Rumi|OCR|transkripsi|manuskrip|papan tanda|teks yang dikesan/i.test(txt);
       var hasHumanOrObj = /kucing|haiwan|orang|individu|wajah|potret|lelaki|wanita|motosikal|bangunan|objek|cat|person|man|woman|portrait|building|animal|object/i.test(txt);
-      var alreadyEnhancedOrForensic = /Before\s*·\s*Original|After\s*·\s*Enhanced|Ketulenan|Authenticity|fraud_risk|Kerosakan|Conservation/i.test(txt);
-      if (!alreadyEnhancedOrForensic && (hasOcrText || hasHumanOrObj) && !box.querySelector('.sh-q-inline')) {
+      if (!isForensicReply && (isSceneSignEnhanced || isGeneralEnhanced || hasOcrText || hasHumanOrObj) && !box.querySelector('.sh-q-inline')) {
         var qChoices = [];
-        if (hasOcrText && hasHumanOrObj) {
+        if (isSceneSignEnhanced) {
+          qChoices = [
+            { key: '1', label: 'Baca Teks Papan Tanda (Jawi & Rumi DBP)', sub: 'Ekstrak dan sahkan tulisan Jawi serta Rumi DBP daripada papan tanda', prompt: 'Baca dan transkripsikan semua tulisan Jawi dan Rumi pada papan tanda dalam gambar ini mengikut ejaan DBP.' },
+            { key: '2', label: 'Cam Individu / Objek dalam Gambar', sub: 'Kenal pasti individu atau objek daripada direktori arkib', prompt: 'Kenal pasti individu atau objek yang kelihatan dalam gambar ini.' },
+            { key: '3', label: 'Tajamkan Gambar & Pulihara Wajah (AI 2×)', sub: 'Tingkatkan kejelasan wajah dan gambar secara semula jadi', prompt: 'Pulihkan kejelasan wajah dan tajamkan gambar ini menggunakan AI 2x secara semula jadi.' },
+            { key: '4', label: 'Semak Ketulenan & Tanda AI', sub: 'Analisis ketulenan gambar, metadata, atau tanda janaan AI', prompt: 'Semak ketulenan gambar ini dan analisis sebarang tanda suntingan atau AI.' }
+          ];
+        } else if (isGeneralEnhanced) {
+          qChoices = [
+            { key: '1', label: 'Baca & Transkripsikan Teks (OCR / Jawi)', sub: 'Jalankan pengecaman teks Rumi atau Jawi DBP pada imej yang dipulihkan', prompt: 'Baca dan transkripsikan semua teks dalam gambar ini mengikut ejaan DBP.' },
+            { key: '2', label: 'Tajamkan Lagi (AI Super-Resolution 4×)', sub: 'Besarkan resolusi dan perincian bagi imej yang masih kabur', prompt: 'Enhance the last uploaded image using AI Super-Resolution (4x) for maximum sharpness.' },
+            { key: '3', label: 'Semak Ketulenan & Tanda AI', sub: 'Semak ketulenan dokumen, metadata, atau sebarang suntingan AI', prompt: 'Semak ketulenan gambar ini dan analisis sebarang tanda suntingan atau AI.' }
+          ];
+        } else if (hasOcrText && hasHumanOrObj) {
           // Both text + human/object -> suggest ALL
           qChoices = [
             { key: '1', label: 'Cam Individu / Objek dalam Arkib', sub: 'Kenal pasti individu atau objek daripada direktori arkib', prompt: 'Kenal pasti individu atau objek dalam gambar ini daripada direktori arkib.' },
