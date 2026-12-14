@@ -17,3 +17,4 @@ models/.venv_jawi_gguf/
 models/llama.cpp/
 models/Modelfile.jawi-ocr-qwen-v2-direct
 tools/upscaler/
+tools/llama-server/

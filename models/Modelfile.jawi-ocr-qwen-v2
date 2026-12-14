@@ -1,9 +1,14 @@
-# Ollama Modelfile for budaya-lab/Jawi-OCR-Qwen-v2 (Q4_K_M GGUF + mmproj)
-# Built by scripts/setup_jawi_ocr_qwen_v2.ps1
-FROM ./jawi-ocr-qwen-v2-Q4_K_M.gguf
-ADAPTER ./jawi-ocr-qwen-v2-mmproj-f16.gguf
+# Ollama Modelfile for budaya-lab/Jawi-OCR-Qwen-v2 (Q8_0 GGUF + Vision Projector)
+FROM ./jawi-ocr-qwen-v2-q8_0.gguf
+FROM ./jawi-ocr-qwen-v2-mmproj-f16.gguf
+
+TEMPLATE {{ .Prompt }}
+RENDERER qwen3-vl-instruct
+PARSER qwen3-vl-instruct
 
 PARAMETER temperature 0
 PARAMETER num_ctx 4096
+PARAMETER stop "<|im_end|>"
+PARAMETER stop "<|endoftext|>"
 
 SYSTEM """You are a specialized Jawi manuscript OCR model for Arkib Negara Malaysia. Transcribe every line of visible Jawi text verbatim in pure unvocalized Jawi letters ONLY (never add Arabic harakat/baris vowel marks). Preserve the 6 unique Jawi letters (چ ڠ ڤ ݢ ۏ ڽ) accurately. Do not translate, summarize, or guess missing words."""
