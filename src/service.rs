@@ -1573,13 +1573,25 @@ impl ArkibService {
                     );
                 }
 
-                // Build clean deterministic Markdown table + full Rumi reading blockquote
-                let j_lines: Vec<String> = text
-                    .lines()
-                    .map(str::trim)
-                    .filter(|l| !l.is_empty())
-                    .map(str::to_string)
-                    .collect();
+                // Build clean deterministic Markdown table using DBP-corrected pure Jawi (no Arabic harakat!)
+                let j_lines: Vec<String> = obj
+                    .get("corrected_jawi_lines")
+                    .and_then(Value::as_array)
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(Value::as_str)
+                            .map(|s| s.trim().to_string())
+                            .filter(|s| !s.is_empty())
+                            .collect()
+                    })
+                    .filter(|v: &Vec<String>| !v.is_empty())
+                    .unwrap_or_else(|| {
+                        text.lines()
+                            .map(str::trim)
+                            .filter(|l| !l.is_empty())
+                            .map(str::to_string)
+                            .collect()
+                    });
                 let r_lines: Vec<String> = obj
                     .get("standard_malay_rumi_lines")
                     .and_then(Value::as_array)

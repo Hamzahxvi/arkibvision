@@ -10491,10 +10491,26 @@
     return sources;
   }
 
+  function stripArabicHarakatInElement(el) {
+    if (!el) return;
+    var walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, null);
+    var node;
+    while ((node = walker.nextNode())) {
+      var v = node.nodeValue;
+      if (v && /[\u064B-\u065F\u0670\u06D6-\u06ED\u06A8\u06A6\u06CC]/.test(v)) {
+        node.nodeValue = v
+          .replace(/[\u064B-\u065F\u0670\u06D6-\u06ED]/g, '')
+          .replace(/[\u06A8\u06A6]/g, 'ڤ')
+          .replace(/\u06CC/g, 'ي');
+      }
+    }
+  }
+
   function enhanceReplyBoxesWithShadcn() {
     var boxes = document.querySelectorAll('.arkib-reply-box:not([data-sh-enhanced])');
     boxes.forEach(function (box) {
       if (box.closest('#rf-admin-stage') || box.closest('#ac-drawer')) return;
+      stripArabicHarakatInElement(box);
       var txt = (box.innerText || '').trim();
       if (txt.length < 18) return;
       box.setAttribute('data-sh-enhanced', '1');
