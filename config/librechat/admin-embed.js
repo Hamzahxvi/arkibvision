@@ -9878,42 +9878,85 @@
     return etaState.barEl;
   }
 
+  function syncChatSkeleton(show) {
+    var existing = document.getElementById('sh-chat-skeleton');
+    if (!show) {
+      if (existing) existing.remove();
+      return;
+    }
+    var bar = etaState.barEl;
+    if (!bar || !bar.parentNode) return;
+    if (!existing) {
+      existing = document.createElement('div');
+      existing.id = 'sh-chat-skeleton';
+      existing.className = 'sh-skeleton-card';
+      existing.setAttribute('aria-busy', 'true');
+      existing.setAttribute('aria-label', 'Menjana jawapan');
+      existing.innerHTML =
+        '<div class="sh-skeleton sh-skeleton-avatar"></div>' +
+        '<div class="sh-skeleton-lines">' +
+        '<div class="sh-skeleton sh-skeleton-line" style="width:42%;height:11px"></div>' +
+        '<div class="sh-skeleton sh-skeleton-line" style="width:92%"></div>' +
+        '<div class="sh-skeleton sh-skeleton-line" style="width:74%"></div>' +
+        '</div>';
+      bar.parentNode.insertBefore(existing, bar);
+    } else if (existing.nextSibling !== bar) {
+      bar.parentNode.insertBefore(existing, bar);
+    }
+  }
+
   function renderEtaBar(mode, elapsedSec) {
     var bar = ensureEtaBar(document.getElementById('root'));
     if (!bar) return;
     if (mode === 'hidden') {
       bar.style.display = 'none';
+      syncChatSkeleton(false);
       return;
     }
     bar.style.display = 'flex';
     if (mode === 'cancelled') {
+      syncChatSkeleton(false);
       var cLabel = CANCEL_TASK_BM[etaState.lastCancelledKey] || 'pemprosesan arkib';
-      bar.className = 'arkib-eta-bar is-cancelled';
+      bar.className = 'arkib-eta-bar sh-progress-root is-cancelled';
       bar.innerHTML =
-        '<span class="arkib-eta-left"><span class="arkib-eta-ico">' + CANCEL_ICO_SVG + '</span><span>Anda telah membatalkan proses ' + escHtml(cLabel) + '</span></span>' +
-        '<span class="arkib-eta-right">Tiada perubahan disimpan</span>' +
-        '<div class="arkib-eta-track"><div class="arkib-eta-fill" style="width:100%"></div></div>';
+        '<div class="sh-progress-row">' +
+        '<span class="sh-progress-label"><span class="arkib-eta-ico">' + CANCEL_ICO_SVG + '</span><span>Anda telah membatalkan proses ' + escHtml(cLabel) + '</span></span>' +
+        '<span class="sh-progress-value">Dibatalkan</span>' +
+        '</div>' +
+        '<div class="sh-progress-track" role="progressbar" aria-valuenow="100" aria-valuemin="0" aria-valuemax="100">' +
+        '<div class="sh-progress-indicator is-cancelled" style="width:100%"></div>' +
+        '</div>';
       return;
     }
     if (mode === 'done') {
-      bar.className = 'arkib-eta-bar is-done';
+      syncChatSkeleton(false);
+      bar.className = 'arkib-eta-bar sh-progress-root is-done';
       bar.innerHTML =
-        '<span class="arkib-eta-left"><span class="arkib-eta-ico">' + CHECK_SM_SVG + '</span><span>Jawapan sedia</span></span>' +
-        '<span class="arkib-eta-right">Selesai dalam ' + elapsedSec.toFixed(1) + 's</span>' +
-        '<div class="arkib-eta-track"><div class="arkib-eta-fill" style="width:100%"></div></div>';
+        '<div class="sh-progress-row">' +
+        '<span class="sh-progress-label"><span class="arkib-eta-ico">' + CHECK_SM_SVG + '</span><span>Jawapan sedia</span></span>' +
+        '<span class="sh-progress-value">100% · ' + elapsedSec.toFixed(1) + 's</span>' +
+        '</div>' +
+        '<div class="sh-progress-track" role="progressbar" aria-valuenow="100" aria-valuemin="0" aria-valuemax="100">' +
+        '<div class="sh-progress-indicator is-done" style="width:100%"></div>' +
+        '</div>';
       return;
     }
+    syncChatSkeleton(true);
     var info = getEstimatedInfo(etaState.etaKey);
     var elRounded = Math.floor(elapsedSec);
+    var pct = Math.max(4, Math.min(96, Math.round(calcEtaProgress(elapsedSec, info.max))));
     var rightTxt = elRounded > info.max
-      ? (elRounded + 's · Sedang menyiapkan… (klik butang merah untuk batal)')
-      : (elRounded + 's · ' + formatEtaRange(info));
-    var pct = calcEtaProgress(elapsedSec, info.max);
-    bar.className = 'arkib-eta-bar is-running';
+      ? (pct + '% · ' + elRounded + 's · Sedang menyiapkan…')
+      : (pct + '% · ' + elRounded + 's · ' + formatEtaRange(info));
+    bar.className = 'arkib-eta-bar sh-progress-root is-running';
     bar.innerHTML =
-      '<span class="arkib-eta-left"><span class="arkib-eta-ico">' + CLOCK_SM_SVG + '</span><span>' + escHtml(info.label) + '</span></span>' +
-      '<span class="arkib-eta-right">' + escHtml(rightTxt) + '</span>' +
-      '<div class="arkib-eta-track"><div class="arkib-eta-fill" style="width:' + pct + '%"></div></div>';
+      '<div class="sh-progress-row">' +
+      '<span class="sh-progress-label"><span class="arkib-eta-ico">' + CLOCK_SM_SVG + '</span><span>' + escHtml(info.label) + '</span></span>' +
+      '<span class="sh-progress-value">' + escHtml(rightTxt) + '</span>' +
+      '</div>' +
+      '<div class="sh-progress-track" role="progressbar" aria-valuenow="' + pct + '" aria-valuemin="0" aria-valuemax="100">' +
+      '<div class="sh-progress-indicator" style="width:' + pct + '%"></div>' +
+      '</div>';
   }
 
   function syncReplyEtaBar(root) {
@@ -10478,7 +10521,41 @@
     '  height: 32px; padding: 0 14px; border-radius: 6px; font-size: 12px; font-weight: 600;',
     '  border: 1px solid var(--sh-primary); background: var(--sh-primary); color: var(--sh-primary-fg); cursor: pointer;',
     '}',
-    '.sh-q-btn-submit:disabled { opacity: .45; cursor: not-allowed; }'
+    '.sh-q-btn-submit:disabled { opacity: .45; cursor: not-allowed; }',
+
+    /* 9. shadcn Base: Progress Component (Progress.Root / Label / Value / Track / Indicator) */
+    '.arkib-eta-bar.sh-progress-root {',
+    '  display: flex; flex-direction: column !important; align-items: stretch !important; gap: 8px !important;',
+    '  padding: 10px 14px !important; margin: 0 0 8px 0 !important;',
+    '  border-radius: var(--sh-radius) !important; border: 1px solid var(--sh-border) !important;',
+    '  background: var(--sh-card) !important; color: var(--sh-card-fg) !important;',
+    '  box-shadow: 0 1px 2px rgba(0,0,0,.05) !important;',
+    '}',
+    '.sh-progress-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; }',
+    '.sh-progress-label { display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; font-weight: 500; color: var(--sh-fg); }',
+    '.sh-progress-value { font-size: 11.5px; font-variant-numeric: tabular-nums; color: var(--sh-muted-fg); }',
+    '.sh-progress-track { position: relative; width: 100%; height: 6px; border-radius: 9999px; overflow: hidden; background: var(--sh-secondary); }',
+    '.sh-progress-indicator {',
+    '  height: 100%; border-radius: 9999px; background: var(--sh-primary);',
+    '  transition: width .35s cubic-bezier(.4,0,.2,1);',
+    '}',
+    '.sh-progress-indicator.is-done { background: var(--sh-success); }',
+    '.sh-progress-indicator.is-cancelled { background: var(--sh-warning); }',
+
+    /* 10. shadcn Base: Skeleton Component */
+    '.sh-skeleton-card {',
+    '  display: flex; align-items: flex-start; gap: 12px; padding: 12px 14px; margin: 0 0 8px 0;',
+    '  border-radius: var(--sh-radius); border: 1px solid var(--sh-border);',
+    '  background: var(--sh-card); animation: shToastIn .15s ease-out;',
+    '}',
+    '.sh-skeleton {',
+    '  border-radius: 6px; background: var(--sh-secondary);',
+    '  animation: shPulse 1.6s cubic-bezier(.4,0,.6,1) infinite;',
+    '}',
+    '.sh-skeleton-avatar { width: 32px; height: 32px; border-radius: 9999px; flex-shrink: 0; }',
+    '.sh-skeleton-lines { flex: 1; display: flex; flex-direction: column; gap: 8px; padding-top: 2px; }',
+    '.sh-skeleton-line { height: 12px; border-radius: 5px; }',
+    '@keyframes shPulse { 0%, 100% { opacity: 1; } 50% { opacity: .42; } }'
   ].join('\n');
 
   if (!document.getElementById('arkib-shadcn-ui-css')) {
