@@ -10122,15 +10122,15 @@
     var dock = ensureQuickDock(form);
     if (!dock) return;
 
-    // Hide cleanly while generating so the Live ETA bar takes this space
-    if (etaState.generating) {
+    // Hide cleanly while generating OR when an image is attached (shadcn Attachment + Questionnaire handles image-only sends)
+    var hasAttachment = !!form.querySelector('img, [data-testid*="file"], [aria-label*="Remove" i]');
+    if (etaState.generating || hasAttachment) {
       if (dock.style.display !== 'none') dock.style.display = 'none';
       return;
     }
     if (dock.style.display === 'none') dock.style.display = 'flex';
 
-    var hasAttachment = !!form.querySelector('img, [data-testid*="file"], [aria-label*="Remove" i]');
-    var collapsed = !hasAttachment && etaState.dockCollapsed;
+    var collapsed = etaState.dockCollapsed;
     var sig = (hasAttachment ? 'img' : 'idle') + '|' + (collapsed ? 'c' : 'o');
     if (etaState.lastDockSig === sig) return;
     etaState.lastDockSig = sig;
