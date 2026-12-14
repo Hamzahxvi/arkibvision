@@ -11,4 +11,9 @@ data/interim/
 data/processed/
 models/runtime/
 models/*.onnx
+models/*.gguf
+models/hf_jawi_ocr_qwen_v2/
+models/.venv_jawi_gguf/
+models/llama.cpp/
+models/Modelfile.jawi-ocr-qwen-v2-direct
 tools/upscaler/
