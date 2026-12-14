@@ -1511,7 +1511,7 @@ async fn canvas_inspect_image(
     }
 
     // Step 1: Fast deterministic YuNet face count + domain/quality metrics (<30 ms)
-    let engine = state.engine.clone();
+    let engine = state.service.engine.clone();
     let tmp_clone = tmp_path.clone();
     let (face_count, is_natural_scene, is_blurry, b64_small) = tokio::task::spawn_blocking(move || {
         let faces = engine.detect_faces(&tmp_clone).map(|v| v.len()).unwrap_or(0);
@@ -1550,7 +1550,7 @@ async fn canvas_inspect_image(
 \"category\":\"portrait|manuscript|signage|animal_or_object|scene\"}";
 
     let body = json!({
-        "model": state.cfg.vision_model,
+        "model": state.service.cfg.vision_model,
         "stream": false,
         "think": false,
         "keep_alive": "30m",
@@ -1570,7 +1570,7 @@ async fn canvas_inspect_image(
         .no_proxy()
         .timeout(std::time::Duration::from_secs(20))
         .build()
-        && let Ok(resp) = client.post(&state.cfg.ollama_url).json(&body).send().await
+        && let Ok(resp) = client.post(&state.service.cfg.ollama_url).json(&body).send().await
         && resp.status().is_success()
         && let Ok(val) = resp.json::<Value>().await
         && let Some(raw) = val["message"]["content"].as_str()
