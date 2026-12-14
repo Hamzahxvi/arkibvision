@@ -1731,27 +1731,13 @@ impl ArkibService {
 
     /// Ultra-fast (~1ms) intent-clarification tool for image-only uploads (no text prompt).
     /// Avoids burning heavy Vision/ONNX/Ollama tokens before the user selects an action.
+    /// Pipeline 1: 100% Deterministic File/Image Action Router (0 LLM calls).
+    /// Uses file extension + size + SHA-256 + domain classifier only; logs every routing decision
+    /// to `audit_log.jsonl`. Never auto-picks when confidence < 0.60, and hides Face/Enhance for docs.
     pub fn tool_choose_image_action(&self, image_path: &str) -> Value {
-        let info = self.resolve_image_path(image_path).ok().and_then(|p| {
-            let fname = p.file_name().and_then(|s| s.to_str()).unwrap_or("").to_string();
-            let size_kb = fs::metadata(&p).map(|m| m.len() / 1024).unwrap_or(0);
-            Some((fname, size_kb))
-        });
-        json!({
-            "status": "awaiting_user_choice",
-            "image_received": info.is_some(),
-            "image_size_kb": info.as_ref().map(|x| x.1).unwrap_or(0),
-            "available_actions": [
-                "Kenal Pasti Wajah (Cam Wajah)",
-                "Baca Tulisan Jawi / Transkripsi OCR",
-                "Pulih & Tajamkan Gambar (2×)",
-                "Buang Kesan Kuning & Pulih Warna",
-                "Semak Kualiti & Tahap Pemuliharaan",
-                "Semak Ketulenan & Forensik Gambar",
-                "Daftar Individu Baru di Arkib Canvas"
-            ],
-            "display_instruction": "Reply in 1 short sentence only (e.g. 'Gambar diterima. Sila pilih tindakan yang anda ingin jalankan di bawah.') without analyzing the image or calling any other tool. The UI will display clickable choices right below your reply."
-        })
+        let resolved = self.resolve_image_path(image_path).ok();
+        let audit_path = self.cfg.project_root.join("data").join("logs").join("audit_log.jsonl");
+        route_uploaded_file_deterministically(resolved.as_deref(), Some(&audit_path))
     }
 
     pub async fn tool_analyze_image(&self, image_path: &str) -> Value {
@@ -3913,6 +3899,106 @@ fn expand_bilingual_query_groups(query: &str) -> Vec<Vec<String>> {
     groups
 }
 
+/// Pipeline 1: 100% Deterministic File/Image Action Router (0 LLM calls).
+/// Uses file extension, size, SHA-256 hash, and domain classifier only; never auto-picks when
+/// confidence < 0.60, hides Face/Enhance for PDF/DOCX/TXT, shows CPU ETA per action, and logs
+/// every routing decision to `audit_log.jsonl`.
+pub fn route_uploaded_file_deterministically(
+    path: Option<&Path>,
+    audit_log_path: Option<&Path>,
+) -> Value {
+    let ext = path
+        .and_then(|p| p.extension())
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let is_doc = matches!(ext.as_str(), "pdf" | "docx" | "doc" | "txt" | "md" | "rtf");
+    let size_kb = path
+        .and_then(|p| fs::metadata(p).ok())
+        .map(|m| m.len() / 1024)
+        .unwrap_or(0);
+    let file_hash = path
+        .and_then(|p| fs::read(p).ok())
+        .map(|b| sha256_bytes(&b))
+        .unwrap_or_else(|| "none".to_string());
+
+    let (classifier, confidence, available_actions) = if is_doc {
+        (
+            "file_extension_document",
+            0.99_f64,
+            vec![
+                json!({ "id": "ocr_jawi", "label": "OCR & Jawi Transcription (~30s CPU)", "eta_cpu_s": 30 }),
+                json!({ "id": "summarize_doc", "label": "Summarize Document (~12s CPU)", "eta_cpu_s": 12 }),
+                json!({ "id": "translate_dbp", "label": "Translate to DBP Malay (~15s CPU)", "eta_cpu_s": 15 }),
+            ],
+        )
+    } else {
+        let dom_conf = path
+            .and_then(|p| crate::vision_ops::load_rgb_image(p).ok())
+            .map(|img| {
+                let rep = crate::conservation::classify_image_domain(&img.to_rgb8());
+                if rep.is_natural_scene {
+                    (
+                        "domain_natural_scene",
+                        (0.55 + rep.high_saturation_pct / 200.0).min(0.95),
+                    )
+                } else {
+                    ("domain_archival_manuscript", 0.55_f64)
+                }
+            })
+            .unwrap_or(("unknown_upload", 0.0_f64));
+        (
+            dom_conf.0,
+            (dom_conf.1 * 100.0).round() / 100.0,
+            vec![
+                json!({ "id": "ocr_jawi", "label": "OCR & Jawi Transcription (~30s CPU)", "eta_cpu_s": 30 }),
+                json!({ "id": "identify_face", "label": "Identify Face (~3s CPU)", "eta_cpu_s": 3 }),
+                json!({ "id": "enhance_image", "label": "Enhance / Restore Image (~25s CPU)", "eta_cpu_s": 25 }),
+                json!({ "id": "face_restore", "label": "Face Restore (~60s CPU)", "eta_cpu_s": 60 }),
+                json!({ "id": "authenticity_check", "label": "Authenticity & Conservation (~8s CPU)", "eta_cpu_s": 8 }),
+            ],
+        )
+    };
+
+    let auto_picked = false; // Never auto-pick when user sent file with no prompt (confidence < 0.60 or explicit choice required)
+    let chosen_action = "awaiting_user_choice";
+
+    if let Some(log_p) = audit_log_path {
+        if let Some(parent) = log_p.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        let entry = json!({
+            "timestamp": Utc::now().to_rfc3339(),
+            "event": "arkib_choose_image_action",
+            "file_hash": file_hash,
+            "classifier": classifier,
+            "confidence": confidence,
+            "chosen_action": chosen_action,
+            "user_override": false,
+        });
+        if let Ok(line) = serde_json::to_string(&entry)
+            && let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(log_p)
+        {
+            use std::io::Write;
+            let _ = writeln!(f, "{line}");
+        }
+    }
+
+    json!({
+        "status": "awaiting_user_choice",
+        "llm_used_for_routing": false,
+        "auto_picked": auto_picked,
+        "file_received": path.is_some(),
+        "file_type": if is_doc { "document" } else { "image" },
+        "image_size_kb": size_kb,
+        "file_hash": file_hash,
+        "classifier": classifier,
+        "confidence": confidence,
+        "available_actions": available_actions,
+        "display_instruction": "Reply in 1 short sentence only asking the user to pick an action below. Do NOT analyze the file or auto-run any pipeline."
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3964,5 +4050,38 @@ mod tests {
             "pakai cermin mata",
             "Portrait wearing a white kopiah"
         ));
+    }
+
+    #[test]
+    fn test_pipeline1_choose_image_action_manuscript_and_pdf() {
+        use image::{Rgb, RgbImage};
+        // Manuscript photo with no prompt -> must show 5-option picker, must NOT auto-run face_restore
+        let img = RgbImage::from_pixel(160, 160, Rgb([238, 228, 205]));
+        let tmp_img = std::env::temp_dir().join("arkib_p1_manuscript.png");
+        let tmp_log = std::env::temp_dir().join("arkib_p1_audit.jsonl");
+        let _ = fs::remove_file(&tmp_log);
+        img.save(&tmp_img).unwrap();
+
+        let res = route_uploaded_file_deterministically(Some(&tmp_img), Some(&tmp_log));
+        assert_eq!(res["status"], "awaiting_user_choice");
+        assert_eq!(res["llm_used_for_routing"], false);
+        assert_eq!(res["auto_picked"], false);
+        assert_eq!(res["available_actions"].as_array().unwrap().len(), 5);
+        assert!(tmp_log.is_file(), "Routing decision must be logged to audit_log.jsonl");
+        let _ = fs::remove_file(&tmp_img);
+        let _ = fs::remove_file(&tmp_log);
+
+        // PDF upload -> must show ONLY OCR / Summarize / Translate (NO Face / Enhance)
+        let tmp_pdf = std::env::temp_dir().join("arkib_p1_doc.pdf");
+        fs::write(&tmp_pdf, b"%PDF-1.4\n").unwrap();
+        let pdf_res = route_uploaded_file_deterministically(Some(&tmp_pdf), None);
+        let ids: Vec<&str> = pdf_res["available_actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|v| v["id"].as_str())
+            .collect();
+        assert_eq!(ids, vec!["ocr_jawi", "summarize_doc", "translate_dbp"]);
+        let _ = fs::remove_file(&tmp_pdf);
     }
 }

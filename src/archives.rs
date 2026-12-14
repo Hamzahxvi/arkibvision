@@ -429,10 +429,94 @@ pub fn list_documents(cfg: &AppConfig) -> Vec<Value> {
 
 pub fn extract_four_digit_year(s: &str) -> Option<String> {
     static YEAR_RE: OnceLock<Regex> = OnceLock::new();
-    let re = YEAR_RE.get_or_init(|| Regex::new(r"\b(1[0-9]{3}|20[0-9]{2})\b").expect("year regex"));
+    let re = YEAR_RE.get_or_init(|| Regex::new(r"\b(1[0-9]{3}|20[0-9]{2}|2100)\b").expect("year regex"));
     re.captures(s)
         .and_then(|c| c.get(1))
         .map(|m| m.as_str().to_string())
+}
+
+/// Pipeline 10: Grounded Auto-Fill Validator.
+/// Enforces:
+/// - Year must match 1000..=2100 AND be grounded in Hijri/Masihi colophon, extracted text, or filename (else confidence 0.0, value "").
+/// - Author/Source must appear in extracted text or deterministic letterhead (never invent fake author).
+/// - Category must strictly match an existing CRUD category from `categories.json`.
+/// - All Auto-Fill output defaults to `DRAFT` requiring Admin approval before publish.
+pub fn validate_grounded_autofill(
+    filename: &str,
+    extracted_text: &str,
+    hijri_date: &str,
+    gregorian_date_masihi: &str,
+    ai_year: &str,
+    ai_source: &str,
+    ai_title: &str,
+    resolved_category: Option<&str>,
+    det_category: &str,
+) -> Value {
+    let grounded_year = extract_four_digit_year(gregorian_date_masihi)
+        .map(|y| (y, 0.95_f64, "hijri_colophon"))
+        .or_else(|| extract_four_digit_year(extracted_text).map(|y| (y, 0.85_f64, "ocr_extracted_text")))
+        .or_else(|| extract_four_digit_year(filename).map(|y| (y, 0.70_f64, "filename")))
+        .or_else(|| {
+            // If LLM suggested a year that does NOT appear in colophon/text/filename -> reject (confidence 0)
+            let _ = extract_four_digit_year(ai_year);
+            None
+        });
+
+    let (year_val, year_conf, year_src, year_needs_human) = match grounded_year {
+        Some((y, c, s)) => (y, c, s, false),
+        None => (String::new(), 0.0_f64, "ungrounded_requires_human", true),
+    };
+
+    let low_text = extracted_text.to_ascii_lowercase();
+    let det_src = guess_source_deterministic(extracted_text);
+    let (src_val, src_conf, src_origin, src_needs_human) = if !det_src.is_empty() {
+        (det_src, 0.85_f64, "letterhead_or_agency_match", false)
+    } else if !ai_source.trim().is_empty()
+        && !low_text.is_empty()
+        && low_text.contains(&ai_source.trim().to_ascii_lowercase())
+    {
+        (ai_source.trim().to_string(), 0.80_f64, "ocr_extracted_text", false)
+    } else {
+        (String::new(), 0.0_f64, "ungrounded_requires_human", true)
+    };
+
+    let first_line = extracted_text
+        .lines()
+        .map(str::trim)
+        .find(|l| l.len() >= 4)
+        .unwrap_or("");
+    let stem = Path::new(filename)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .replace(['_', '-'], " ");
+    let (title_val, title_conf, title_src) = if !first_line.is_empty() {
+        (first_line.chars().take(120).collect::<String>(), 0.85_f64, "ocr_first_line")
+    } else if !ai_title.trim().is_empty() && !extracted_text.trim().is_empty() {
+        (ai_title.trim().to_string(), 0.75_f64, "ai_from_content")
+    } else if !stem.trim().is_empty() {
+        (stem.trim().to_string(), 0.65_f64, "filename")
+    } else {
+        ("Untitled Archival Record".to_string(), 0.20_f64, "fallback_untitled")
+    };
+
+    let (cat_val, cat_conf, cat_src) = if let Some(c) = resolved_category {
+        (c.to_string(), 0.90_f64, "categories_crud_registry")
+    } else {
+        (det_category.to_string(), 0.75_f64, "categories_crud_deterministic")
+    };
+
+    json!({
+        "record_status": "DRAFT",
+        "requires_admin_approval": true,
+        "hijri_date": hijri_date,
+        "fields": {
+            "title": { "value": title_val, "confidence": title_conf, "source": title_src },
+            "year": { "value": year_val, "confidence": year_conf, "source": year_src, "requires_human": year_needs_human },
+            "author_or_source": { "value": src_val, "confidence": src_conf, "source": src_origin, "requires_human": src_needs_human },
+            "category": { "value": cat_val, "confidence": cat_conf, "source": cat_src }
+        }
+    })
 }
 
 pub fn derive_document_year(meta: &Map<String, Value>) -> String {
@@ -883,7 +967,7 @@ pub fn search_documents(cfg: &AppConfig, query: &str, script_filter: &str) -> Ve
             if tokens.is_empty() {
                 return true;
             }
-            let hay = [
+            let mut hay = [
                 "title",
                 "reference_code",
                 "category",
@@ -893,6 +977,10 @@ pub fn search_documents(cfg: &AppConfig, query: &str, script_filter: &str) -> Ve
                 "author_or_source",
                 "summary",
                 "extracted_text",
+                "jawi_text",
+                "jawi_original",
+                "jawi_normalized",
+                "rumi",
                 "notes",
             ]
             .iter()
@@ -900,6 +988,20 @@ pub fn search_documents(cfg: &AppConfig, query: &str, script_filter: &str) -> Ve
             .collect::<Vec<_>>()
             .join(" ")
             .to_ascii_lowercase();
+
+            // Pipeline 10: Cross-script Rumi <-> Jawi search via embedded DBP lexicon.
+            // If a doc contains Jawi text (`jawi_normalized` / `jawi_text` / `jawi_original`),
+            // decode it to Rumi so Rumi search queries also match Jawi-only documents!
+            for jk in ["jawi_normalized", "jawi_text", "jawi_original"] {
+                if let Some(jstr) = doc.get(jk).and_then(Value::as_str)
+                    && !jstr.trim().is_empty()
+                    && let Ok(decoded) = crate::jawi::decode_jawi_text(jstr.to_string())
+                    && let Some(rumi_out) = decoded["standard_malay_rumi_text"].as_str()
+                {
+                    hay.push(' ');
+                    hay.push_str(&rumi_out.to_ascii_lowercase());
+                }
+            }
             tokens.iter().all(|t| hay.contains(t))
         })
         .collect()
@@ -2254,7 +2356,6 @@ pub async fn analyze_file_for_suggestions(
     let script_info = detect_script(&extracted_text);
     let (det_cat, det_cat_reason) =
         guess_category_deterministic(filename, &extracted_text, is_img, &categories);
-    let det_source = guess_source_deterministic(&extracted_text);
 
     let ai_str = |k: &str| -> String {
         ai_obj
@@ -2270,7 +2371,7 @@ pub async fn analyze_file_for_suggestions(
         if let Some(resolved) = crate::categories::resolve_category(cfg, &raw_ai_cat) {
             (resolved.name, "AI content classification")
         } else {
-            (det_cat, det_cat_reason)
+            (det_cat.clone(), det_cat_reason)
         };
 
     let subject = {
@@ -2290,16 +2391,27 @@ pub async fn analyze_file_for_suggestions(
         .unwrap_or("")
         .to_string();
 
-    let year = extract_four_digit_year(&ai_str("year"))
-        .or_else(|| extract_four_digit_year(&gregorian_date_masihi))
-        .or_else(|| extract_four_digit_year(&extracted_text))
-        .or_else(|| extract_four_digit_year(filename))
-        .unwrap_or_default();
-
-    let source = {
-        let s = ai_str("source");
-        if !s.is_empty() { s } else { det_source }
-    };
+    // Pipeline 10: Grounded Auto-Fill validation (prevent hallucinated year/author, enforce CRUD category & DRAFT)
+    let resolved_ai_cat = crate::categories::resolve_category(cfg, &ai_str("category")).map(|r| r.name);
+    let grounded = validate_grounded_autofill(
+        filename,
+        &extracted_text,
+        &hijri_date,
+        &gregorian_date_masihi,
+        &ai_str("year"),
+        &ai_str("source"),
+        &ai_str("subject"),
+        resolved_ai_cat.as_deref(),
+        &det_cat,
+    );
+    let year = grounded["fields"]["year"]["value"]
+        .as_str()
+        .unwrap_or("")
+        .to_string();
+    let source = grounded["fields"]["author_or_source"]["value"]
+        .as_str()
+        .unwrap_or("")
+        .to_string();
 
     let script_type = {
         let det = script_info.as_str();
@@ -2405,6 +2517,8 @@ pub async fn analyze_file_for_suggestions(
 
     Ok(json!({
         "status": "ok",
+        "record_status": "DRAFT",
+        "requires_admin_approval": true,
         "filename": filename,
         "is_image": is_img,
         "analysis_mode": if ai_used { "ai_and_deterministic" } else { "deterministic_fallback" },
@@ -2422,6 +2536,7 @@ pub async fn analyze_file_for_suggestions(
         "key_topics": structured["key_topics"],
         "key_names": structured["key_names"],
         "key_dates": structured["key_dates"],
+        "grounded_autofill": grounded,
         "suggested_fields": suggested_fields,
     }))
 }
@@ -2737,5 +2852,47 @@ mod tests {
         assert_eq!(extract_pdf_text(&scanned_path).unwrap(), "");
 
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_pipeline10_autofill_no_hallucination_and_rumi_to_jawi_search() {
+        // 1. Upload with NO metadata + hallucinated LLM year "2020" and fake author -> MUST reject both!
+        let grounded = validate_grounded_autofill(
+            "scan_untitled.png",
+            "",
+            "",
+            "",
+            "2020",
+            "Fake Hallucinated Author",
+            "Invented Title",
+            None,
+            "Manuskrip",
+        );
+        assert_eq!(grounded["record_status"], "DRAFT");
+        assert_eq!(grounded["requires_admin_approval"], true);
+        assert_eq!(grounded["fields"]["year"]["value"], "", "Must NOT invent year 2020 when ungrounded");
+        assert_eq!(grounded["fields"]["year"]["confidence"], 0.0);
+        assert_eq!(grounded["fields"]["author_or_source"]["value"], "", "Must NOT invent fake author");
+        assert_eq!(grounded["fields"]["author_or_source"]["confidence"], 0.0);
+        assert_eq!(grounded["fields"]["category"]["value"], "Manuskrip");
+
+        // 2. Search in Rumi ("sejarah") must find a Jawi-only document via DBP lexicon expansion
+        let base = std::env::temp_dir().join(format!("arkib_p10_search_{}", Uuid::new_v4().simple()));
+        let mut cfg = AppConfig::load();
+        cfg.documents_dir = base.join("documents");
+        cfg.document_web_dir = base.join("web_docs");
+        let doc_dir = cfg.documents_dir.join("jawi_only_ms");
+        fs::create_dir_all(&doc_dir).unwrap();
+        fs::write(
+            doc_dir.join("metadata.json"),
+            r#"{"title":"Manuskrip Lama","jawi_normalized":"ارکيب نݢارا مليسيا سجاره","script_type":"jawi"}"#,
+        )
+        .unwrap();
+
+        let hits = search_documents(&cfg, "sejarah", "");
+        assert_eq!(hits.len(), 1, "Rumi query 'sejarah' must find Jawi document containing سجاره");
+        assert_eq!(hits[0]["slug"], "jawi_only_ms");
+
+        let _ = fs::remove_dir_all(&base);
     }
 }

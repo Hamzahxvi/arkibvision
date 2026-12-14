@@ -399,6 +399,8 @@ fn inspect_jpeg_structure(bytes: &[u8]) -> Option<Value> {
     let mut has_comment = false;
     let mut is_progressive = false;
     let mut est_jpeg_quality: Option<u8> = None;
+    let mut dqt_table_count = 0usize;
+    let mut dqt_matches_camera_profile = false;
     let mut segment_names: Vec<String> = Vec::new();
     let mut xmp_creator_tool = String::new();
     let mut xmp_digital_source = String::new();
@@ -488,7 +490,8 @@ fn inspect_jpeg_structure(bytes: &[u8]) -> Option<Value> {
                 is_progressive = true;
             }
             0xDB => {
-                // Luminance quantization table (precision=0, table_id=0) -> approximate IJG quality.
+                // Luminance quantization table (precision=0, table_id=0) -> approximate IJG quality & camera DQT check.
+                dqt_table_count += 1;
                 if est_jpeg_quality.is_none() && payload.len() >= 65 && payload[0] == 0 {
                     let sum: u32 = payload[1..65].iter().map(|&v| u32::from(v)).sum();
                     let avg = f64::from(sum) / 64.0;
@@ -501,6 +504,8 @@ fn inspect_jpeg_structure(bytes: &[u8]) -> Option<Value> {
                         ((50.0 * 47.6) / avg).round().clamp(5.0, 50.0) as u8
                     };
                     est_jpeg_quality = Some(q);
+                    // Known hardware cameras typically encode high-quality custom tables (Q >= 88, low DC quant <= 4)
+                    dqt_matches_camera_profile = q >= 88 && payload[1] <= 4;
                 }
             }
             _ => {}
@@ -523,6 +528,8 @@ fn inspect_jpeg_structure(bytes: &[u8]) -> Option<Value> {
         "has_comment": has_comment,
         "is_progressive": is_progressive,
         "estimated_jpeg_quality": est_jpeg_quality,
+        "dqt_table_count": dqt_table_count,
+        "dqt_matches_camera_profile": dqt_matches_camera_profile,
         "xmp_creator_tool": xmp_creator_tool,
         "xmp_digital_source_type": xmp_digital_source,
         "segments_found": segment_names,
@@ -738,6 +745,65 @@ fn analyze_pixel_forensics(path: &Path, img: &DynamicImage) -> Option<Value> {
     let ela_splice_suspicious = ela_peak_ratio >= 2.6 && ela_p95 >= 4.0;
     let noise_inconsistent = noise_cv >= 0.72;
     let recompressed_block_artifacts = blockiness_ratio >= 1.12;
+    let double_jpeg_detected = blockiness_ratio >= 1.15 && ela_mean < 4.5;
+
+    // Pipeline 8: Copy-move detection via quantized 16x16 non-flat block fingerprints
+    let mut block_map: HashMap<(u8, u8, u8, u8), Vec<(usize, usize)>> = HashMap::new();
+    let step_b = 16usize;
+    let mut by = 0usize;
+    while by + step_b <= hu {
+        let mut bx = 0usize;
+        while bx + step_b <= wu {
+            let mut sum_l = 0.0f64;
+            let mut min_l = 255.0f64;
+            let mut max_l = 0.0f64;
+            let mut gx = 0.0f64;
+            let mut gy = 0.0f64;
+            for yy in by..(by + step_b) {
+                for xx in bx..(bx + step_b) {
+                    let v = luma[yy * wu + xx];
+                    sum_l += v;
+                    if v < min_l { min_l = v; }
+                    if v > max_l { max_l = v; }
+                    if xx + 1 < bx + step_b { gx += (luma[yy * wu + xx + 1] - v).abs(); }
+                    if yy + 1 < by + step_b { gy += (luma[(yy + 1) * wu + xx] - v).abs(); }
+                }
+            }
+            // Ignore flat/uniform sky or paper blocks (require texture contrast >= 28)
+            if (max_l - min_l) >= 28.0 {
+                let n = (step_b * step_b) as f64;
+                let key = (
+                    ((sum_l / n) / 4.0).round() as u8,
+                    ((max_l - min_l) / 4.0).round() as u8,
+                    ((gx / n) / 2.0).round().min(255.0) as u8,
+                    ((gy / n) / 2.0).round().min(255.0) as u8,
+                );
+                block_map.entry(key).or_default().push((bx, by));
+            }
+            bx += step_b;
+        }
+        by += step_b;
+    }
+    let mut copy_move_pairs = 0usize;
+    for coords in block_map.values() {
+        if coords.len() >= 2 && coords.len() <= 8 {
+            let mut separated = false;
+            for i in 0..coords.len() {
+                for j in (i + 1)..coords.len() {
+                    let dx = coords[i].0.abs_diff(coords[j].0);
+                    let dy = coords[i].1.abs_diff(coords[j].1);
+                    if dx + dy >= step_b * 3 {
+                        separated = true;
+                        break;
+                    }
+                }
+            }
+            if separated {
+                copy_move_pairs += 1;
+            }
+        }
+    }
+    let copy_move_detected = copy_move_pairs >= 4;
 
     Some(json!({
         "ela_mean": (ela_mean * 100.0).round() / 100.0,
@@ -748,6 +814,9 @@ fn analyze_pixel_forensics(path: &Path, img: &DynamicImage) -> Option<Value> {
         "noise_inconsistent": noise_inconsistent,
         "jpeg_blockiness_ratio": (blockiness_ratio * 1000.0).round() / 1000.0,
         "recompressed_block_artifacts": recompressed_block_artifacts,
+        "double_jpeg_detected": double_jpeg_detected,
+        "copy_move_detected": copy_move_detected,
+        "copy_move_duplicate_blocks": copy_move_pairs,
         "lsb_ones_ratio": (lsb_ones_ratio * 10000.0).round() / 10000.0,
         "lsb_neighbor_correlation": (lsb_neighbor_corr * 10000.0).round() / 10000.0,
         "lsb_watermark_signal": lsb_watermark_anomaly,
@@ -976,6 +1045,18 @@ pub fn analyze_authenticity(path: &Path, archive_roots: &[&Path]) -> Result<Valu
         .as_ref()
         .and_then(|p| p["lsb_watermark_signal"].as_bool())
         .unwrap_or(false);
+    let double_jpeg_detected = pixel_forensics
+        .as_ref()
+        .and_then(|p| p["double_jpeg_detected"].as_bool())
+        .unwrap_or(false);
+    let copy_move_detected = pixel_forensics
+        .as_ref()
+        .and_then(|p| p["copy_move_detected"].as_bool())
+        .unwrap_or(false);
+    let dqt_matches_camera = jpeg_structure
+        .as_ref()
+        .and_then(|j| j["dqt_matches_camera_profile"].as_bool())
+        .unwrap_or(false);
 
     let exif_obj = meta["exif"].as_object();
     let has_camera_exif = exif_obj.is_some_and(|e| {
@@ -1095,14 +1176,45 @@ pub fn analyze_authenticity(path: &Path, archive_roots: &[&Path]) -> Result<Valu
         );
     }
 
-    let (verdict, plain_verdict, risk_level, confidence) = if !ai_hits.is_empty()
-        || has_iptc_ai_source
+    if copy_move_detected {
+        signals.push(
+            "Copy-move block analysis detected spatially separated duplicated textured regions (possible cloning/tampering)."
+                .to_string(),
+        );
+    }
+    if double_jpeg_detected && !has_camera_exif {
+        signals.push(
+            "Double JPEG compression signature detected (quantization & 8x8 block boundary mismatch)."
+                .to_string(),
+        );
+    }
+
+    // Pipeline 8 Calibrated Multi-Signal Verdict Logic:
+    // - HIGH   = 2+ strong signals agree (e.g., C2PA/IPTC AI + metadata AI, or AI metadata + pixel anomaly, or ELA + noise/copy-move)
+    // - MEDIUM = 1 strong signal OR 2+ weak signals OR stripped_metadata == true (C2PA+EXIF stripped + bare DQT)
+    // - LOW    = 0 suspicion signals -> mandatory disclaimer "Cannot prove authentic, only no AI markers found" (NEVER "Authentic - 100%")
+    let stripped_metadata = is_img && !has_c2pa && !has_camera_exif && (is_bare_stripped_jpeg || !dqt_matches_camera);
+    let strong_signals = usize::from(!ai_hits.is_empty())
+        + usize::from(has_iptc_ai_source)
+        + usize::from(has_c2pa && (!ai_hits.is_empty() || has_iptc_ai_source))
+        + usize::from(ela_splice_suspicious)
+        + usize::from(copy_move_detected);
+    let weak_signals = usize::from(!editor_hits.is_empty())
+        + usize::from(!external_hits.is_empty())
+        + usize::from(has_ai_dims && !has_camera_exif)
+        + usize::from(noise_inconsistent)
+        + usize::from(recompressed_block_artifacts && !has_camera_exif)
+        + usize::from(double_jpeg_detected && !has_camera_exif)
+        + usize::from(lsb_watermark_signal);
+
+    let (verdict, plain_verdict, risk_level, confidence) = if strong_signals >= 2
+        || ((!ai_hits.is_empty() || has_iptc_ai_source) && (weak_signals >= 1 || !has_camera_exif))
     {
         (
             "LIKELY_AI_GENERATED",
-            "Likely AI-generated image (explicit AI generator or IPTC/C2PA synthetic provenance detected)",
+            "High suspicion of AI-generated or manipulated media (multiple forensic signals agree)",
             "HIGH",
-            0.95,
+            0.94,
         )
     } else if !exact_copies.is_empty() {
         (
@@ -1118,50 +1230,35 @@ pub fn analyze_authenticity(path: &Path, archive_roots: &[&Path]) -> Result<Valu
             "MEDIUM",
             0.88,
         )
-    } else if ela_splice_suspicious && (!has_camera_exif || noise_inconsistent) {
+    } else if strong_signals == 1 {
+        if ela_splice_suspicious || copy_move_detected {
+            (
+                "SUSPECTED_MANIPULATED_OR_COMPOSITE",
+                "Medium suspicion: localized pixel/splice or copy-move anomaly detected (requires human review)",
+                "MEDIUM",
+                0.78,
+            )
+        } else {
+            (
+                "SUSPECTED_AI_GENERATED_OR_SYNTHETIC",
+                "Medium suspicion: single strong AI provenance signal detected",
+                "MEDIUM",
+                0.80,
+            )
+        }
+    } else if weak_signals >= 2 || stripped_metadata {
         (
-            "SUSPECTED_MANIPULATED_OR_COMPOSITE",
-            "Suspected digitally manipulated or spliced composite image (localized ELA compression disparity with missing camera provenance)",
-            "HIGH",
-            0.84,
-        )
-    } else if !editor_hits.is_empty() {
-        (
-            "EDITED_OR_PROCESSED",
-            "Edited or modified using photo-editing software",
-            "MEDIUM",
-            0.82,
-        )
-    } else if has_ai_dims && !has_camera_exif {
-        (
-            "SUSPECTED_AI_GENERATED_OR_SYNTHETIC",
-            "Possibly AI-generated or synthetic (standard AI canvas dimensions with no camera details)",
+            "COPIED_OR_REENCODED_FROM_EXTERNAL_SOURCE",
+            "Medium suspicion: metadata stripped (no C2PA/EXIF and bare DQT) or multiple weak recompression/editing signals detected",
             "MEDIUM",
             0.72,
         )
-    } else if !external_hits.is_empty()
-        || is_bare_stripped_jpeg
-        || (recompressed_block_artifacts && !has_camera_exif)
-    {
-        (
-            "COPIED_OR_REENCODED_FROM_EXTERNAL_SOURCE",
-            "Copied or re-encoded from an external/web source (all original camera metadata has been stripped — may be a forwarded copy or a stripped AI/manipulated image)",
-            "MEDIUM",
-            0.76,
-        )
-    } else if has_camera_exif {
-        (
-            "LIKELY_ORIGINAL_CAMERA_CAPTURE",
-            "Likely an original camera photograph (original camera hardware EXIF details intact)",
-            "LOW",
-            0.86,
-        )
     } else {
         (
-            "UNVERIFIED_NO_CAMERA_METADATA",
-            "Unverified source — no camera provenance found (common for screenshots, web downloads, or stripped AI images; treat with caution)",
-            "MEDIUM",
-            0.55,
+            "NO_AI_MARKERS_FOUND",
+            "Low suspicion — Cannot prove authentic, only no AI markers found",
+            "LOW",
+            0.65,
         )
     };
 
@@ -1170,6 +1267,10 @@ pub fn analyze_authenticity(path: &Path, archive_roots: &[&Path]) -> Result<Valu
         "plain_language_verdict": plain_verdict,
         "fraud_risk": risk_level,
         "confidence": confidence,
+        "stripped_metadata": stripped_metadata,
+        "strong_signals_count": strong_signals,
+        "weak_signals_count": weak_signals,
+        "disclaimer": "Cannot prove authentic, only no AI markers found.",
         "is_exact_copy": !exact_copies.is_empty(),
         "is_near_duplicate_copy": !near_copies.is_empty(),
         "ai_markers_detected": ai_hits,
@@ -1508,6 +1609,19 @@ pub fn verify_archive_integrity(
     archive_roots: &[&Path],
     update_manifest: bool,
 ) -> Result<Value, String> {
+    // Pipeline 8: If checksum_manifest.json is missing and we are not explicitly initializing it,
+    // NEVER claim integrity OK — return status "unknown".
+    if !manifest_path.is_file() && !update_manifest {
+        return Ok(json!({
+            "status": "unknown",
+            "integrity_status": "unknown",
+            "manifest_missing": true,
+            "manifest_name": "checksum_manifest.json",
+            "message": "checksum_manifest.json is missing; archive integrity is unknown until a baseline manifest is initialized.",
+            "checked_at_utc": Utc::now().to_rfc3339(),
+        }));
+    }
+
     let prev_entries: Map<String, Value> = fs::read_to_string(manifest_path)
         .ok()
         .and_then(|s| serde_json::from_str::<Value>(&s).ok())
@@ -1773,6 +1887,51 @@ mod tests {
         // Re-encoded perceptual near-duplicate (different SHA-256, same visual content)
         let near = find_duplicate_in_archives(&q70, "reencoded.jpg", &[root.as_path()]).unwrap();
         assert_eq!(near["duplicate_type"], "near_duplicate_perceptual");
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn test_pipeline8_calibrated_verdicts_stripped_metadata_and_missing_manifest() {
+        let base = std::env::temp_dir().join(format!(
+            "arkib_p8_test_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        fs::create_dir_all(&base).unwrap();
+
+        // 1. Missing checksum_manifest.json with update_manifest=false -> MUST return "unknown" (never OK)
+        let missing_manifest = base.join("checksum_manifest.json");
+        let unk = verify_archive_integrity(&missing_manifest, &[base.as_path()], false).unwrap();
+        assert_eq!(unk["integrity_status"], "unknown");
+        assert_eq!(unk["status"], "unknown");
+        assert_eq!(unk["manifest_missing"], true);
+
+        // 2. AI photo with metadata stripped (bare JPEG, no EXIF/C2PA) -> stripped_metadata=true, MEDIUM (NOT LOW)
+        let img = DynamicImage::ImageRgb8(image::RgbImage::from_pixel(128, 128, image::Rgb([120, 130, 140])));
+        let stripped_path = base.join("stripped.jpg");
+        let jpg_bytes = encode_jpeg(&img, 85).unwrap();
+        fs::write(&stripped_path, &jpg_bytes).unwrap();
+        let stripped_rep = analyze_authenticity(&stripped_path, &[]).unwrap();
+        assert_eq!(stripped_rep["stripped_metadata"], true);
+        assert_eq!(stripped_rep["fraud_risk"], "MEDIUM", "Stripped metadata must be MEDIUM, never LOW");
+
+        // 3. AI-generated file with C2PA + AI software markers -> HIGH
+        let ai_path = base.join("ai_gen.png");
+        let mut ai_bytes = Vec::new();
+        img.write_to(&mut Cursor::new(&mut ai_bytes), image::ImageFormat::Png).unwrap();
+        ai_bytes.extend_from_slice(b"c2pa DigitalSourceType trainedAlgorithmicMedia ComfyUI Stable Diffusion");
+        fs::write(&ai_path, &ai_bytes).unwrap();
+        let ai_rep = analyze_authenticity(&ai_path, &[]).unwrap();
+        assert_eq!(ai_rep["fraud_risk"], "HIGH");
+
+        // 4. Plain text / non-image with 0 signals -> LOW with mandatory disclaimer (never "Authentic - 100%")
+        let clean_path = base.join("note.txt");
+        fs::write(&clean_path, b"Archival record 1957").unwrap();
+        let clean_rep = analyze_authenticity(&clean_path, &[]).unwrap();
+        assert_eq!(clean_rep["fraud_risk"], "LOW");
+        let pv = clean_rep["plain_language_verdict"].as_str().unwrap_or("");
+        assert!(pv.contains("Cannot prove authentic, only no AI markers found"));
+        assert!(!pv.contains("Authentic - 100%"));
 
         let _ = fs::remove_dir_all(&base);
     }

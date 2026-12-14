@@ -324,6 +324,7 @@ pub fn get_preferences_and_recommendations(
         }
 
         if score > 0.0 {
+            let reason_summary = reasons.join(" · ");
             scored_docs.push((
                 score,
                 json!({
@@ -334,6 +335,7 @@ pub fn get_preferences_and_recommendations(
                     "author_or_source": doc["author_or_source"],
                     "group": doc["group"],
                     "relevance_score": (score * 10.0).round() / 10.0,
+                    "recommendation_reason": reason_summary,
                     "match_reasons": reasons,
                 }),
             ));
@@ -353,6 +355,9 @@ pub fn get_preferences_and_recommendations(
 
     json!({
         "user": user,
+        "default_view": "show_all",
+        "toggle_options": ["Show All", "For You"],
+        "hides_docs_by_default": false,
         "preferences": summary,
         "recommended_documents": recommendations,
         "document_scores": score_map,

@@ -239,6 +239,7 @@ fn interpolate_baseline_y(points: &[(u32, u32)], x: u32, fallback: f64) -> f64 {
 }
 
 /// Evaluates whether a Kraken HTR line confidence score should trigger Stage 5 GPU VLM fallback.
+#[allow(dead_code)]
 pub fn should_trigger_vlm_fallback(confidence: f64, threshold: f64) -> bool {
     confidence.is_finite() && confidence < threshold
 }

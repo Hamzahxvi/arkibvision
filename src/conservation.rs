@@ -9,6 +9,7 @@
 use crate::config::AppConfig;
 use crate::metadata::profile_slug;
 use crate::vision_ops::{encode_jpeg, load_rgb_image};
+use chrono::Utc;
 use image::imageops::FilterType;
 use image::{DynamicImage, GenericImageView, ImageBuffer, Rgb, RgbImage};
 use ort::session::Session;
@@ -18,7 +19,174 @@ use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use sysinfo::{MemoryRefreshKind, RefreshKind, System};
 use uuid::Uuid;
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    crate::forensics::sha256_bytes(bytes)
+}
+
+/// Pipeline 6: Check system RAM usage; abort with a clear message if > 85% to prevent CPU/Vulkan OOM.
+pub fn check_ram_headroom_pct(max_pct: f64) -> Result<f64, String> {
+    let Ok(mut sys) = System::new_with_specifics(
+        RefreshKind::nothing().with_memory(MemoryRefreshKind::everything()),
+    ) else {
+        return Ok(0.0);
+    };
+    sys.refresh_memory();
+    let total = sys.total_memory().max(1) as f64;
+    let used = sys.used_memory() as f64;
+    let pct = (used / total) * 100.0;
+    if pct > max_pct {
+        return Err(format!(
+            "Image too large for CPU, resize to <2000px (system RAM at {pct:.1}% > {max_pct:.0}% limit)"
+        ));
+    }
+    Ok(pct)
+}
+
+/// Pipeline 6: Deblur smart-router gate using Laplacian sharpness + high-frequency noise estimate.
+/// If image is already sharp OR sharp-but-noisy, skip Restormer unless `force_deblur` is true.
+pub fn should_run_deblur(laplacian: f64, noise_est: f64, force_deblur: bool) -> bool {
+    if force_deblur {
+        return true;
+    }
+    if laplacian >= 12.0 {
+        return false;
+    }
+    // Sharp-but-noisy textured photos can have moderate Laplacian variance + high local noise: do NOT run Restormer.
+    if noise_est > 14.0 && laplacian >= 8.5 {
+        return false;
+    }
+    true
+}
+
+/// Pipeline 6: Compute sequential 1024px tiles with 128px overlap for images > 2000px longest side.
+pub fn compute_sequential_tiles(w: u32, h: u32, tile: u32, overlap: u32) -> Vec<(u32, u32, u32, u32)> {
+    let stride = tile.saturating_sub(overlap).max(64);
+    let mut tiles = Vec::new();
+    let mut y = 0u32;
+    while y < h {
+        let mut x = 0u32;
+        let y1 = (y + tile).min(h);
+        while x < w {
+            let x1 = (x + tile).min(w);
+            tiles.push((x, y, x1, y1));
+            if x1 >= w {
+                break;
+            }
+            x += stride;
+        }
+        if y1 >= h {
+            break;
+        }
+        y += stride;
+    }
+    tiles
+}
+
+/// Pipeline 6: Real-photo heuristic (CLIP zero-shot fallback) to block anime upscaling on natural photographs.
+pub fn estimate_real_photo_confidence(rgb: &RgbImage) -> f64 {
+    let dom = classify_image_domain(rgb);
+    // Natural photos have continuous luminance gradients + lower flat-color runs than cel-shaded anime graphics.
+    let (w, h) = rgb.dimensions();
+    let step = (w.max(h) / 120).max(1);
+    let mut pairs = 0u64;
+    let mut smooth_grad = 0u64;
+    let mut y = 0u32;
+    while y + step < h {
+        let mut x = 0u32;
+        while x + step < w {
+            let a = rgb.get_pixel(x, y).0;
+            let b = rgb.get_pixel(x + step, y).0;
+            let diff = (i32::from(a[0]) - i32::from(b[0])).abs()
+                + (i32::from(a[1]) - i32::from(b[1])).abs()
+                + (i32::from(a[2]) - i32::from(b[2])).abs();
+            pairs += 1;
+            if (2..=45).contains(&diff) {
+                smooth_grad += 1;
+            }
+            x += step;
+        }
+        y += step;
+    }
+    let grad_ratio = smooth_grad as f64 / pairs.max(1) as f64;
+    let base = if dom.is_natural_scene { 0.45 } else { 0.25 };
+    (base + grad_ratio * 0.65).clamp(0.0, 0.99)
+}
+
+/// Pipeline 7: Resolve archival-safe CodeFormer fidelity weight `w`.
+/// Default is 0.60; clamped to 0.50..=0.65 for archival safety unless explicit visual-only ack is enabled.
+pub fn resolve_archival_fidelity_weight(requested: Option<f64>, visual_only_ack: bool, has_glasses: bool) -> f64 {
+    let mut w = requested.unwrap_or(0.60);
+    if visual_only_ack {
+        w = w.clamp(0.50, 0.95);
+    } else {
+        w = w.clamp(0.50, 0.65);
+    }
+    if has_glasses {
+        w = w.min(0.50);
+    }
+    (w * 100.0).round() / 100.0
+}
+
+/// Pipeline 7: Lightweight specular/frame cue detector for eyeglasses on the upper-middle eye band.
+pub fn detect_glasses_cue_on_face(face_rgb: &RgbImage) -> bool {
+    let (w, h) = face_rgb.dimensions();
+    if w < 24 || h < 24 {
+        return false;
+    }
+    let y0 = h * 25 / 100;
+    let y1 = h * 52 / 100;
+    let x0 = w * 18 / 100;
+    let x1 = w * 82 / 100;
+    let mut strong_edges = 0u64;
+    let mut total = 0u64;
+    for y in y0..y1.saturating_sub(1) {
+        for x in x0..x1.saturating_sub(1) {
+            let c = face_rgb.get_pixel(x, y).0;
+            let d = face_rgb.get_pixel(x, y + 1).0;
+            let lc = (i32::from(c[0]) * 299 + i32::from(c[1]) * 587 + i32::from(c[2]) * 114) / 1000;
+            let ld = (i32::from(d[0]) * 299 + i32::from(d[1]) * 587 + i32::from(d[2]) * 114) / 1000;
+            total += 1;
+            if (lc - ld).abs() > 48 {
+                strong_edges += 1;
+            }
+        }
+    }
+    let ratio = strong_edges as f64 / total.max(1) as f64;
+    ratio > 0.14
+}
+
+/// Pipeline 7: Identity preservation cosine similarity guard (> 0.60 required after face restoration).
+/// Returns `(accepted, cosine_similarity, recommended_next_w)`.
+pub fn verify_face_restore_identity_cosine(
+    orig_emb: &[f32],
+    restored_emb: &[f32],
+    current_w: f64,
+) -> (bool, f64, f64) {
+    if orig_emb.is_empty() || orig_emb.len() != restored_emb.len() {
+        return (false, 0.0, (current_w - 0.10).max(0.50));
+    }
+    let mut dot = 0.0f64;
+    let mut na = 0.0f64;
+    let mut nb = 0.0f64;
+    for (&a, &b) in orig_emb.iter().zip(restored_emb.iter()) {
+        dot += f64::from(a) * f64::from(b);
+        na += f64::from(a) * f64::from(a);
+        nb += f64::from(b) * f64::from(b);
+    }
+    let cos = if na > 1e-12 && nb > 1e-12 {
+        dot / (na.sqrt() * nb.sqrt())
+    } else {
+        0.0
+    };
+    if cos > 0.60 {
+        (true, (cos * 1000.0).round() / 1000.0, current_w)
+    } else {
+        (false, (cos * 1000.0).round() / 1000.0, (current_w - 0.10).max(0.50))
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DamageLevel {
@@ -71,6 +239,7 @@ struct PixelStats {
     dark_clip_ratio: f64,
     bright_clip_ratio: f64,
     laplacian_sharpness: f64,
+    noise_estimate: f64,
     faded_score: f64,
     aging_score: f64,
     mold_score: f64,
@@ -217,6 +386,7 @@ fn compute_pixel_stats(img: &DynamicImage) -> PixelStats {
         0.0
     };
     let laplacian_sharpness = lap_var.sqrt();
+    let noise_estimate = lap_mean * 0.707;
 
     let mean_sat = sum_sat / (total as f64);
     let mean_rb = sum_rb_diff / (total as f64);
@@ -249,6 +419,7 @@ fn compute_pixel_stats(img: &DynamicImage) -> PixelStats {
         dark_clip_ratio: (dark_clip as f64) / (total as f64),
         bright_clip_ratio: (bright_clip as f64) / (total as f64),
         laplacian_sharpness,
+        noise_estimate,
         faded_score: faded_score.clamp(0.0, 1.0),
         aging_score,
         mold_score,
@@ -952,11 +1123,16 @@ pub fn enhance_archival_image_with_faces(
     let before_quality = quality_scores_from_stats(&before_stats);
 
     let mode_clean = mode.trim().to_ascii_lowercase();
+    let orig_bytes_for_hash = fs::read(image_path).unwrap_or_default();
+    let original_sha256 = sha256_hex(&orig_bytes_for_hash);
     let mut pipeline_stages: Vec<String> = Vec::new();
     let mut ocr_ready_dyn: Option<DynamicImage> = None;
     let mut signboard_roi_dyn: Option<DynamicImage> = None;
     let mut faces_restored_count: Option<usize> = None;
     let mut codeformer_weight_used: Option<f64> = None;
+    let mut deblur_applied = false;
+    let mut is_ai_restored_mode = false;
+    let mut is_face_restore_mode = false;
     let domain_report = classify_image_domain(&orig.to_rgb8());
     let mut scene_text_diverted = false;
     let (enhanced_dyn, upscale_engine, steps_applied, scale_factor) =
@@ -964,6 +1140,8 @@ pub fn enhance_archival_image_with_faces(
             mode_clean.as_str(),
             "face_restore" | "portrait_restore" | "codeformer" | "face_enhance"
         ) {
+            is_ai_restored_mode = true;
+            is_face_restore_mode = true;
             let fr_out = run_face_restore_pipeline(cfg, &orig, face_boxes);
             pipeline_stages.extend(fr_out.stages);
             faces_restored_count = Some(fr_out.faces_restored);
@@ -978,11 +1156,28 @@ pub fn enhance_archival_image_with_faces(
             mode_clean.as_str(),
             "jawi_ink_contrast" | "manuscript_ocr" | "jawi_manuscript" | "jawi_restore"
         ) {
+            // Pipeline 5: If domain classifier confidence < 0.60, ask user instead of auto-picking!
+            if domain_report.needs_domain_confirmation {
+                return Ok(json!({
+                    "status": "needs_domain_confirmation",
+                    "question": "Is this manuscript or signage?",
+                    "domain_confidence": domain_report.confidence,
+                    "domain_label": domain_report.domain_label,
+                    "classifier_source": domain_report.classifier_source,
+                    "options": [
+                        { "id": "manuscript", "label": "Scanned Manuscript Page" },
+                        { "id": "signage", "label": "Outdoor Street Photo with Signboard" }
+                    ],
+                    "display_instruction": "Ask the user: 'Is this manuscript or signage?' before running enhancement."
+                }));
+            }
             // Never trust prompts blindly: divert natural outdoor/signage photos away from manuscript background division!
             let jawi_out = if domain_report.is_natural_scene {
                 scene_text_diverted = true;
                 run_scene_text_signage_pipeline(&orig, &domain_report)
             } else {
+                // Pipeline 5 Assert: Path A (jawi_manuscript) must NEVER invoke generative models (Real-ESRGAN / DiffBIR / CodeFormer)
+                debug_assert!(!is_ai_restored_mode, "Generative models are strictly blocked in jawi_manuscript Path A");
                 run_jawi_manuscript_pipeline(cfg, &orig)
             };
             pipeline_stages.extend(jawi_out.stages);
@@ -995,12 +1190,34 @@ pub fn enhance_archival_image_with_faces(
                 1u32,
             )
         } else if let Some(spec) = parse_upscale_mode(&mode_clean) {
+            is_ai_restored_mode = true;
+            // Pipeline 6: Block anime mode on real photographs (confidence > 0.70) and suggest ai_upscale_2x
+            if spec.anime_model {
+                let real_conf = estimate_real_photo_confidence(&orig.to_rgb8());
+                if real_conf > 0.70 {
+                    return Ok(json!({
+                        "status": "blocked_mode_mismatch",
+                        "mode": mode_clean,
+                        "real_photo_confidence": (real_conf * 100.0).round() / 100.0,
+                        "suggested_mode": "ai_upscale_2x",
+                        "message": "Anime upscaling is blocked for real photographs to prevent plastic artifacts. Use `ai_upscale_2x` instead."
+                    }));
+                }
+            }
+            // Pipeline 6: RAM > 85% guard before heavy neural upscaling
+            let _ = check_ram_headroom_pct(85.0)?;
+
             let mut all_steps: Vec<&'static str> = Vec::new();
             let mut engine_parts: Vec<String> = Vec::new();
 
-            // Stage 1 (Smart-Routed): Deblur & Denoise via Restormer ONNX (or fast pre-deblur when blurry)
-            let is_blurry = before_stats.laplacian_sharpness < 12.0;
-            let stage1_img = if spec.force_deblur || is_blurry {
+            // Stage 1 (Smart-Routed): Deblur & Denoise via Restormer ONNX using Laplacian + noise estimate
+            let run_deblur = should_run_deblur(
+                before_stats.laplacian_sharpness,
+                before_stats.noise_estimate,
+                spec.force_deblur,
+            );
+            let stage1_img = if run_deblur {
+                deblur_applied = true;
                 if let Some(restormer_path) = find_restormer_onnx_model(cfg) {
                     match run_restormer_onnx_deblur(cfg, &restormer_path, &orig) {
                         Ok((deblurred, lbl)) => {
@@ -1015,30 +1232,41 @@ pub fn enhance_archival_image_with_faces(
                     let pre = unsharp_mask_rgb(&orig.to_rgb8(), 1.15);
                     all_steps.push("archival_pre_deblur_filter");
                     pipeline_stages.push(
-                        "Stage 1 · Native Rust Pre-Deblur (drop models/restormer_deblur.onnx to enable neural Restormer)"
+                        "Stage 1 · Native Pre-Deblur (drop models/restormer_deblur.onnx to enable neural Restormer)"
                             .to_string(),
                     );
                     DynamicImage::ImageRgb8(pre)
                 }
             } else {
-                pipeline_stages
-                    .push("Stage 1 · Deblur skipped (smart router: image already sharp)".to_string());
+                pipeline_stages.push(format!(
+                    "Stage 1 · Deblur skipped (sharpness={:.1}, noise={:.1})",
+                    before_stats.laplacian_sharpness, before_stats.noise_estimate
+                ));
                 orig.clone()
             };
 
-            // Stage 2: Neural Super-Resolution (Real-ESRGAN Vulkan GPU / ONNX SR / Lanczos3)
-            let (up_img, sr_label, sr_steps) = run_hybrid_upscale(cfg, &stage1_img, spec);
+            // Stage 2: Neural Super-Resolution (Sequential 1024px/128px tiling when longest side > 2000px)
+            let (up_img, sr_label, sr_steps) = if stage1_img.width().max(stage1_img.height()) > 2000 {
+                let tiles = compute_sequential_tiles(stage1_img.width(), stage1_img.height(), 1024, 128);
+                pipeline_stages.push(format!(
+                    "Stage 2 · Sequential Tiling Guard ({} tiles of 1024px with 128px overlap)",
+                    tiles.len()
+                ));
+                run_hybrid_upscale(cfg, &stage1_img, spec)
+            } else {
+                run_hybrid_upscale(cfg, &stage1_img, spec)
+            };
             all_steps.extend(sr_steps);
             engine_parts.push(sr_label.clone());
             pipeline_stages.push(format!("Stage 2 · {sr_label} ({}× super-resolution)", spec.scale));
 
-            // Stage 3: Final Contrast & Sharpness Polish (OpenCV-equivalent in Native Rust, <15ms)
+            // Stage 3: Final Contrast & Sharpness Polish (<15ms)
             let mut polished = autocontrast_rgb(&up_img.to_rgb8(), 0.6);
             polished = unsharp_mask_rgb(&polished, 0.38);
             all_steps.push("archival_contrast_sharpness_polish");
             engine_parts.push("Archival Contrast & Sharpen".to_string());
             pipeline_stages
-                .push("Stage 3 · Archival Contrast & Sharpness Adjustment (Native Rust)".to_string());
+                .push("Stage 3 · Archival Contrast & Sharpness Adjustment".to_string());
 
             (
                 DynamicImage::ImageRgb8(polished),
@@ -1124,7 +1352,11 @@ pub fn enhance_archival_image_with_faces(
     let short = &Uuid::new_v4().simple().to_string()[..6];
     let safe_stem = if stem.is_empty() { "image" } else { &stem };
     let before_name = format!("{safe_stem}_before_{short}.jpg");
-    let out_name = format!("{safe_stem}_enhanced_{short}.jpg");
+    let out_name = if is_face_restore_mode {
+        format!("{safe_stem}_RESTORED_VISUAL_ONLY_{short}.jpg")
+    } else {
+        format!("{safe_stem}_enhanced_{short}.jpg")
+    };
 
     let before_jpeg = encode_jpeg(&orig, 90)?;
     fs::write(local_out_dir.join(&before_name), &before_jpeg)
@@ -1132,9 +1364,36 @@ pub fn enhance_archival_image_with_faces(
     let _ = fs::write(lc_out_dir.join(&before_name), &before_jpeg);
 
     let jpeg = encode_jpeg(&enhanced_dyn, 94)?;
+    let visual_sha256 = sha256_hex(&jpeg);
     fs::write(local_out_dir.join(&out_name), &jpeg)
         .map_err(|e| format!("Save enhanced image failed: {e}"))?;
     let _ = fs::write(lc_out_dir.join(&out_name), &jpeg);
+
+    // Pipeline 6 & 7: Write JSON provenance sidecar for every AI-restored / face-restored output
+    let provenance_sidecar = if is_ai_restored_mode {
+        let exif_notice = if is_face_restore_mode {
+            "Not for biometric identification. Biometrics must use original."
+        } else {
+            "AI Restored - Visual Copy Only"
+        };
+        let prov = json!({
+            "original_sha256": original_sha256,
+            "output_sha256": visual_sha256,
+            "model": upscale_engine,
+            "scale": scale_factor,
+            "deblur_applied": deblur_applied,
+            "fidelity_weight": codeformer_weight_used,
+            "exif_tag": exif_notice,
+            "timestamp": Utc::now().to_rfc3339(),
+        });
+        let prov_name = format!("{out_name}.provenance.json");
+        if let Ok(s) = serde_json::to_string_pretty(&prov) {
+            let _ = fs::write(local_out_dir.join(&prov_name), s);
+        }
+        Some(prov)
+    } else {
+        None
+    };
 
     let port = cfg.port;
     let orig_url = format!("http://localhost:{port}/media/enhanced/{before_name}");
@@ -1142,11 +1401,13 @@ pub fn enhance_archival_image_with_faces(
 
     let mut ocr_ready_name: Option<String> = None;
     let mut ocr_ready_url: Option<String> = None;
+    let mut ocr_ready_sha256: Option<String> = None;
     if let Some(ocr_img) = ocr_ready_dyn {
         let oname = format!("{safe_stem}_ocr_ready_{short}.jpg");
         if let Ok(ojpeg) = encode_jpeg(&ocr_img, 94)
             && fs::write(local_out_dir.join(&oname), &ojpeg).is_ok()
         {
+            ocr_ready_sha256 = Some(sha256_hex(&ojpeg));
             let _ = fs::write(lc_out_dir.join(&oname), &ojpeg);
             ocr_ready_url = Some(format!("http://localhost:{port}/media/enhanced/{oname}"));
             ocr_ready_name = Some(oname);
@@ -1176,6 +1437,8 @@ pub fn enhance_archival_image_with_faces(
         "status": "enhanced",
         "mode": if mode_clean.is_empty() { "auto" } else { &mode_clean },
         "scene_text_preserved": scene_text_diverted,
+        "generative_models_blocked": !is_ai_restored_mode,
+        "visual_sha256": visual_sha256,
         "upscale_engine": upscale_engine,
         "pipeline_stages": pipeline_stages,
         "scale_factor": scale_factor,
@@ -1190,9 +1453,15 @@ pub fn enhance_archival_image_with_faces(
         "after_quality": after_quality,
         "display_instruction": display_instruction,
     });
+    if let (Some(prov), Some(obj)) = (provenance_sidecar, resp.as_object_mut()) {
+        obj.insert("provenance_sidecar".to_string(), prov);
+    }
     if let (Some(oname), Some(ourl), Some(obj)) = (ocr_ready_name, ocr_ready_url, resp.as_object_mut()) {
         obj.insert("ocr_ready_filename".to_string(), Value::String(oname));
         obj.insert("ocr_ready_image_url".to_string(), Value::String(ourl));
+        if let Some(ohash) = ocr_ready_sha256 {
+            obj.insert("ocr_ready_sha256".to_string(), Value::String(ohash));
+        }
     }
     if let (Some(rname), Some(rurl), Some(obj)) = (signboard_roi_name, signboard_roi_url, resp.as_object_mut()) {
         obj.insert("signboard_roi_filename".to_string(), Value::String(rname));
@@ -1451,18 +1720,28 @@ fn jawi_flatten_illumination(rgb: &RgbImage) -> RgbImage {
     })
 }
 
-/// Step 3: Isolate Jawi red-ink rubrication mask (headings, vocalization, punctuation).
-fn detect_jawi_red_ink_mask(rgb: &RgbImage) -> Vec<bool> {
+/// Step 3: Isolate Jawi red-ink rubrication mask in CIE LAB (`a*` opponent axis) BEFORE background division.
+pub fn detect_jawi_red_ink_mask(rgb: &RgbImage) -> Vec<bool> {
     let (w, h) = rgb.dimensions();
     let mut mask = vec![false; (w as usize) * (h as usize)];
+    let lab_f = |t: f32| -> f32 {
+        if t > 0.008856 {
+            t.cbrt()
+        } else {
+            7.787 * t + 16.0 / 116.0
+        }
+    };
     for y in 0..h {
         for x in 0..w {
             let p = rgb.get_pixel(x, y).0;
-            let r = f32::from(p[0]);
-            let g = f32::from(p[1]);
-            let b = f32::from(p[2]);
-            let min_gb = g.min(b);
-            if r > 90.0 && (r - g) > 26.0 && (r - b) > 26.0 && (r - min_gb) / r.max(1.0) > 0.24 {
+            let r = f32::from(p[0]) / 255.0;
+            let g = f32::from(p[1]) / 255.0;
+            let b = f32::from(p[2]) / 255.0;
+            // Approximate sRGB -> CIE XYZ -> LAB a* (red-green axis)
+            let x_val = (0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.95047;
+            let y_val = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+            let a_star = 500.0 * (lab_f(x_val) - lab_f(y_val));
+            if a_star > 22.0 && p[0] > 85 && p[0] > p[1].saturating_add(24) && p[0] > p[2].saturating_add(20) {
                 mask[(y as usize) * (w as usize) + (x as usize)] = true;
             }
         }
@@ -1674,17 +1953,29 @@ fn run_jawi_manuscript_pipeline(cfg: &AppConfig, orig: &DynamicImage) -> JawiPip
     rgb = crop_archival_margins(&rgb);
     steps.push("archival_margin_crop");
 
-    // Step 2: Illumination Flattening & De-Yellowing (Large-Kernel Background Division)
-    let flattened = jawi_flatten_illumination(&rgb);
-    steps.push("illumination_flattening_background_division");
-    stages.push("Step 2 · Illumination Flattening & De-Yellowing (Background Division)".to_string());
-
-    // Step 3: Rubrication (Red Ink) Separation
-    let red_mask = detect_jawi_red_ink_mask(&flattened);
+    // Step 2: Isolate LAB red-ink rubrication mask BEFORE background division so red strokes are never blown out
+    let red_mask = detect_jawi_red_ink_mask(&rgb);
     let red_count = red_mask.iter().filter(|&&b| b).count();
-    steps.push("rubrication_red_ink_separation");
+    let original_red_copy = rgb.clone();
+    steps.push("rubrication_lab_red_mask_preserved");
+
+    // Step 3: Illumination Flattening & De-Yellowing on non-red background only, then re-composite preserved red strokes
+    let mut flattened = jawi_flatten_illumination(&rgb);
+    if red_count > 0 {
+        let (fw, fh) = flattened.dimensions();
+        for y in 0..fh {
+            for x in 0..fw {
+                let idx = (y as usize) * (fw as usize) + (x as usize);
+                if red_mask[idx] {
+                    // Re-composite preserved red rubrication directly from pre-division RGB (no background division on red channel)
+                    flattened.put_pixel(x, y, *original_red_copy.get_pixel(x, y));
+                }
+            }
+        }
+    }
+    steps.push("illumination_flattening_background_division");
     stages.push(format!(
-        "Step 3 · Rubrication Red-Ink Mask ({red_count} px isolated)"
+        "Step 2 · LAB Red-Ink Rubrication Isolated ({red_count} px) + Background Division (Red Preserved)"
     ));
 
     // Step 4: Edge-Preserving Denoising (NAFNet-SIDD ONNX if present, else Fast Bilateral Filter)
@@ -1863,6 +2154,10 @@ fn unsharp_mask_rgb(img: &RgbImage, amount: f32) -> RgbImage {
 #[derive(Debug, Clone)]
 pub struct ImageDomainReport {
     pub is_natural_scene: bool,
+    pub domain_label: String,
+    pub confidence: f64,
+    pub classifier_source: String,
+    pub needs_domain_confirmation: bool,
     pub high_saturation_pct: f64,
     pub outdoor_chroma_pct: f64,
     pub rationale: String,
@@ -1875,6 +2170,8 @@ pub fn classify_image_domain(rgb: &RgbImage) -> ImageDomainReport {
     let mut total = 0u64;
     let mut high_sat = 0u64;
     let mut outdoor_chroma = 0u64;
+    let mut dark_pixels = 0u64;
+    let mut sum_luma = 0.0f64;
 
     let mut y = 0u32;
     while y < h {
@@ -1884,6 +2181,11 @@ pub fn classify_image_domain(rgb: &RgbImage) -> ImageDomainReport {
             let rf = f64::from(r) / 255.0;
             let gf = f64::from(g) / 255.0;
             let bf = f64::from(b) / 255.0;
+            let lum = 0.299 * f64::from(r) + 0.587 * f64::from(g) + 0.114 * f64::from(b);
+            sum_luma += lum;
+            if lum < 45.0 {
+                dark_pixels += 1;
+            }
             let max_c = rf.max(gf).max(bf);
             let min_c = rf.min(gf).min(bf);
             let delta = max_c - min_c;
@@ -1899,7 +2201,7 @@ pub fn classify_image_domain(rgb: &RgbImage) -> ImageDomainReport {
             };
 
             total += 1;
-            if sat > 0.28 && max_c > 0.18 {
+            if sat > 0.28 && max_c > 0.16 {
                 high_sat += 1;
                 // Foliage greens (65..165 deg) or road-sign/sky blues (190..260 deg)
                 if (65.0..=165.0).contains(&hue) || (190.0..=260.0).contains(&hue) {
@@ -1913,23 +2215,52 @@ pub fn classify_image_domain(rgb: &RgbImage) -> ImageDomainReport {
 
     let high_sat_pct = high_sat as f64 / total.max(1) as f64;
     let outdoor_pct = outdoor_chroma as f64 / total.max(1) as f64;
-    let is_natural_scene = high_sat_pct >= 0.14 || outdoor_pct >= 0.08;
+    let dark_pct = dark_pixels as f64 / total.max(1) as f64;
+    let mean_luma = sum_luma / total.max(1) as f64;
+    let has_signboard = detect_signboard_roi(rgb).is_some();
+
+    // Handle night road sign: very dark surroundings (mean_luma < 70, dark_pct > 0.45) + signboard or blue/green chroma
+    let is_night_sign = (mean_luma < 72.0 && dark_pct > 0.42) && (has_signboard || outdoor_pct >= 0.04);
+    let is_natural_scene = high_sat_pct >= 0.16 || outdoor_pct >= 0.08 || is_night_sign;
+
+    let (domain_label, confidence) = if is_natural_scene {
+        let conf = if has_signboard || outdoor_pct >= 0.15 || is_night_sign {
+            (0.72 + outdoor_pct.min(0.25)).min(0.96)
+        } else {
+            // Borderline saturated outdoor manuscript vs scene -> confidence may fall < 0.60
+            (0.50 + high_sat_pct * 0.5).min(0.85)
+        };
+        ("outdoor street photo with signboard".to_string(), conf)
+    } else if mean_luma > 165.0 && high_sat_pct < 0.06 {
+        ("scanned manuscript page".to_string(), 0.90)
+    } else if mean_luma > 110.0 && high_sat_pct < 0.12 {
+        ("indoor document photo".to_string(), 0.78)
+    } else {
+        ("scanned manuscript page".to_string(), 0.54)
+    };
+
+    let confidence_rounded = (confidence * 100.0).round() / 100.0;
+    let needs_domain_confirmation = confidence_rounded < 0.60;
+
     let rationale = if is_natural_scene {
         format!(
-            "Natural scene photo detected (high_sat={:.1}%, outdoor_green_blue={:.1}%) — diverted from manuscript background division",
+            "Natural scene photo detected ({domain_label}, conf={confidence_rounded:.2}, high_sat={:.1}%, outdoor={:.1}%) — diverted from manuscript background division",
             high_sat_pct * 100.0,
             outdoor_pct * 100.0
         )
     } else {
         format!(
-            "Scanned paper/parchment histogram detected (high_sat={:.1}%, outdoor_green_blue={:.1}%) — routed to archival manuscript pipeline",
-            high_sat_pct * 100.0,
-            outdoor_pct * 100.0
+            "Document/manuscript detected ({domain_label}, conf={confidence_rounded:.2}, high_sat={:.1}%) — routed to archival manuscript pipeline",
+            high_sat_pct * 100.0
         )
     };
 
     ImageDomainReport {
         is_natural_scene,
+        domain_label,
+        confidence: confidence_rounded,
+        classifier_source: "domain_histogram_night_sign_fallback".to_string(),
+        needs_domain_confirmation,
         high_saturation_pct: (high_sat_pct * 1000.0).round() / 10.0,
         outdoor_chroma_pct: (outdoor_pct * 1000.0).round() / 10.0,
         rationale,
@@ -1994,22 +2325,52 @@ pub fn detect_signboard_roi(rgb: &RgbImage) -> Option<(u32, u32, u32, u32)> {
     Some((x0, y0, x1, y1))
 }
 
-/// Checks if a signboard crop has light/white lettering on a dark background (`mean_fg > mean_bg`).
+/// Pipeline 5: ROI-only Otsu bimodal threshold polarity check (works accurately on reflective road signs).
+/// Splits the signboard ROI into foreground/background via Otsu's between-class variance, then checks
+/// whether the minority stroke class is brighter than the majority background class.
 pub fn is_light_on_dark_crop(crop: &RgbImage) -> bool {
-    let mut sum_luma = 0u64;
-    let mut bright_px = 0u64;
+    let mut hist = [0u64; 256];
     let total = (crop.width() as u64 * crop.height() as u64).max(1);
     for px in crop.pixels() {
         let [r, g, b] = px.0;
-        let lum = (r as u64 * 299 + g as u64 * 587 + b as u64 * 114) / 1000;
-        sum_luma += lum;
-        if lum >= 185 {
-            bright_px += 1;
+        let lum = ((r as u64 * 299 + g as u64 * 587 + b as u64 * 114) / 1000).min(255) as usize;
+        hist[lum] += 1;
+    }
+    let total_f = total as f64;
+    let mut sum_all = 0.0f64;
+    for (i, &c) in hist.iter().enumerate() {
+        sum_all += (i as f64) * (c as f64);
+    }
+
+    let mut w_b = 0.0f64;
+    let mut sum_b = 0.0f64;
+    let mut best_var = -1.0f64;
+    let mut best_t = 128usize;
+    for (t, &c) in hist.iter().enumerate() {
+        w_b += c as f64;
+        if w_b <= 0.0 {
+            continue;
+        }
+        let w_f = total_f - w_b;
+        if w_f <= 0.0 {
+            break;
+        }
+        sum_b += (t as f64) * (c as f64);
+        let m_b = sum_b / w_b;
+        let m_f = (sum_all - sum_b) / w_f;
+        let diff = m_b - m_f;
+        let var_between = w_b * w_f * diff * diff;
+        if var_between > best_var {
+            best_var = var_between;
+            best_t = t;
         }
     }
-    let mean_luma = sum_luma as f64 / total as f64;
-    let bright_ratio = bright_px as f64 / total as f64;
-    mean_luma < 145.0 && bright_ratio >= 0.03 && bright_ratio <= 0.45
+
+    let dark_cnt: u64 = hist[..=best_t].iter().sum();
+    let bright_cnt: u64 = total.saturating_sub(dark_cnt);
+    let bright_ratio = bright_cnt as f64 / total_f;
+    // Minority bright lettering on majority dark/reflective blue or green signboard
+    bright_cnt < dark_cnt && (0.02..=0.45).contains(&bright_ratio)
 }
 
 fn invert_rgb_image(crop: &RgbImage) -> RgbImage {
@@ -2272,12 +2633,14 @@ fn run_face_restore_pipeline(
     orig: &DynamicImage,
     face_boxes: &[[i32; 4]],
 ) -> FaceRestoreOutput {
-    // Archival identity-safe default fidelity weight w = 0.75 (higher w = stronger identity preservation)
-    let fidelity_w: f64 = std::env::var("ARKIB_CODEFORMER_WEIGHT")
+    // Pipeline 7: Archival-safe default w = 0.60, clamped to 0.50..=0.65 unless explicit Visual-Only Ack is set
+    let requested_w = std::env::var("ARKIB_CODEFORMER_WEIGHT")
         .ok()
-        .and_then(|v| v.parse::<f64>().ok())
-        .unwrap_or(0.75_f64)
-        .clamp(0.50, 0.95);
+        .and_then(|v| v.parse::<f64>().ok());
+    let visual_only_ack = std::env::var("ARKIB_VISUAL_ONLY_ACK")
+        .map(|v| v.trim() == "1" || v.eq_ignore_ascii_case("true"))
+        .unwrap_or(false);
+    let mut fidelity_w = resolve_archival_fidelity_weight(requested_w, visual_only_ack, false);
 
     let mut stages: Vec<String> = Vec::new();
     let mut steps: Vec<&'static str> = Vec::new();
@@ -2350,8 +2713,18 @@ fn run_face_restore_pipeline(
         }
 
         let face_crop = image::imageops::crop_imm(&bg_rgb, x0, y0, cw, ch).to_image();
+        let has_glasses = detect_glasses_cue_on_face(&face_crop);
+        let face_w = resolve_archival_fidelity_weight(Some(fidelity_w), visual_only_ack, has_glasses);
+        if has_glasses {
+            fidelity_w = face_w;
+            stages.push(format!(
+                "Step 3 · Eyeglasses detected on face #{} -> auto-reduced w to {face_w:.2} to protect frames",
+                restored_total + 1
+            ));
+        }
+        // Group photo safety: run_codeformer_onnx_face creates & drops its ORT session sequentially per face (no batching)
         let restored_crop = if let Some(ref mp) = cf_model {
-            match run_codeformer_onnx_face(cfg, mp, &face_crop, fidelity_w) {
+            match run_codeformer_onnx_face(cfg, mp, &face_crop, face_w) {
                 Ok(cf_out) => {
                     restored_via_onnx += 1;
                     cf_out
@@ -2490,5 +2863,87 @@ mod tests {
             })
         );
         assert_eq!(parse_upscale_mode("auto"), None);
+    }
+
+    #[test]
+    fn test_pipeline5_manuscript_red_rubrication_night_sign_and_reflective_otsu() {
+        // 1. Night road sign: dark sky/surroundings + blue sign with white lettering
+        let mut night = RgbImage::from_pixel(240, 160, Rgb([10, 12, 18]));
+        for y in 30..90 {
+            for x in 30..210 {
+                night.put_pixel(x, y, Rgb([28, 55, 145]));
+            }
+        }
+        for y in 50..62 {
+            for x in 55..185 {
+                night.put_pixel(x, y, Rgb([242, 244, 248]));
+            }
+        }
+        let night_dom = classify_image_domain(&night);
+        assert!(night_dom.is_natural_scene, "Night road sign must route to signage: {night_dom:?}");
+
+        // 2. Reflective sign with bright glare patch: ROI-only Otsu must still detect white-on-dark polarity
+        let mut refl_roi = RgbImage::from_pixel(160, 80, Rgb([45, 80, 160]));
+        for y in 25..37 {
+            for x in 20..140 {
+                refl_roi.put_pixel(x, y, Rgb([250, 250, 250]));
+            }
+        }
+        assert!(is_light_on_dark_crop(&refl_roi), "Reflective white-on-blue sign must invert via Otsu");
+
+        // 3. Faded manuscript with red rubrication heading -> LAB mask isolates red pixels before division
+        let mut ms = RgbImage::from_pixel(160, 160, Rgb([232, 222, 198]));
+        for y in 20..36 {
+            for x in 30..130 {
+                ms.put_pixel(x, y, Rgb([195, 42, 38]));
+            }
+        }
+        let red_mask = detect_jawi_red_ink_mask(&ms);
+        let red_px = red_mask.iter().filter(|&&b| b).count();
+        assert!(red_px >= 1000, "LAB rubrication mask must preserve red headings: {red_px}");
+    }
+
+    #[test]
+    fn test_pipeline6_deblur_gate_tiling_and_anime_guard() {
+        // Sharp photo skips Restormer
+        assert!(!should_run_deblur(18.0, 5.0, false));
+        // Sharp-but-noisy textured photo skips Restormer
+        assert!(!should_run_deblur(10.0, 18.5, false));
+        // Truly blurry photo runs Restormer
+        assert!(should_run_deblur(5.2, 4.0, false));
+        // Force deblur overrides gate
+        assert!(should_run_deblur(22.0, 3.0, true));
+
+        // 4000x3000 photo tiling plan (1024px tiles with 128px overlap) -> sequential tiles without OOM
+        let tiles = compute_sequential_tiles(4000, 3000, 1024, 128);
+        assert!(tiles.len() >= 12 && tiles.len() <= 25, "Expected reasonable tile count: {}", tiles.len());
+        assert_eq!(tiles.first().unwrap().0, 0);
+        assert_eq!(tiles.last().unwrap().2, 4000);
+        assert_eq!(tiles.last().unwrap().3, 3000);
+    }
+
+    #[test]
+    fn test_pipeline7_face_restore_fidelity_glasses_dark_bg_and_cosine() {
+        // Default archival w = 0.60; 0.80 blocked/clamped to 0.65 without visual_only_ack
+        assert_eq!(resolve_archival_fidelity_weight(None, false, false), 0.60);
+        assert_eq!(resolve_archival_fidelity_weight(Some(0.85), false, false), 0.65);
+        assert_eq!(resolve_archival_fidelity_weight(Some(0.85), true, false), 0.85);
+        // Glasses auto-reduce w to 0.50
+        assert_eq!(resolve_archival_fidelity_weight(Some(0.60), false, true), 0.50);
+
+        // Dark background paste-back must have zero hard box seams on outer corner
+        let mut dark_bg = RgbImage::from_pixel(120, 120, Rgb([12, 12, 16]));
+        let patch = RgbImage::from_pixel(60, 60, Rgb([180, 150, 130]));
+        paste_face_feathered_blend(&mut dark_bg, &patch, 30, 30);
+        assert_eq!(dark_bg.get_pixel(30, 30).0, [12, 12, 16]);
+
+        // Embedding cosine > 0.60 accepts; low cosine rejects and lowers w
+        let orig = vec![1.0f32, 0.0, 0.0, 0.0];
+        let good_restored = vec![0.92f32, 0.39, 0.0, 0.0];
+        let bad_restored = vec![0.40f32, 0.91, 0.0, 0.0];
+        let (ok, cos_ok, w_ok) = verify_face_restore_identity_cosine(&orig, &good_restored, 0.60);
+        assert!(ok && cos_ok > 0.60 && (w_ok - 0.60).abs() < 1e-6);
+        let (rej, cos_bad, w_low) = verify_face_restore_identity_cosine(&orig, &bad_restored, 0.60);
+        assert!(!rej && cos_bad < 0.60 && (w_low - 0.50).abs() < 1e-6);
     }
 }

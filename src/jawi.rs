@@ -1478,11 +1478,22 @@ pub fn cross_validate_bilingual_signboard(jawi_line: &str, rumi_line: &str) -> V
     let mut repaired_jawi_tokens: Vec<String> = Vec::new();
     let mut repairs: Vec<Value> = Vec::new();
 
+    let mut mismatches: Vec<Value> = Vec::new();
     for (idx, &jtok) in jawi_tokens.iter().enumerate() {
         let mut candidate = jtok.to_string();
         if let Some(rtok) = rumi_tokens.get(idx) {
-            // Guide ambiguous Jawi dots using Rumi counterpart (p -> ڤ, g -> ݢ, c -> چ)
-            if rtok.starts_with('p') && candidate.starts_with('ف') {
+            // Pipeline 5 Fix: If Jawi says ڤ (pa) but Rumi says "f", FLAG mismatch and DO NOT auto-correct! Show both.
+            if (candidate.starts_with('ڤ') && rtok.starts_with('f'))
+                || (candidate.contains('ڤ') && rtok.contains('f') && !rtok.contains('p'))
+            {
+                mismatches.push(json!({
+                    "jawi_token": jtok,
+                    "rumi_token": rtok,
+                    "auto_corrected": false,
+                    "reason": "jawi_pa_vs_rumi_f_mismatch_flag_only",
+                    "display_both": format!("Jawi: {jtok} | Rumi: {rtok}"),
+                }));
+            } else if rtok.starts_with('p') && candidate.starts_with('ف') {
                 let fixed = candidate.replacen('ف', "ڤ", 1);
                 repairs.push(json!({
                     "original_jawi": jtok,
@@ -1528,6 +1539,8 @@ pub fn cross_validate_bilingual_signboard(jawi_line: &str, rumi_line: &str) -> V
         "verified_jawi": verified_jawi,
         "decoded_rumi_from_jawi": decoded_rumi,
         "reference_rumi": rumi_line.trim(),
+        "mismatch_flagged": !mismatches.is_empty(),
+        "bilingual_mismatches": mismatches,
         "bilingual_repairs_count": repairs.len(),
         "bilingual_repairs": repairs,
     })
@@ -1750,5 +1763,17 @@ mod tests {
         assert_eq!(dates[0]["hijri_date"], "13 Muharam 1324H");
         assert_eq!(dates[0]["gregorian_date_masihi"], "1906-03-09");
         assert_eq!(dates[1]["hijri_date"], "1340H");
+    }
+
+    #[test]
+    fn test_pipeline5_bilingual_pa_vs_f_flags_mismatch_without_autocorrect() {
+        let res = cross_validate_bilingual_signboard("ڤاسير", "fasir");
+        assert_eq!(res["mismatch_flagged"], true);
+        assert_eq!(res["verified_jawi"], "ڤاسير", "Must NOT auto-correct ڤ to ف");
+        let mm = res["bilingual_mismatches"].as_array().unwrap();
+        assert_eq!(mm.len(), 1);
+        assert_eq!(mm[0]["auto_corrected"], false);
+        assert_eq!(mm[0]["jawi_token"], "ڤاسير");
+        assert_eq!(mm[0]["rumi_token"], "fasir");
     }
 }

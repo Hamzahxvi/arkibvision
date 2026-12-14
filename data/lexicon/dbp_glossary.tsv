@@ -1,4 +1,6 @@
 # ArkibVision Official Malaysian DBP Archival & Government Glossary (EN -> ms-MY)
+# version: 2.1.0
+# updated: 2026-12-14
 # Format: english_term<TAB>malay_dbp_term
 # Editable without recompiling arkib-server. Longest phrases are matched first.
 

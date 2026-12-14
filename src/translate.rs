@@ -64,6 +64,86 @@ fn id_to_my_gate_entries() -> &'static [(String, String)] {
     .as_slice()
 }
 
+/// Valid Standard Bahasa Melayu Malaysia (DBP) words that MUST NEVER be flagged as Indonesian.
+const BM_VALID_ALLOWLIST: &[&str] = &[
+    "anda",
+    "pejabat",
+    "percuma",
+    "kereta",
+    "telefon bimbit",
+    "budak",
+    "nilai",
+    "ayat",
+    "lantai",
+    "pakai",
+    "pusat",
+    "bisa ular",
+    "berbisa",
+];
+
+fn glossary_version_string() -> &'static str {
+    static VER: OnceLock<String> = OnceLock::new();
+    VER.get_or_init(|| {
+        let raw = std::fs::read_to_string("data/lexicon/dbp_glossary.tsv")
+            .unwrap_or_else(|_| EMBEDDED_DBP_GLOSSARY_TSV.to_string());
+        let mut ver = "2.1.0".to_string();
+        let mut updated = "2026-12-14".to_string();
+        for line in raw.lines().take(10) {
+            let t = line.trim();
+            if let Some(rest) = t.strip_prefix("# version:") {
+                ver = rest.trim().to_string();
+            } else if let Some(rest) = t.strip_prefix("# updated:") {
+                updated = rest.trim().to_string();
+            }
+        }
+        format!("v{ver} ({updated})")
+    })
+    .as_str()
+}
+
+/// Estimates fraction of common English tokens in a sentence so FastText `lid.176.bin`
+/// is skipped on code-switched Malay/English text (> 30% English).
+pub fn english_word_ratio(sentence: &str) -> f64 {
+    const COMMON_EN: &[&str] = &[
+        "the", "and", "for", "with", "that", "this", "from", "have", "please", "upload",
+        "download", "file", "files", "records", "archive", "office", "system", "update",
+        "before", "after", "your", "our", "you", "can", "should", "into", "about", "settings",
+        "click", "save", "backup", "copy", "external", "hard", "drive", "prevent", "data", "loss",
+    ];
+    let words: Vec<String> = sentence
+        .split_whitespace()
+        .map(|w| w.trim_matches(|c: char| !c.is_alphabetic()).to_ascii_lowercase())
+        .filter(|w| w.len() >= 2)
+        .collect();
+    if words.is_empty() {
+        return 0.0;
+    }
+    let en_hits = words
+        .iter()
+        .filter(|w| COMMON_EN.contains(&w.as_str()))
+        .count();
+    en_hits as f64 / words.len() as f64
+}
+
+/// Evaluates tiered FastText gating:
+/// - >30% English words -> skip FastText (`"skip_english_mixed"`)
+/// - FastText id > 0.60 AND blocklist_hits >= 1 -> `"tier_b_rewrite"`
+/// - FastText id in 0.35..=0.60 alone -> `"flag_review_only"` (no auto-rewrite)
+pub fn evaluate_fasttext_gate(
+    sentence: &str,
+    fasttext_id_score: Option<f32>,
+    blocklist_hits: usize,
+) -> &'static str {
+    if english_word_ratio(sentence) > 0.30 {
+        return "skip_english_mixed";
+    }
+    match fasttext_id_score {
+        Some(s) if s > 0.60 && blocklist_hits >= 1 => "tier_b_rewrite",
+        Some(s) if s >= 0.35 => "flag_review_only",
+        _ => "clean",
+    }
+}
+
 /// Step 3 (Tier B): Context-sensitive Indonesian markers that trigger a targeted LLM sentence rewrite.
 const ID_CONTEXT_MARKERS: &[&str] = &[
     "bisa",
@@ -81,8 +161,30 @@ fn match_case_word(src: &str, replacement: &str) -> String {
     if src.is_empty() {
         return replacement.to_string();
     }
-    if src.chars().all(|c| !c.is_alphabetic() || c.is_uppercase()) && src.chars().any(char::is_alphabetic) {
+    if src.chars().all(|c| !c.is_alphabetic() || c.is_uppercase())
+        && src.chars().any(char::is_alphabetic)
+    {
         return replacement.to_uppercase();
+    }
+    let src_words: Vec<&str> = src.split_whitespace().collect();
+    let all_title = !src_words.is_empty()
+        && src_words.iter().all(|w| {
+            w.chars()
+                .find(|c| c.is_alphabetic())
+                .is_some_and(char::is_uppercase)
+        });
+    if all_title && src_words.len() >= 2 {
+        return replacement
+            .split_whitespace()
+            .map(|w| {
+                let mut chs = w.chars();
+                match chs.next() {
+                    Some(f) => format!("{}{}", f.to_uppercase(), chs.as_str()),
+                    None => String::new(),
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
     }
     let mut chars = src.chars();
     if let Some(first) = chars.next()
@@ -165,11 +267,18 @@ pub fn extract_glossary_locks(source_text: &str) -> Vec<(String, String)> {
     locked
 }
 
-/// Step 3 & 4 (Tier A): Deterministically scan & fix unambiguous Indonesian vocabulary to Standard BM (DBP).
+/// Step 3 & 4 (Tier A): Deterministically scan & fix unambiguous Indonesian vocabulary to Standard BM (DBP),
+/// strictly respecting `BM_VALID_ALLOWLIST` so valid DBP Malay words are never flagged.
 pub fn apply_dbp_lexical_gate(text: &str) -> (String, Vec<String>, Vec<String>) {
     let mut current = text.to_string();
     let mut auto_fixes: Vec<String> = Vec::new();
     for (id_word, my_word) in id_to_my_gate_entries() {
+        if BM_VALID_ALLOWLIST
+            .iter()
+            .any(|&ok| ok.eq_ignore_ascii_case(id_word))
+        {
+            continue;
+        }
         let (next, hits) = replace_whole_phrase_ci(&current, id_word, my_word);
         if hits > 0 {
             current = next;
@@ -178,8 +287,10 @@ pub fn apply_dbp_lexical_gate(text: &str) -> (String, Vec<String>, Vec<String>) 
     }
     let mut context_flags: Vec<String> = Vec::new();
     for &marker in ID_CONTEXT_MARKERS {
-        // Exception: "bisa ular" / "bisa racun" is valid Malay ("venom")
-        if marker == "bisa" && (contains_whole_phrase_ci(&current, "bisa ular") || contains_whole_phrase_ci(&current, "berbisa")) {
+        if marker == "bisa"
+            && (contains_whole_phrase_ci(&current, "bisa ular")
+                || contains_whole_phrase_ci(&current, "berbisa"))
+        {
             continue;
         }
         if contains_whole_phrase_ci(&current, marker) {
@@ -187,6 +298,28 @@ pub fn apply_dbp_lexical_gate(text: &str) -> (String, Vec<String>, Vec<String>) 
         }
     }
     (current, auto_fixes, context_flags)
+}
+
+/// Splits a paragraph into sentences while preserving punctuation so Tier B LLM rewrite
+/// ONLY touches flagged sentences and leaves clean sentences (names, Hijri dates, Jawi) untouched.
+pub fn split_sentences_preserving_punct(text: &str) -> Vec<String> {
+    let mut sentences = Vec::new();
+    let mut cur = String::new();
+    for ch in text.chars() {
+        cur.push(ch);
+        if matches!(ch, '.' | '!' | '?' | '\n') {
+            let trimmed = cur.trim().to_string();
+            if !trimmed.is_empty() {
+                sentences.push(trimmed);
+            }
+            cur.clear();
+        }
+    }
+    let rem = cur.trim().to_string();
+    if !rem.is_empty() {
+        sentences.push(rem);
+    }
+    sentences
 }
 
 /// Optional FastText `__label__id` confidence check (via `FASTTEXT_BIN` + `models/lid.176.bin`).
@@ -375,44 +508,78 @@ pub async fn run_dbp_translation_pipeline(
         });
     }
 
-    // Step 3: Indonesian Leakage Detection Gate (Lexicon Scanner + optional FastText lid.176.bin)
+    // Step 3: Indonesian Leakage Detection Gate (Lexicon Scanner + Tiered FastText Gate)
     let (mut final_text, auto_fixes, context_flags) = apply_dbp_lexical_gate(&raw_translated);
-    let fasttext_id_score = check_fasttext_id_score(cfg, &final_text);
-    let fasttext_triggered = fasttext_id_score.is_some_and(|s| s > 0.35);
+    let fasttext_id_score = if english_word_ratio(&final_text) > 0.30 {
+        None
+    } else {
+        check_fasttext_id_score(cfg, &final_text)
+    };
+    let ft_decision = evaluate_fasttext_gate(
+        &final_text,
+        fasttext_id_score,
+        auto_fixes.len() + context_flags.len(),
+    );
+    let fasttext_needs_review = ft_decision == "flag_review_only";
 
     stages.push(format!(
-        "Step 3 · Indonesian Leakage Gate ({} lexical fix(es), {} context flag(s){})",
+        "Step 3 · Indonesian Leakage Gate ({} lexical fix(es), {} context flag(s), fasttext_gate={})",
         auto_fixes.len(),
         context_flags.len(),
-        match fasttext_id_score {
-            Some(s) => format!(", FastText __label__id={s:.2}"),
-            None => String::new(),
-        }
+        ft_decision
     ));
 
-    // Step 4: Targeted Rewrite (ONLY fires if context flags or FastText __label__id > 0.35 remain!)
+    // Step 4: Targeted Sentence-Only Rewrite (ONLY rewrites flagged sentences; preserves names, Hijri dates, Jawi)
     let mut llm_rewritten = false;
-    if !context_flags.is_empty() || fasttext_triggered {
+    if !context_flags.is_empty() || ft_decision == "tier_b_rewrite" {
         let rewrite_sys = "You are a Dewan Bahasa dan Pustaka (DBP) Malaysian Malay editor. \
-            Rewrite the given Malay text into natural Standard Bahasa Melayu Malaysia (ms-MY), \
-            replacing any Indonesian phrasing or words with official Malaysian DBP equivalents. \
-            Keep the exact meaning, names, and dates. Output ONLY the corrected Malay text.";
-        let rewrite_user = format!(
-            "Flagged Indonesian markers: {}\nText to polish into Standard BM (ms-MY):\n{}",
-            if context_flags.is_empty() {
-                "Indonesian phrasing detected by FastText".to_string()
+            Rewrite ONLY the given sentence into natural Standard Bahasa Melayu Malaysia (ms-MY). \
+            STRICTLY preserve all numbers, proper names, Hijri/Masihi dates, and Jawi script verbatim. \
+            Output ONLY the corrected sentence.";
+        let sentences = split_sentences_preserving_punct(&final_text);
+        let mut rebuilt: Vec<String> = Vec::with_capacity(sentences.len());
+        for sent in sentences {
+            let (_, _, s_flags) = apply_dbp_lexical_gate(&sent);
+            let s_ft = if english_word_ratio(&sent) > 0.30 {
+                None
             } else {
-                context_flags.join(", ")
-            },
-            final_text
-        );
-        if let Ok((rewritten, _)) = call_translation_llm(http, cfg, rewrite_sys, &rewrite_user).await {
-            let (rechecked, extra_fixes, _) = apply_dbp_lexical_gate(&rewritten);
-            let _ = extra_fixes;
-            final_text = rechecked;
-            llm_rewritten = true;
-            stages.push("Step 4 · Targeted DBP Rewrite executed on flagged text".to_string());
+                check_fasttext_id_score(cfg, &sent)
+            };
+            let s_should_rewrite = !s_flags.is_empty()
+                || evaluate_fasttext_gate(&sent, s_ft, s_flags.len() + auto_fixes.len())
+                    == "tier_b_rewrite";
+            if s_should_rewrite {
+                let rewrite_user = format!(
+                    "Flagged Indonesian markers: {}\nSentence to polish into Standard BM (ms-MY):\n{}",
+                    if s_flags.is_empty() {
+                        "Indonesian phrasing detected by FastText".to_string()
+                    } else {
+                        s_flags.join(", ")
+                    },
+                    sent
+                );
+                if let Ok((rewritten, _)) =
+                    call_translation_llm(http, cfg, rewrite_sys, &rewrite_user).await
+                {
+                    let (rechecked, _, _) = apply_dbp_lexical_gate(&rewritten);
+                    rebuilt.push(rechecked);
+                    llm_rewritten = true;
+                } else {
+                    rebuilt.push(sent);
+                }
+            } else {
+                rebuilt.push(sent);
+            }
         }
+        final_text = rebuilt.join(" ");
+        if llm_rewritten {
+            stages.push(
+                "Step 4 · Targeted Sentence-Only DBP Rewrite executed on flagged sentence(s)"
+                    .to_string(),
+            );
+        }
+    } else if fasttext_needs_review {
+        stages.push("Step 4 · FastText 0.35-0.60 flagged for review (no auto-rewrite)".to_string());
     } else if !auto_fixes.is_empty() {
         stages.push(format!(
             "Step 4 · Deterministic DBP Auto-Substitution applied ({} fix(es), 0 extra LLM tokens)",
@@ -426,6 +593,7 @@ pub async fn run_dbp_translation_pipeline(
         "status": "translated",
         "target_locale": target_locale,
         "model_used": model_used,
+        "glossary_version": glossary_version_string(),
         "translated_text": final_text,
         "glossary_terms_locked": locked_terms.iter().map(|(k, v)| format!("{k} -> {v}")).collect::<Vec<_>>(),
         "dbp_glossary_total_entries": dbp_glossary_entries().len(),
@@ -433,6 +601,8 @@ pub async fn run_dbp_translation_pipeline(
         "auto_substitutions": auto_fixes,
         "context_flags": context_flags,
         "fasttext_id_score": fasttext_id_score,
+        "fasttext_gate_decision": ft_decision,
+        "needs_review": fasttext_needs_review,
         "llm_rewritten": llm_rewritten,
         "pipeline_stages": stages,
         "display_instruction": "Present translated_text verbatim as the final Standard Bahasa Melayu (DBP) translation, followed by a brief 1-line summary of the DBP glossary locks and filtered Indonesian terms."
@@ -442,6 +612,48 @@ pub async fn run_dbp_translation_pipeline(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_pipeline4_overlapping_glossary_and_version() {
+        let locked = extract_glossary_locks("Save a backup copy onto an external hard drive.");
+        let keys: Vec<&str> = locked.iter().map(|(k, _)| k.as_str()).collect();
+        assert!(keys.contains(&"external hard drive"), "Must lock external hard drive: {keys:?}");
+        assert!(!keys.contains(&"hard drive"), "Must NOT double-lock sub-term hard drive: {keys:?}");
+        assert!(keys.contains(&"backup copy"), "Must lock backup copy: {keys:?}");
+        assert!(!keys.contains(&"copy"), "Must NOT double-lock sub-term copy: {keys:?}");
+        assert!(glossary_version_string().starts_with("v2.1.0"));
+    }
+
+    #[test]
+    fn test_pipeline4_allowlist_case_and_stress() {
+        let pure_dbp = "Anda boleh melawat pejabat kami secara percuma dengan kereta atau menggunakan telefon bimbit.";
+        let (clean, fixes, flags) = apply_dbp_lexical_gate(pure_dbp);
+        assert_eq!(clean, pure_dbp);
+        assert!(fixes.is_empty(), "Pure DBP Malay must have 0 fixes: {fixes:?}");
+        assert!(flags.is_empty(), "Pure DBP Malay must have 0 flags: {flags:?}");
+
+        let (title_fixed, _, _) = apply_dbp_lexical_gate("Kantor Utama.");
+        assert_eq!(title_fixed, "Pejabat Utama.");
+
+        let stress = "Anda bisa unggah dan unduh arsip karena kantor butuh formulir kemarin.";
+        let (fixed, s_fixes, s_flags) = apply_dbp_lexical_gate(stress);
+        assert!(fixed.contains("muat naik") && fixed.contains("muat turun"));
+        assert!(fixed.contains("arkib") && fixed.contains("kerana") && fixed.contains("pejabat"));
+        assert!(fixed.contains("borang") && fixed.contains("semalam"));
+        assert!(s_flags.contains(&"bisa".to_string()));
+        assert!(s_fixes.len() >= 7);
+
+        assert_eq!(
+            evaluate_fasttext_gate("Please upload the scanned archive records to your account.", Some(0.90), 2),
+            "skip_english_mixed"
+        );
+        assert_eq!(evaluate_fasttext_gate("Teks Melayu tulen.", Some(0.45), 0), "flag_review_only");
+        assert_eq!(evaluate_fasttext_gate("Teks dengan kebocoran.", Some(0.75), 1), "tier_b_rewrite");
+
+        let sents = split_sentences_preserving_punct("Tunku Abdul Rahman 13 Muharam 1324H. Ini bisa diubah.");
+        assert_eq!(sents.len(), 2);
+        assert!(sents[0].contains("Tunku Abdul Rahman") && sents[0].contains("1324H"));
+    }
 
     #[test]
     fn test_dbp_glossary_and_indonesian_leakage_gate() {
