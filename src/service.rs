@@ -15,7 +15,9 @@ use crate::config::{
     AUTO_GALLERY_MAX_IMAGES, AppConfig, MAX_AUTO_IMAGE_AGE_SECS, OLLAMA_UNIFORM_NUM_CTX,
     PERCEPTUAL_HASH_DISTANCE, is_image_ext,
 };
-use crate::conservation::{analyze_image_quality_and_conservation, enhance_archival_image};
+use crate::conservation::{
+    analyze_image_quality_and_conservation, enhance_archival_image_with_faces,
+};
 use crate::forensics::{
     analyze_authenticity, extract_file_metadata, fuse_visual_audit, register_checksum_entry,
     sha256_bytes, verify_archive_integrity,
@@ -1963,8 +1965,26 @@ impl ArkibService {
         let cfg_cl = self.cfg.clone();
         let res_path = resolved.clone();
         let mode_owned = mode.to_string();
+        let is_face_restore = matches!(
+            mode.trim().to_ascii_lowercase().as_str(),
+            "face_restore" | "portrait_restore" | "codeformer" | "face_enhance"
+        );
+        // Run YuNet multi-face detection first for face_restore (strict face-only gate!)
+        let face_boxes: Vec<[i32; 4]> = if is_face_restore {
+            let fe = self.engine.clone();
+            let p_det = resolved.clone();
+            tokio::task::spawn_blocking(move || {
+                fe.extract_features_from_path(&p_det)
+                    .map(|dets| dets.into_iter().map(|d| d.box_xywh).collect())
+                    .unwrap_or_default()
+            })
+            .await
+            .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
         let enh_result = tokio::task::spawn_blocking(move || {
-            enhance_archival_image(&cfg_cl, &res_path, &mode_owned)
+            enhance_archival_image_with_faces(&cfg_cl, &res_path, &mode_owned, &face_boxes)
         })
         .await
         .unwrap_or_else(|e| Err(format!("Enhancement task panicked: {e}")));

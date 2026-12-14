@@ -937,6 +937,15 @@ pub fn enhance_archival_image(
     image_path: &Path,
     mode: &str,
 ) -> Result<Value, String> {
+    enhance_archival_image_with_faces(cfg, image_path, mode, &[])
+}
+
+pub fn enhance_archival_image_with_faces(
+    cfg: &AppConfig,
+    image_path: &Path,
+    mode: &str,
+    face_boxes: &[[i32; 4]],
+) -> Result<Value, String> {
     let orig = load_rgb_image(image_path)?;
     let (before_w, before_h) = orig.dimensions();
     let before_stats = compute_pixel_stats(&orig);
@@ -946,10 +955,26 @@ pub fn enhance_archival_image(
     let mut pipeline_stages: Vec<String> = Vec::new();
     let mut ocr_ready_dyn: Option<DynamicImage> = None;
     let mut signboard_roi_dyn: Option<DynamicImage> = None;
+    let mut faces_restored_count: Option<usize> = None;
+    let mut codeformer_weight_used: Option<f64> = None;
     let domain_report = classify_image_domain(&orig.to_rgb8());
     let mut scene_text_diverted = false;
     let (enhanced_dyn, upscale_engine, steps_applied, scale_factor) =
         if matches!(
+            mode_clean.as_str(),
+            "face_restore" | "portrait_restore" | "codeformer" | "face_enhance"
+        ) {
+            let fr_out = run_face_restore_pipeline(cfg, &orig, face_boxes);
+            pipeline_stages.extend(fr_out.stages);
+            faces_restored_count = Some(fr_out.faces_restored);
+            codeformer_weight_used = Some(fr_out.fidelity_weight);
+            (
+                fr_out.restored_image,
+                fr_out.engine_label,
+                fr_out.steps,
+                fr_out.scale_factor,
+            )
+        } else if matches!(
             mode_clean.as_str(),
             "jawi_ink_contrast" | "manuscript_ocr" | "jawi_manuscript" | "jawi_restore"
         ) {
@@ -1172,6 +1197,17 @@ pub fn enhance_archival_image(
     if let (Some(rname), Some(rurl), Some(obj)) = (signboard_roi_name, signboard_roi_url, resp.as_object_mut()) {
         obj.insert("signboard_roi_filename".to_string(), Value::String(rname));
         obj.insert("signboard_roi_image_url".to_string(), Value::String(rurl));
+    }
+    if let (Some(fcount), Some(fw), Some(obj)) = (faces_restored_count, codeformer_weight_used, resp.as_object_mut()) {
+        obj.insert("faces_restored_count".to_string(), Value::from(fcount));
+        obj.insert("codeformer_fidelity_weight".to_string(), Value::from((fw * 100.0).round() / 100.0));
+        obj.insert(
+            "archival_notice".to_string(),
+            Value::String(
+                "Visual Restoration Copy (AI-Assisted Face Enhancement) — always run biometric face matching on the untouched original photo."
+                    .to_string(),
+            ),
+        );
     }
     Ok(resp)
 }
@@ -2005,9 +2041,338 @@ fn run_scene_text_signage_pipeline(
     }
 }
 
+// ─── Portrait Face Restoration Pipeline (YuNet + Real-ESRGAN + CodeFormer) ───
+
+struct FaceRestoreOutput {
+    restored_image: DynamicImage,
+    engine_label: String,
+    stages: Vec<String>,
+    steps: Vec<&'static str>,
+    scale_factor: u32,
+    faces_restored: usize,
+    fidelity_weight: f64,
+}
+
+fn find_codeformer_onnx_model(cfg: &AppConfig) -> Option<PathBuf> {
+    if let Ok(env_p) = std::env::var("CODEFORMER_ONNX_PATH") {
+        let p = PathBuf::from(env_p.trim());
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    let models_dir = cfg.project_root.join("models");
+    for name in ["codeformer.onnx", "codeformer_fp16.onnx", "gfpgan_v1.4.onnx"] {
+        let p = models_dir.join(name);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    None
+}
+
+/// Runs neural CodeFormer (`512x512`, `[-1, 1]` normalization, fidelity weight `w` in `0.50..=0.95`)
+/// on a single aligned face crop via ONNX Runtime (`ort`).
+fn run_codeformer_onnx_face(
+    cfg: &AppConfig,
+    model_path: &Path,
+    face_rgb: &RgbImage,
+    fidelity_w: f64,
+) -> Result<RgbImage, String> {
+    let env = ort::init_from(&cfg.ort_dylib_path)
+        .map_err(|e| format!("ORT init error: {e}"))?
+        .build()
+        .map_err(|e| format!("ORT env build error: {e}"))?;
+    let mut sess = Session::builder(&env)
+        .map_err(|e| format!("ORT CodeFormer builder error: {e}"))?
+        .with_optimization_level(GraphOptimizationLevel::Level3)
+        .map_err(|e| format!("ORT CodeFormer opt error: {e}"))?
+        .with_intra_threads(4)
+        .map_err(|e| format!("ORT CodeFormer threads error: {e}"))?
+        .commit_from_file(model_path)
+        .map_err(|e| format!("ORT CodeFormer load error: {e}"))?;
+
+    let (orig_w, orig_h) = face_rgb.dimensions();
+    let resized = image::imageops::resize(face_rgb, 512, 512, FilterType::Lanczos3);
+    let side = 512usize;
+    let plane = side * side;
+    let mut data = vec![0.0f32; 3 * plane];
+    for y in 0..side {
+        for x in 0..side {
+            let p = resized.get_pixel(x as u32, y as u32).0;
+            let idx = y * side + x;
+            data[idx] = (f32::from(p[0]) / 255.0 - 0.5) / 0.5;
+            data[plane + idx] = (f32::from(p[1]) / 255.0 - 0.5) / 0.5;
+            data[2 * plane + idx] = (f32::from(p[2]) / 255.0 - 0.5) / 0.5;
+        }
+    }
+
+    let in0_name = sess
+        .inputs()
+        .first()
+        .map(|i| i.name().to_string())
+        .unwrap_or_else(|| "input".to_string());
+    let in1_name = sess.inputs().get(1).map(|i| i.name().to_string());
+    let img_tensor = Tensor::from_array(([1usize, 3, side, side], data))
+        .map_err(|e| format!("CodeFormer tensor error: {e}"))?;
+
+    let outputs = if let Some(w_name) = in1_name {
+        let w_tensor = Tensor::from_array(([1usize], vec![fidelity_w]))
+            .map_err(|e| format!("CodeFormer w tensor error: {e}"))?;
+        sess.run(ort::inputs![in0_name.as_str() => img_tensor, w_name.as_str() => w_tensor])
+            .map_err(|e| format!("CodeFormer run error: {e}"))?
+    } else {
+        sess.run(ort::inputs![in0_name.as_str() => img_tensor])
+            .map_err(|e| format!("CodeFormer run error: {e}"))?
+    };
+
+    let (shape, out_slice) = outputs[0]
+        .try_extract_tensor::<f32>()
+        .map_err(|e| format!("CodeFormer extract error: {e}"))?;
+    if shape.len() != 4 {
+        return Err("Unexpected CodeFormer ONNX output shape".to_string());
+    }
+    let oh = shape[2] as usize;
+    let ow = shape[3] as usize;
+    let oplane = oh * ow;
+    let mut out_img = RgbImage::new(ow as u32, oh as u32);
+    for y in 0..oh {
+        for x in 0..ow {
+            let idx = y * ow + x;
+            let r = ((out_slice[idx] * 0.5 + 0.5).clamp(0.0, 1.0) * 255.0).round() as u8;
+            let g = ((out_slice[oplane + idx] * 0.5 + 0.5).clamp(0.0, 1.0) * 255.0).round() as u8;
+            let b =
+                ((out_slice[2 * oplane + idx] * 0.5 + 0.5).clamp(0.0, 1.0) * 255.0).round() as u8;
+            out_img.put_pixel(x as u32, y as u32, Rgb([r, g, b]));
+        }
+    }
+    if ow as u32 == orig_w && oh as u32 == orig_h {
+        Ok(out_img)
+    } else {
+        Ok(image::imageops::resize(
+            &out_img,
+            orig_w,
+            orig_h,
+            FilterType::Lanczos3,
+        ))
+    }
+}
+
+/// Colour-matched feathered elliptical alpha paste-back (zero hard box seams).
+pub fn paste_face_feathered_blend(bg: &mut RgbImage, restored_face: &RgbImage, x0: u32, y0: u32) {
+    let (bg_w, bg_h) = bg.dimensions();
+    let (fw, fh) = restored_face.dimensions();
+    if fw < 4 || fh < 4 || x0 >= bg_w || y0 >= bg_h {
+        return;
+    }
+    let eff_w = fw.min(bg_w - x0);
+    let eff_h = fh.min(bg_h - y0);
+
+    // Subtle 30% per-channel mean colour match toward the background skin tone
+    let (mut bg_sum, mut fg_sum) = ([0.0f64; 3], [0.0f64; 3]);
+    let mut cnt = 0.0f64;
+    for dy in 0..eff_h {
+        for dx in 0..eff_w {
+            let bp = bg.get_pixel(x0 + dx, y0 + dy).0;
+            let fp = restored_face.get_pixel(dx, dy).0;
+            for c in 0..3 {
+                bg_sum[c] += f64::from(bp[c]);
+                fg_sum[c] += f64::from(fp[c]);
+            }
+            cnt += 1.0;
+        }
+    }
+    let mut shift = [0.0f64; 3];
+    if cnt > 0.0 {
+        for c in 0..3 {
+            shift[c] = ((bg_sum[c] / cnt) - (fg_sum[c] / cnt)) * 0.30;
+        }
+    }
+
+    let cx = f64::from(eff_w) * 0.5;
+    let cy = f64::from(eff_h) * 0.5;
+    let rx = cx.max(1.0);
+    let ry = cy.max(1.0);
+
+    for dy in 0..eff_h {
+        for dx in 0..eff_w {
+            let nx = (f64::from(dx) - cx) / rx;
+            let ny = (f64::from(dy) - cy) / ry;
+            let dist = (nx * nx + ny * ny).sqrt();
+            if dist >= 1.0 {
+                continue;
+            }
+            let alpha = if dist <= 0.68 {
+                1.0
+            } else {
+                let t = ((dist - 0.68) / 0.32).clamp(0.0, 1.0);
+                0.5 * (1.0 + (std::f64::consts::PI * t).cos())
+            };
+            let bp = bg.get_pixel(x0 + dx, y0 + dy).0;
+            let fp = restored_face.get_pixel(dx, dy).0;
+            let mut out = [0u8; 3];
+            for c in 0..3 {
+                let adj_fg = (f64::from(fp[c]) + shift[c]).clamp(0.0, 255.0);
+                let v = adj_fg * alpha + f64::from(bp[c]) * (1.0 - alpha);
+                out[c] = v.round().clamp(0.0, 255.0) as u8;
+            }
+            bg.put_pixel(x0 + dx, y0 + dy, Rgb(out));
+        }
+    }
+}
+
+/// 5-Step Portrait Face Restoration Pipeline:
+/// 1. YuNet Multi-Face Gate (refuses to touch manuscripts/animals/non-face scenes)
+/// 2. Background Super-Resolution (Real-ESRGAN 2x / 4x)
+/// 3. Per-Face CodeFormer ONNX (512x512, archival identity-safe w=0.75) or portrait clarity fallback
+/// 4. Colour-Matched Feathered Elliptical Paste-Back
+/// 5. Visual-Only Archival Governance Notice
+fn run_face_restore_pipeline(
+    cfg: &AppConfig,
+    orig: &DynamicImage,
+    face_boxes: &[[i32; 4]],
+) -> FaceRestoreOutput {
+    // Archival identity-safe default fidelity weight w = 0.75 (higher w = stronger identity preservation)
+    let fidelity_w: f64 = std::env::var("ARKIB_CODEFORMER_WEIGHT")
+        .ok()
+        .and_then(|v| v.parse::<f64>().ok())
+        .unwrap_or(0.75_f64)
+        .clamp(0.50, 0.95);
+
+    let mut stages: Vec<String> = Vec::new();
+    let mut steps: Vec<&'static str> = Vec::new();
+
+    // Step 1: Strict YuNet Face-Only Gate
+    if face_boxes.is_empty() {
+        stages.push(
+            "Step 1 · YuNet Face Gate: 0 human faces detected — skipped CodeFormer (face-only guard)"
+                .to_string(),
+        );
+        let gentle = unsharp_mask_rgb(&orig.to_rgb8(), 0.45);
+        steps.push("face_gate_skipped_no_faces");
+        return FaceRestoreOutput {
+            restored_image: DynamicImage::ImageRgb8(gentle),
+            engine_label: "Face-Only Gate (No Human Faces Detected — Gentle Clarity Only)".to_string(),
+            stages,
+            steps,
+            scale_factor: 1,
+            faces_restored: 0,
+            fidelity_weight: fidelity_w,
+        };
+    }
+
+    stages.push(format!(
+        "Step 1 · YuNet Face Detection: {} human face(s) isolated",
+        face_boxes.len()
+    ));
+    steps.push("yunet_multi_face_gate");
+
+    // Step 2: Background Upscale (Real-ESRGAN 2x for normal portraits, 4x for small photos)
+    let (orig_w, orig_h) = orig.dimensions();
+    let target_scale = if orig_w.max(orig_h) < 700 { 4u32 } else { 2u32 };
+    let bg_spec = UpscaleSpec {
+        scale: target_scale,
+        anime_model: false,
+        force_deblur: false,
+    };
+    let (up_bg_dyn, bg_label, bg_steps) = run_hybrid_upscale(cfg, orig, bg_spec);
+    let mut bg_rgb = up_bg_dyn.to_rgb8();
+    let actual_scale = target_scale;
+    steps.extend(bg_steps);
+    stages.push(format!("Step 2 · Background Upscale ({bg_label} {target_scale}×)"));
+
+    let (bg_w, bg_h) = bg_rgb.dimensions();
+    let sx = f64::from(bg_w) / f64::from(orig_w.max(1));
+    let sy = f64::from(bg_h) / f64::from(orig_h.max(1));
+
+    // Step 3 & 4: Per-Face CodeFormer ONNX (or Portrait Clarity Fallback) + Feathered Paste-Back
+    let cf_model = find_codeformer_onnx_model(cfg);
+    let mut restored_via_onnx = 0usize;
+    let mut restored_total = 0usize;
+
+    for &[bx, by, bw, bh] in face_boxes {
+        if bw < 16 || bh < 16 {
+            continue;
+        }
+        // Expand face box by +35% for hair/chin context on the upscaled canvas
+        let pad_x = (f64::from(bw) * 0.35 * sx).round() as i64;
+        let pad_y = (f64::from(bh) * 0.35 * sy).round() as i64;
+        let x0 = ((f64::from(bx) * sx).round() as i64 - pad_x).clamp(0, (bg_w - 1) as i64) as u32;
+        let y0 = ((f64::from(by) * sy).round() as i64 - pad_y).clamp(0, (bg_h - 1) as i64) as u32;
+        let x1 = (((f64::from(bx + bw) * sx).round() as i64) + pad_x)
+            .clamp(i64::from(x0 + 1), i64::from(bg_w)) as u32;
+        let y1 = (((f64::from(by + bh) * sy).round() as i64) + pad_y)
+            .clamp(i64::from(y0 + 1), i64::from(bg_h)) as u32;
+        let cw = (x1 - x0).max(1);
+        let ch = (y1 - y0).max(1);
+        if cw < 24 || ch < 24 {
+            continue;
+        }
+
+        let face_crop = image::imageops::crop_imm(&bg_rgb, x0, y0, cw, ch).to_image();
+        let restored_crop = if let Some(ref mp) = cf_model {
+            match run_codeformer_onnx_face(cfg, mp, &face_crop, fidelity_w) {
+                Ok(cf_out) => {
+                    restored_via_onnx += 1;
+                    cf_out
+                }
+                Err(_) => {
+                    let den = bilateral_filter_3x3(&face_crop);
+                    unsharp_mask_rgb(&den, 0.55)
+                }
+            }
+        } else {
+            let den = bilateral_filter_3x3(&face_crop);
+            unsharp_mask_rgb(&den, 0.55)
+        };
+
+        paste_face_feathered_blend(&mut bg_rgb, &restored_crop, x0, y0);
+        restored_total += 1;
+    }
+
+    let engine_label = if restored_via_onnx > 0 {
+        steps.push("codeformer_onnx_face_restore");
+        steps.push("feathered_elliptical_paste_back");
+        stages.push(format!(
+            "Step 3 · CodeFormer ONNX (w={fidelity_w:.2}, identity-safe) restored {restored_via_onnx} face(s)"
+        ));
+        stages.push("Step 4 · Colour-Matched Feathered Elliptical Paste-Back".to_string());
+        format!("YuNet + {bg_label} + CodeFormer ONNX (w={fidelity_w:.2})")
+    } else {
+        steps.push("portrait_bilateral_clarity_fallback");
+        steps.push("feathered_elliptical_paste_back");
+        stages.push(format!(
+            "Step 3 · Portrait Clarity Fallback on {restored_total} face(s) (drop models/codeformer.onnx to enable neural CodeFormer w={fidelity_w:.2})"
+        ));
+        stages.push("Step 4 · Colour-Matched Feathered Elliptical Paste-Back".to_string());
+        format!("YuNet + {bg_label} + Portrait Clarity (CodeFormer ONNX Ready)")
+    };
+
+    FaceRestoreOutput {
+        restored_image: DynamicImage::ImageRgb8(bg_rgb),
+        engine_label,
+        stages,
+        steps,
+        scale_factor: actual_scale,
+        faces_restored: restored_total,
+        fidelity_weight: fidelity_w,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_face_restore_feathered_blend_and_gate() {
+        let mut bg = RgbImage::from_pixel(120, 120, Rgb([100, 100, 100]));
+        let patch = RgbImage::from_pixel(60, 60, Rgb([200, 180, 160]));
+        paste_face_feathered_blend(&mut bg, &patch, 30, 30);
+        // Center pixel should be strongly blended toward patch; outer corner stays untouched background
+        let center = bg.get_pixel(60, 60).0;
+        let corner = bg.get_pixel(30, 30).0;
+        assert!(center[0] > 150, "Center of pasted face should reflect restored patch: {center:?}");
+        assert_eq!(corner, [100, 100, 100], "Outer ellipse corner must remain untouched background");
+    }
 
     #[test]
     fn test_scene_text_domain_gate_and_signboard_polarity() {

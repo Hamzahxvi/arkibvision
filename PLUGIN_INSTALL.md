@@ -104,6 +104,8 @@ All **22 ArkibVision Image & Archival tools** will appear automatically under `a
 | `ARKIB_HTR_LINE_HEIGHT` | `64` | Normalized dewarped line-strip height in px (`48` or `64`) |
 | `ARKIB_HTR_CONF_THRESHOLD` | `0.75` | Per-line confidence gate below which Stage 5 GPU VLM fallback triggers |
 | `ARKIB_JAWI_VLM_MODEL` | *(optional)* | Stage 5 low-confidence GPU Jawi VLM (e.g. `budaya-lab/Jawi-OCR-Qwen-v2`) |
+| `CODEFORMER_ONNX_PATH` | `models/codeformer.onnx` | Optional CodeFormer ONNX model for `face_restore` mode (YuNet-gated portraits only) |
+| `ARKIB_CODEFORMER_WEIGHT` | `0.75` | CodeFormer fidelity weight (`0.50–0.95`; higher preserves archival facial identity) |
 | `LIBRECHAT_URL` | `http://localhost:3080` | Server LibreChat URL (CORS allowlist) |
 | `LIBRECHAT_DIR` | `../LibreChat` | Shared LibreChat folder to read uploaded chat images |
 

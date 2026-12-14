@@ -4035,6 +4035,8 @@
       '<div class="rf-action-bar">' +
       '<div class="rf-action-bar-group">' +
       '<select class="rf-filter-select" id="rf-lab-mode" style="max-width:320px" aria-label="Enhancement mode">' +
+      '<option value="face_restore"' + (state.labMode === 'face_restore' ? ' selected' : '') + '>Portrait Face Restoration (YuNet + Real-ESRGAN + CodeFormer)</option>' +
+      '<option value="jawi_manuscript"' + (state.labMode === 'jawi_manuscript' ? ' selected' : '') + '>Jawi Manuscript Enhancement (5-Step Titik-Safe)</option>' +
       '<option value="ai_upscale_4x"' + (state.labMode === 'ai_upscale_4x' ? ' selected' : '') + '>AI Upscale 4× (Real-ESRGAN Neural SR)</option>' +
       '<option value="ai_upscale_2x"' + (state.labMode === 'ai_upscale_2x' ? ' selected' : '') + '>AI Upscale 2× (Real-ESRGAN Fast SR)</option>' +
       '<option value="ai_upscale_anime"' + (state.labMode === 'ai_upscale_anime' ? ' selected' : '') + '>AI Upscale 4× (Illustrations / Logos / Graphics)</option>' +
@@ -6925,6 +6927,9 @@
 
   // ─── Internal Variable / Constant → Human-Readable Dictionary ─────────────
   var HUMAN_TOKEN_MAP = {
+    face_restore: 'Portrait Face Restoration (CodeFormer)',
+    portrait_restore: 'Portrait Face Restoration (CodeFormer)',
+    jawi_manuscript: 'Jawi Manuscript Enhancement (5-Step)',
     ai_upscale_4x: 'AI Super-Resolution (4×)',
     ai_upscale_2x: 'AI Super-Resolution (2×)',
     ai_upscale_anime: 'AI Illustration Upscale (4×)',
