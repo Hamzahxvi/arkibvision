@@ -10722,4 +10722,81 @@
   });
   shObs.observe(document.documentElement, { childList: true, subtree: true });
   setTimeout(enhanceReplyBoxesWithShadcn, 500);
+
+  /* --- Pipeline 1 Instant 0-Token Image-Only Send Interceptor (<50ms, 0 LLM wait) --- */
+  function showInstantImageActionConfirmation(form) {
+    var existing = document.getElementById('sh-img-confirm-card');
+    if (existing) existing.remove();
+    var card = document.createElement('div');
+    card.id = 'sh-img-confirm-card';
+    card.className = 'arkib-a2ui-card';
+    card.style.cssText = 'margin:0 0 8px 0;padding:12px 14px;display:flex;flex-direction:column;gap:10px;';
+    var opts = [
+      { id: 'ocr', label: 'OCR & Transkripsi Jawi → Rumi (DBP)', eta: '~30s CPU', prompt: 'Baca teks Jawi/Rumi dalam gambar ini dan berikan transkripsi rasmi DBP.' },
+      { id: 'face', label: 'Cam Wajah & Profil Identiti', eta: '~3s CPU', prompt: 'Siapakah individu dalam gambar ini? Semak dalam pangkalan data identiti arkib.' },
+      { id: 'jawi_enh', label: 'Pulihara Manuskrip Jawi (Bacaan & OCR)', eta: '~15s CPU', prompt: 'Enhance this Jawi manuscript for reading and OCR' },
+      { id: 'face_rest', label: 'Pulihara Wajah Potret (CodeFormer)', eta: '~60s CPU', prompt: 'Pulihara wajah dalam gambar potret ini dengan mod face_restore.' },
+      { id: 'auth', label: 'Semak Ketulenan, Watermark & Kerosakan', eta: '~8s CPU', prompt: 'Semak ketulenan gambar ini, kesan sebarang tanda AI/suntingan, dan nilai tahap kerosakan.' }
+    ];
+    card.innerHTML =
+      '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px">' +
+      '<div style="display:flex;align-items:center;gap:8px">' +
+      '<span class="sh-badge is-success">0 Token · Pantas</span>' +
+      '<strong style="font-size:13px">Gambar diterima — pilih tindakan yang ingin dijalankan:</strong>' +
+      '</div>' +
+      '<button type="button" class="sh-action-btn" data-sh-close-picker="1" title="Tutup">✕</button>' +
+      '</div>' +
+      '<div style="display:flex;flex-wrap:wrap;gap:6px">' +
+      opts.map(function (o, i) {
+        return '<button type="button" class="arkib-quick-chip sh-suggestion" data-sh-pick="' + i + '" style="display:inline-flex;align-items:center;gap:6px">' +
+          '<span>' + o.label + '</span>' +
+          '<span class="sh-badge is-outline" style="font-size:10px;padding:1px 6px">' + o.eta + '</span>' +
+          '</button>';
+      }).join('') +
+      '</div>';
+
+    card.querySelector('[data-sh-close-picker]').onclick = function () { card.remove(); };
+    card.querySelectorAll('[data-sh-pick]').forEach(function (btn) {
+      btn.onclick = function () {
+        var idx = parseInt(btn.getAttribute('data-sh-pick'), 10);
+        var chosen = opts[idx];
+        card.remove();
+        if (chosen) {
+          arkibShadcnToast('Tindakan dipilih', chosen.label + ' (' + chosen.eta + ')', 'success');
+          shDispatchPrompt(chosen.prompt, false);
+        }
+      };
+    });
+    if (form && form.parentNode) {
+      form.parentNode.insertBefore(card, form);
+    }
+    arkibShadcnToast('Pilih tindakan gambar', 'Tiada token LLM digunakan — klik salah satu pilihan.', 'info');
+  }
+
+  function interceptEmptyImageSend(e) {
+    var ta = document.getElementById('prompt-textarea');
+    if (!ta) return;
+    var form = ta.closest && ta.closest('form');
+    if (!form || form.closest('#rf-admin-stage') || form.closest('#ac-drawer')) return;
+    var textVal = (ta.tagName === 'TEXTAREA' || ta.tagName === 'INPUT') ? (ta.value || '') : (ta.textContent || '');
+    if (textVal.trim().length > 0) return;
+    var hasImg = !!form.querySelector('img, [data-testid*="file"], [aria-label*="Remove" i]');
+    if (!hasImg) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    showInstantImageActionConfirmation(form);
+  }
+
+  document.addEventListener('click', function (e) {
+    var btn = e.target && e.target.closest && e.target.closest('button[data-testid="send-button"], button[type="submit"]');
+    if (btn && btn.closest && btn.closest('form') && btn.closest('form').querySelector('#prompt-textarea')) {
+      interceptEmptyImageSend(e);
+    }
+  }, true);
+
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter' && !e.shiftKey && e.target && e.target.id === 'prompt-textarea') {
+      interceptEmptyImageSend(e);
+    }
+  }, true);
 })();
