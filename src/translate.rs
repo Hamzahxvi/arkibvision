@@ -267,6 +267,137 @@ pub fn extract_glossary_locks(source_text: &str) -> Vec<(String, String)> {
     locked
 }
 
+/// Spelling Gate: converts Indonesian `-itas` loanword endings to Standard BM (DBP) `-iti`
+/// (e.g., kualitas -> kualiti, aktivitas -> aktiviti, kapasitas -> kapasiti, identitas -> identiti).
+pub fn apply_spelling_itas_gate(text: &str) -> (String, Vec<String>) {
+    let mut out = String::with_capacity(text.len());
+    let mut fixes: Vec<String> = Vec::new();
+    let mut word = String::new();
+
+    let flush_word = |w: &str, out: &mut String, fixes: &mut Vec<String>| {
+        let low = w.to_ascii_lowercase();
+        if w.len() >= 6
+            && low.ends_with("itas")
+            && low != "veritas"
+            && low != "caritas"
+            && low != "gravitas"
+        {
+            let stem = &w[..w.len() - 4];
+            let suffix = if w.chars().all(|c| !c.is_alphabetic() || c.is_uppercase()) {
+                "ITI"
+            } else {
+                "iti"
+            };
+            let fixed = format!("{stem}{suffix}");
+            fixes.push(format!("{w} -> {fixed} (spelling -itas -> -iti)"));
+            out.push_str(&fixed);
+        } else {
+            out.push_str(w);
+        }
+    };
+
+    for ch in text.chars() {
+        if ch.is_alphabetic() {
+            word.push(ch);
+        } else {
+            if !word.is_empty() {
+                flush_word(&word, &mut out, &mut fixes);
+                word.clear();
+            }
+            out.push(ch);
+        }
+    }
+    if !word.is_empty() {
+        flush_word(&word, &mut out, &mut fixes);
+    }
+    (out, fixes)
+}
+
+/// False Friends Gate: checks the English source context before deciding whether a shared
+/// Malay/Indonesian word is valid DBP Malay or an Indonesian false-friend leak.
+pub fn apply_false_friends_gate(english_source: &str, malay_text: &str) -> (String, Vec<String>) {
+    let mut current = malay_text.to_string();
+    let mut fixes: Vec<String> = Vec::new();
+    let src_low = english_source.to_ascii_lowercase();
+
+    let has_any = |terms: &[&str]| terms.iter().any(|t| contains_whole_phrase_ci(&src_low, t));
+
+    // 1. `bisa`: allowed ONLY if English context = venom/poison; if English = can/able -> `boleh`
+    if !has_any(&["venom", "venomous", "poison", "poisonous", "toxic", "toxin"])
+        && has_any(&["can", "could", "able", "capable", "may"])
+        && contains_whole_phrase_ci(&current, "bisa")
+    {
+        let (next, hits) = replace_whole_phrase_ci(&current, "bisa", "boleh");
+        if hits > 0 {
+            current = next;
+            fixes.push(format!("false-friend: bisa -> boleh ({hits}x, EN=can)"));
+        }
+    }
+
+    // 2. `pusing`: if English = dizzy/headache (not turn/spin) -> `pening`
+    if has_any(&["dizzy", "dizziness", "headache", "lightheaded", "vertigo"])
+        && !has_any(&["turn", "spin", "rotate", "twist"])
+        && contains_whole_phrase_ci(&current, "pusing")
+    {
+        let (next, hits) = replace_whole_phrase_ci(&current, "pusing", "pening");
+        if hits > 0 {
+            current = next;
+            fixes.push(format!("false-friend: pusing -> pening ({hits}x, EN=dizzy)"));
+        }
+    }
+
+    // 3. `percuma`: if English = useless/in vain (not free) -> `sia-sia`
+    if has_any(&["useless", "in vain", "pointless", "futile", "wasted"])
+        && !has_any(&["free", "complimentary", "gratis"])
+        && contains_whole_phrase_ci(&current, "percuma")
+    {
+        let (next, hits) = replace_whole_phrase_ci(&current, "percuma", "sia-sia");
+        if hits > 0 {
+            current = next;
+            fixes.push(format!("false-friend: percuma -> sia-sia ({hits}x, EN=useless)"));
+        }
+    }
+
+    // 4. `budak`: if English = slave (not child/kid) -> `hamba`
+    if has_any(&["slave", "slavery", "enslaved", "bondage"])
+        && !has_any(&["child", "children", "kid", "kids", "boy", "girl"])
+        && contains_whole_phrase_ci(&current, "budak")
+    {
+        let (next, hits) = replace_whole_phrase_ci(&current, "budak", "hamba");
+        if hits > 0 {
+            current = next;
+            fixes.push(format!("false-friend: budak -> hamba ({hits}x, EN=slave)"));
+        }
+    }
+
+    // 5. `kereta`: if English = train (not car) -> `kereta api`
+    if has_any(&["train", "trains", "railway", "locomotive"])
+        && !has_any(&["car", "cars", "automobile", "sedan"])
+        && contains_whole_phrase_ci(&current, "kereta")
+        && !contains_whole_phrase_ci(&current, "kereta api")
+    {
+        let (next, hits) = replace_whole_phrase_ci(&current, "kereta", "kereta api");
+        if hits > 0 {
+            current = next;
+            fixes.push(format!("false-friend: kereta -> kereta api ({hits}x, EN=train)"));
+        }
+    }
+
+    // 6. `pejabat`: if English = official/officer/minister (not office) -> `pegawai`
+    if has_any(&["official", "officials", "officer", "dignitary", "functionary"])
+        && !has_any(&["office", "offices", "bureau", "department"])
+        && contains_whole_phrase_ci(&current, "pejabat")
+    {
+        let (next, hits) = replace_whole_phrase_ci(&current, "pejabat", "pegawai");
+        if hits > 0 {
+            current = next;
+            fixes.push(format!("false-friend: pejabat -> pegawai ({hits}x, EN=official)"));
+        }
+    }
+
+    (current, fixes)
+}
+
 /// Step 3 & 4 (Tier A): Deterministically scan & fix unambiguous Indonesian vocabulary to Standard BM (DBP),
 /// strictly respecting `BM_VALID_ALLOWLIST` so valid DBP Malay words are never flagged.
 pub fn apply_dbp_lexical_gate(text: &str) -> (String, Vec<String>, Vec<String>) {
@@ -285,6 +416,9 @@ pub fn apply_dbp_lexical_gate(text: &str) -> (String, Vec<String>, Vec<String>) 
             auto_fixes.push(format!("{id_word} -> {my_word} ({hits}x)"));
         }
     }
+    let (spelled, spell_fixes) = apply_spelling_itas_gate(&current);
+    current = spelled;
+    auto_fixes.extend(spell_fixes);
     let mut context_flags: Vec<String> = Vec::new();
     for &marker in ID_CONTEXT_MARKERS {
         if marker == "bisa"
@@ -508,8 +642,11 @@ pub async fn run_dbp_translation_pipeline(
         });
     }
 
-    // Step 3: Indonesian Leakage Detection Gate (Lexicon Scanner + Tiered FastText Gate)
-    let (mut final_text, auto_fixes, context_flags) = apply_dbp_lexical_gate(&raw_translated);
+    // Step 3: Indonesian Leakage Detection Gate (Blocklist + Spelling -itas->-iti + False Friends + FastText)
+    let (mut final_text, mut auto_fixes, context_flags) = apply_dbp_lexical_gate(&raw_translated);
+    let (ff_text, ff_fixes) = apply_false_friends_gate(src, &final_text);
+    final_text = ff_text;
+    auto_fixes.extend(ff_fixes);
     let fasttext_id_score = if english_word_ratio(&final_text) > 0.30 {
         None
     } else {
@@ -671,5 +808,37 @@ mod tests {
         assert!(cleaned.contains("anda")); // `anda` is valid standard BM DBP!
         assert!(fixes.len() >= 5);
         assert!(flags.is_empty());
+    }
+
+    #[test]
+    fn test_spelling_itas_and_false_friends_gates() {
+        // 1. Spelling Gate: -itas -> -iti (even on unseen loanwords)
+        let (sp, sp_fixes) = apply_spelling_itas_gate("Kapasitas dan identitas serta elastisitas.");
+        assert_eq!(sp, "Kapasiti dan identiti serta elastisiti.");
+        assert_eq!(sp_fixes.len(), 3);
+
+        // 2. False Friend `bisa`: REJECT when EN=can, ALLOW when EN=venom
+        let (b_can, f1) = apply_false_friends_gate("Staff can check records.", "Kakitangan bisa menyemak rekod.");
+        assert_eq!(b_can, "Kakitangan boleh menyemak rekod.");
+        assert_eq!(f1.len(), 1);
+        let (b_venom, f2) = apply_false_friends_gate("Snake venom is deadly.", "Bisa ular amat berbahaya.");
+        assert_eq!(b_venom, "Bisa ular amat berbahaya.");
+        assert!(f2.is_empty());
+
+        // 3. False Friend `pusing`: REJECT when EN=dizzy -> pening, ALLOW when EN=turn
+        let (p_dizzy, f3) = apply_false_friends_gate("I feel dizzy today.", "Saya rasa pusing hari ini.");
+        assert_eq!(p_dizzy, "Saya rasa pening hari ini.");
+        assert_eq!(f3.len(), 1);
+        let (p_turn, f4) = apply_false_friends_gate("Turn the wheel left.", "Pusing roda ke kiri.");
+        assert_eq!(p_turn, "Pusing roda ke kiri.");
+        assert!(f4.is_empty());
+
+        // 4. False Friends `percuma`, `budak`, `kereta`, `pejabat`
+        let (pc, _) = apply_false_friends_gate("All that work was useless.", "Semua kerja itu percuma.");
+        assert_eq!(pc, "Semua kerja itu sia-sia.");
+        let (kr, _) = apply_false_friends_gate("The train arrives at noon.", "Kereta tiba pada tengah hari.");
+        assert_eq!(kr, "Kereta api tiba pada tengah hari.");
+        let (pj, _) = apply_false_friends_gate("The government official spoke.", "Pejabat kerajaan berucap.");
+        assert_eq!(pj, "Pegawai kerajaan berucap.");
     }
 }
