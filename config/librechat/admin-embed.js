@@ -10526,7 +10526,8 @@
     /* 9. shadcn Base: Progress Component (Progress.Root / Label / Value / Track / Indicator) */
     '.arkib-eta-bar.sh-progress-root {',
     '  display: flex; flex-direction: column !important; align-items: stretch !important; gap: 8px !important;',
-    '  padding: 10px 14px !important; margin: 0 0 8px 0 !important;',
+    '  width: 100% !important; max-width: 768px !important; margin: 0 auto 8px auto !important;',
+    '  padding: 10px 14px !important; box-sizing: border-box !important;',
     '  border-radius: var(--sh-radius) !important; border: 1px solid var(--sh-border) !important;',
     '  background: var(--sh-card) !important; color: var(--sh-card-fg) !important;',
     '  box-shadow: 0 1px 2px rgba(0,0,0,.05) !important;',
@@ -10542,9 +10543,10 @@
     '.sh-progress-indicator.is-done { background: var(--sh-success); }',
     '.sh-progress-indicator.is-cancelled { background: var(--sh-warning); }',
 
-    /* 10. shadcn Base: Skeleton Component */
+    /* 10. shadcn Base: Skeleton Component (Centered & Width-Matched to Chat Composer) */
     '.sh-skeleton-card {',
-    '  display: flex; align-items: flex-start; gap: 12px; padding: 12px 14px; margin: 0 0 8px 0;',
+    '  display: flex; align-items: flex-start; gap: 12px; padding: 12px 14px;',
+    '  width: 100%; max-width: 768px; margin: 0 auto 8px auto; box-sizing: border-box;',
     '  border-radius: var(--sh-radius); border: 1px solid var(--sh-border);',
     '  background: var(--sh-card); animation: shToastIn .15s ease-out;',
     '}',
