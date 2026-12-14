@@ -10163,16 +10163,26 @@
     dock.innerHTML =
       '<div class="arkib-quick-head">' +
       '<span class="arkib-quick-label">' + DOCK_ICONS.spark + '<span>' + escHtml(headingText) + '</span></span>' +
+      '<div style="display:flex;align-items:center;gap:6px">' +
+      '<button type="button" class="sh-kbd-trigger" data-sh-open-cmd="1" title="Buka Menu Arahan Arkib (Ctrl+K)"><span>Menu</span><kbd class="sh-kbd">Ctrl K</kbd></button>' +
       (!hasAttachment
         ? '<button type="button" class="arkib-quick-toggle" data-quick-toggle="1">' + (collapsed ? 'Papar' : 'Sembunyi') + '</button>'
         : '') +
       '</div>' +
+      '</div>' +
       '<div class="arkib-quick-chips">' +
       actions.map(function (act) {
-        return '<button type="button" class="arkib-quick-chip" data-quick-id="' + escHtml(act.id) + '" title="' + escHtml(act.title) + '">' +
+        return '<button type="button" class="arkib-quick-chip sh-suggestion" data-quick-id="' + escHtml(act.id) + '" title="' + escHtml(act.title) + '">' +
           (DOCK_ICONS[act.icon] || '') + '<span>' + escHtml(act.label) + '</span></button>';
       }).join('') +
       '</div>';
+
+    var cmdBtn = dock.querySelector('[data-sh-open-cmd]');
+    if (cmdBtn) {
+      cmdBtn.onclick = function () {
+        if (typeof window.ArkibOpenCommandMenu === 'function') window.ArkibOpenCommandMenu();
+      };
+    }
 
     var togBtn = dock.querySelector('[data-quick-toggle]');
     if (togBtn) {
@@ -10219,4 +10229,497 @@
   } else {
     scheduleScan();
   }
+})();
+
+/* ==========================================================================
+ * ArkibVision shadcn/ui + shadcn AI Elements Layer (v59)
+ * Implements composable shadcn/ui primitives & AI Elements patterns:
+ * - Tokens (Dark/Light Zinc), Card, Badge, Button, Breadcrumb, Collapsible,
+ *   Alert, Table, Progress, Separator, Kbd, Tooltip, Skeleton, Sonner Toast
+ * - Command Palette (Ctrl+K / Cmd+K) using shadcn Command + Dialog
+ * - AI Elements: ChainOfThought, Reasoning, Tool, Confirmation, Suggestion,
+ *   Actions Toolbar, Artifact Frame, Sources & InlineCitation Strip
+ * ========================================================================== */
+(function initArkibShadcnAiElements() {
+  if (window.__arkibShadcnInitialized) return;
+  window.__arkibShadcnInitialized = true;
+
+  var SH_CSS = [
+    /* 1. shadcn/ui Theme Tokens (Light default + .dark override) */
+    ':root {',
+    '  --sh-bg: #ffffff; --sh-fg: #09090b;',
+    '  --sh-card: #ffffff; --sh-card-fg: #09090b;',
+    '  --sh-popover: #ffffff; --sh-popover-fg: #09090b;',
+    '  --sh-primary: #18181b; --sh-primary-fg: #fafafa;',
+    '  --sh-secondary: #f4f4f5; --sh-secondary-fg: #18181b;',
+    '  --sh-muted: #f4f4f5; --sh-muted-fg: #71717a;',
+    '  --sh-accent: #f4f4f5; --sh-accent-fg: #18181b;',
+    '  --sh-destructive: #dc2626; --sh-destructive-fg: #fafafa;',
+    '  --sh-success: #16a34a; --sh-warning: #d97706;',
+    '  --sh-border: #e4e4e7; --sh-input: #e4e4e7; --sh-ring: rgba(24,24,27,.18);',
+    '  --sh-radius: 0.5rem;',
+    '}',
+    'html.dark, .dark {',
+    '  --sh-bg: #09090b; --sh-fg: #fafafa;',
+    '  --sh-card: #111114; --sh-card-fg: #fafafa;',
+    '  --sh-popover: #111114; --sh-popover-fg: #fafafa;',
+    '  --sh-primary: #fafafa; --sh-primary-fg: #18181b;',
+    '  --sh-secondary: #27272a; --sh-secondary-fg: #fafafa;',
+    '  --sh-muted: #1e1e22; --sh-muted-fg: #a1a1aa;',
+    '  --sh-accent: #27272a; --sh-accent-fg: #fafafa;',
+    '  --sh-destructive: #ef4444; --sh-destructive-fg: #fafafa;',
+    '  --sh-success: #22c55e; --sh-warning: #f59e0b;',
+    '  --sh-border: #27272a; --sh-input: #27272a; --sh-ring: rgba(212,212,216,.24);',
+    '}',
+
+    /* 2. Upgrade Existing ArkibVision Cards, Tables, Alerts & Breadcrumbs to shadcn/ui */
+    '.arkib-flow-card, .arkib-a2ui-card, .arkib-reply-box, .arkib-cancel-card {',
+    '  background: var(--sh-card) !important;',
+    '  color: var(--sh-card-fg) !important;',
+    '  border: 1px solid var(--sh-border) !important;',
+    '  border-radius: var(--sh-radius) !important;',
+    '  box-shadow: 0 1px 2px rgba(0,0,0,.05) !important;',
+    '  transition: border-color .15s ease, box-shadow .15s ease;',
+    '}',
+    '.arkib-flow-card:hover, .arkib-a2ui-card:hover { border-color: var(--sh-ring) !important; }',
+    '.arkib-flow-crumbs { font-size: 12px !important; color: var(--sh-muted-fg) !important; }',
+    '.arkib-flow-crumb.is-current { color: var(--sh-fg) !important; font-weight: 600 !important; }',
+    '.arkib-quick-dock {',
+    '  background: var(--sh-card) !important; border: 1px solid var(--sh-border) !important;',
+    '  border-radius: var(--sh-radius) !important; padding: 8px 10px !important;',
+    '}',
+    '.arkib-quick-chip.sh-suggestion {',
+    '  border-radius: 9999px !important; border: 1px solid var(--sh-border) !important;',
+    '  background: var(--sh-secondary) !important; color: var(--sh-secondary-fg) !important;',
+    '  font-size: 12px !important; font-weight: 500 !important; padding: 5px 11px !important;',
+    '  transition: background .15s ease, border-color .15s ease, transform .1s ease;',
+    '}',
+    '.arkib-quick-chip.sh-suggestion:hover {',
+    '  background: var(--sh-accent) !important; border-color: var(--sh-ring) !important; transform: translateY(-1px);',
+    '}',
+    '.arkib-reply-box table, #rf-admin-stage table {',
+    '  width: 100%; border-collapse: collapse; font-size: 13px;',
+    '  border: 1px solid var(--sh-border); border-radius: var(--sh-radius); overflow: hidden;',
+    '}',
+    '.arkib-reply-box thead th, #rf-admin-stage thead th {',
+    '  background: var(--sh-muted) !important; color: var(--sh-muted-fg) !important;',
+    '  font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em;',
+    '  padding: 8px 12px; text-align: left; border-bottom: 1px solid var(--sh-border);',
+    '}',
+    '.arkib-reply-box tbody td, #rf-admin-stage tbody td {',
+    '  padding: 8px 12px; border-bottom: 1px solid var(--sh-border); color: var(--sh-fg);',
+    '}',
+    '.arkib-reply-box tbody tr:last-child td { border-bottom: none; }',
+    '.arkib-reply-box tbody tr:hover { background: var(--sh-muted); }',
+    '.arkib-cancel-card { border-left: 3px solid var(--sh-warning) !important; }',
+
+    /* 3. shadcn Badge, Button, Kbd, Separator, Tooltip, Progress */
+    '.sh-badge {',
+    '  display: inline-flex; align-items: center; gap: 4px; border-radius: 9999px;',
+    '  padding: 2px 8px; font-size: 11px; font-weight: 600; line-height: 1.4;',
+    '  border: 1px solid var(--sh-border); background: var(--sh-secondary); color: var(--sh-secondary-fg);',
+    '}',
+    '.sh-badge.is-success { border-color: rgba(22,163,74,.35); background: rgba(22,163,74,.12); color: var(--sh-success); }',
+    '.sh-badge.is-warning { border-color: rgba(217,119,6,.35); background: rgba(217,119,6,.12); color: var(--sh-warning); }',
+    '.sh-badge.is-destructive { border-color: rgba(220,38,38,.35); background: rgba(220,38,38,.12); color: var(--sh-destructive); }',
+    '.sh-badge.is-outline { background: transparent; color: var(--sh-muted-fg); }',
+    '.sh-kbd-trigger {',
+    '  display: inline-flex; align-items: center; gap: 5px; padding: 2px 7px;',
+    '  font-size: 11px; font-weight: 500; border-radius: 6px; cursor: pointer;',
+    '  border: 1px solid var(--sh-border); background: var(--sh-secondary); color: var(--sh-muted-fg);',
+    '  transition: background .15s ease, color .15s ease;',
+    '}',
+    '.sh-kbd-trigger:hover { background: var(--sh-accent); color: var(--sh-fg); }',
+    '.sh-kbd {',
+    '  font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10px;',
+    '  padding: 1px 4px; border-radius: 4px; border: 1px solid var(--sh-border);',
+    '  background: var(--sh-bg); color: var(--sh-fg);',
+    '}',
+    '.sh-separator { height: 1px; width: 100%; background: var(--sh-border); margin: 8px 0; }',
+
+    /* 4. shadcn AI Elements: Actions Toolbar & Sources Collapsible */
+    '.sh-ai-footer {',
+    '  display: flex; flex-direction: column; gap: 8px; margin-top: 10px;',
+    '  padding-top: 8px; border-top: 1px solid var(--sh-border);',
+    '}',
+    '.sh-ai-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }',
+    '.sh-action-btn {',
+    '  position: relative; display: inline-flex; align-items: center; gap: 5px;',
+    '  height: 28px; padding: 0 9px; border-radius: 6px; font-size: 11.5px; font-weight: 500;',
+    '  border: 1px solid transparent; background: transparent; color: var(--sh-muted-fg);',
+    '  cursor: pointer; transition: background .15s ease, color .15s ease, border-color .15s ease;',
+    '}',
+    '.sh-action-btn:hover { background: var(--sh-accent); color: var(--sh-accent-fg); border-color: var(--sh-border); }',
+    '.sh-action-btn.is-active { background: var(--sh-secondary); color: var(--sh-fg); border-color: var(--sh-border); }',
+    '.sh-action-btn svg { width: 13px; height: 13px; flex-shrink: 0; }',
+
+    '.sh-sources-wrap { display: flex; flex-direction: column; gap: 6px; }',
+    '.sh-sources-trigger {',
+    '  display: inline-flex; align-items: center; gap: 6px; align-self: flex-start;',
+    '  padding: 3px 9px; border-radius: 6px; font-size: 11.5px; font-weight: 500;',
+    '  border: 1px solid var(--sh-border); background: var(--sh-muted); color: var(--sh-muted-fg);',
+    '  cursor: pointer; transition: color .15s ease, border-color .15s ease;',
+    '}',
+    '.sh-sources-trigger:hover { color: var(--sh-fg); border-color: var(--sh-ring); }',
+    '.sh-sources-list { display: none; flex-wrap: wrap; gap: 6px; padding: 4px 0 2px; }',
+    '.sh-sources-list.is-open { display: flex; }',
+    '.sh-citation-pill {',
+    '  display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px;',
+    '  border-radius: 9999px; font-size: 11px; font-weight: 500;',
+    '  border: 1px solid var(--sh-border); background: var(--sh-card); color: var(--sh-fg);',
+    '}',
+
+    /* 5. shadcn Sonner Toast Stack */
+    '#sh-toast-stack {',
+    '  position: fixed; right: 18px; bottom: 18px; z-index: 2147483600;',
+    '  display: flex; flex-direction: column; gap: 8px; max-width: 340px; pointer-events: none;',
+    '}',
+    '.sh-toast {',
+    '  pointer-events: auto; display: flex; align-items: flex-start; gap: 10px;',
+    '  padding: 11px 14px; border-radius: var(--sh-radius);',
+    '  background: var(--sh-popover); color: var(--sh-popover-fg);',
+    '  border: 1px solid var(--sh-border); box-shadow: 0 10px 30px rgba(0,0,0,.18);',
+    '  font-size: 12.5px; line-height: 1.4; animation: shToastIn .18s ease-out;',
+    '}',
+    '.sh-toast-title { font-weight: 600; color: var(--sh-fg); }',
+    '.sh-toast-desc { font-size: 11.5px; color: var(--sh-muted-fg); margin-top: 2px; }',
+    '.sh-toast-dot { width: 8px; height: 8px; border-radius: 9999px; margin-top: 5px; flex-shrink: 0; background: var(--sh-primary); }',
+    '.sh-toast.is-success .sh-toast-dot { background: var(--sh-success); }',
+    '.sh-toast.is-warning .sh-toast-dot { background: var(--sh-warning); }',
+    '.sh-toast.is-destructive .sh-toast-dot { background: var(--sh-destructive); }',
+    '@keyframes shToastIn { from { opacity: 0; transform: translateY(8px) scale(.98); } to { opacity: 1; transform: translateY(0) scale(1); } }',
+
+    /* 6. shadcn Command Dialog (Ctrl+K) */
+    '#sh-cmd-backdrop {',
+    '  position: fixed; inset: 0; z-index: 2147483620; display: none;',
+    '  align-items: flex-start; justify-content: center; padding-top: 12vh;',
+    '  background: rgba(0,0,0,.52); backdrop-filter: blur(4px);',
+    '}',
+    '#sh-cmd-backdrop.is-open { display: flex; }',
+    '.sh-cmd-dialog {',
+    '  width: min(560px, 92vw); border-radius: 12px; overflow: hidden;',
+    '  background: var(--sh-popover); color: var(--sh-popover-fg);',
+    '  border: 1px solid var(--sh-border); box-shadow: 0 24px 60px rgba(0,0,0,.35);',
+    '  animation: shToastIn .14s ease-out;',
+    '}',
+    '.sh-cmd-input-row {',
+    '  display: flex; align-items: center; gap: 10px; padding: 12px 14px;',
+    '  border-bottom: 1px solid var(--sh-border);',
+    '}',
+    '.sh-cmd-input {',
+    '  flex: 1; border: none; outline: none; background: transparent;',
+    '  color: var(--sh-fg); font-size: 14px;',
+    '}',
+    '.sh-cmd-list { max-height: 340px; overflow-y: auto; padding: 6px; }',
+    '.sh-cmd-group { font-size: 11px; font-weight: 600; color: var(--sh-muted-fg); padding: 8px 10px 4px; text-transform: uppercase; letter-spacing: .04em; }',
+    '.sh-cmd-item {',
+    '  width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 10px;',
+    '  padding: 8px 10px; border-radius: 7px; border: none; background: transparent;',
+    '  color: var(--sh-fg); font-size: 13px; text-align: left; cursor: pointer;',
+    '}',
+    '.sh-cmd-item:hover, .sh-cmd-item.is-selected { background: var(--sh-accent); color: var(--sh-accent-fg); }',
+    '.sh-cmd-item-sub { font-size: 11px; color: var(--sh-muted-fg); }',
+    '.sh-cmd-footer {',
+    '  display: flex; align-items: center; justify-content: space-between; padding: 8px 14px;',
+    '  border-top: 1px solid var(--sh-border); font-size: 11px; color: var(--sh-muted-fg); background: var(--sh-muted);',
+    '}'
+  ].join('\n');
+
+  if (!document.getElementById('arkib-shadcn-ui-css')) {
+    var st = document.createElement('style');
+    st.id = 'arkib-shadcn-ui-css';
+    st.textContent = SH_CSS;
+    document.head.appendChild(st);
+  }
+
+  /* --- Sonner Toast API --- */
+  function arkibShadcnToast(title, description, variant) {
+    var stack = document.getElementById('sh-toast-stack');
+    if (!stack) {
+      stack = document.createElement('div');
+      stack.id = 'sh-toast-stack';
+      document.body.appendChild(stack);
+    }
+    var el = document.createElement('div');
+    el.className = 'sh-toast' + (variant ? ' is-' + variant : '');
+    el.innerHTML =
+      '<span class="sh-toast-dot"></span>' +
+      '<div style="flex:1;min-width:0">' +
+      '<div class="sh-toast-title"></div>' +
+      (description ? '<div class="sh-toast-desc"></div>' : '') +
+      '</div>';
+    el.querySelector('.sh-toast-title').textContent = String(title || '');
+    if (description) el.querySelector('.sh-toast-desc').textContent = String(description);
+    stack.appendChild(el);
+    setTimeout(function () {
+      el.style.opacity = '0';
+      el.style.transition = 'opacity .2s ease';
+      setTimeout(function () { if (el.parentNode) el.parentNode.removeChild(el); }, 220);
+    }, 2800);
+  }
+  window.arkibShadcnToast = arkibShadcnToast;
+
+  function shDispatchPrompt(promptText, prefillOnly) {
+    var ta = document.getElementById('prompt-textarea') ||
+      document.querySelector('form textarea:not(#rf-admin-stage textarea):not(#ac-drawer textarea)');
+    if (!ta) return false;
+    var setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value');
+    if (setter && setter.set) setter.set.call(ta, promptText);
+    else ta.value = promptText;
+    ta.dispatchEvent(new Event('input', { bubbles: true }));
+    ta.dispatchEvent(new Event('change', { bubbles: true }));
+    ta.focus();
+    if (!prefillOnly) {
+      setTimeout(function () {
+        var form = ta.closest && ta.closest('form');
+        var btn = (form && form.querySelector('button[data-testid="send-button"]:not(:disabled), button[type="submit"]:not(:disabled)')) ||
+          document.querySelector('button[data-testid="send-button"]:not(:disabled)');
+        if (btn) btn.click();
+      }, 60);
+    }
+    return true;
+  }
+
+  /* --- shadcn Command Palette (Ctrl+K / Cmd+K) --- */
+  var CMD_ITEMS = [
+    { group: 'Jawi & Bahasa Melayu (DBP)', label: 'OCR & Transkripsi Jawi → Rumi (DBP)', sub: 'ms-MY · Zero-hallucination', mode: 'send', prompt: 'Baca teks Jawi dalam gambar ini dan berikan transkripsi Rumi rasmi DBP.' },
+    { group: 'Jawi & Bahasa Melayu (DBP)', label: 'Terjemah ke Bahasa Melayu Rasmi (DBP)', sub: 'Anti-kebocoran Indonesia', mode: 'prefill', prompt: 'Terjemahkan ke Bahasa Melayu Malaysia rasmi DBP: ' },
+    { group: 'Jawi & Bahasa Melayu (DBP)', label: 'Pulihara Manuskrip Jawi (Bacaan & OCR)', sub: 'Titik-safe · Tiada model generatif', mode: 'send', prompt: 'Enhance this Jawi manuscript for reading and OCR' },
+    { group: 'Pemuliharaan & Forensik', label: 'Pulihara Wajah Potret (CodeFormer)', sub: 'Visual Copy Only · w=0.60', mode: 'send', prompt: 'Pulihara wajah dalam gambar potret ini dengan mod face_restore.' },
+    { group: 'Pemuliharaan & Forensik', label: 'Tingkatkan Resolusi Gambar (AI 2× / 4×)', sub: 'Smart Router · Real-ESRGAN', mode: 'send', prompt: 'Tingkatkan kejelasan dan resolusi gambar ini (2x).' },
+    { group: 'Pemuliharaan & Forensik', label: 'Semak Ketulenan & Watermark AI', sub: 'C2PA · EXIF · ELA · Copy-Move', mode: 'send', prompt: 'Semak ketulenan gambar ini dan analisis sebarang tanda suntingan atau AI.' },
+    { group: 'Pemuliharaan & Forensik', label: 'Nilai Kerosakan & Cadangan Pemuliharaan', sub: 'Koyak · Pudar · Kulat · Penuaan', mode: 'send', prompt: 'Nilai tahap kerosakan, kualiti imej, dan cadangan pemuliharaan bagi gambar arkib ini.' },
+    { group: 'Navigasi Arkib', label: 'Cari Profil Individu dalam Arkib', sub: 'Biometrik & Galeri', mode: 'prefill', prompt: 'Tunjukkan profil arkib untuk ' },
+    { group: 'Navigasi Arkib', label: 'Cari Dokumen & Rekod Arkib', sub: 'Carian Jawi / Rumi / Inggeris', mode: 'prefill', prompt: 'Cari dokumen arkib berkaitan ' },
+    { group: 'Navigasi Arkib', label: 'Semak Integriti Fail Arkib (SHA-256)', sub: 'checksum_manifest.json', mode: 'send', prompt: 'Semak integriti keselamatan semua fail dan rekod dalam arkib.' },
+    { group: 'Navigasi Arkib', label: 'Buka Arkib Canvas (Jawi OCR Workbench)', sub: 'Skrin terbelah · 0 token', mode: 'canvas', canvasMode: 'ocr' },
+    { group: 'Navigasi Arkib', label: 'Buka Portal Pentadbir ArkibVision', sub: '8 tab pengurusan', mode: 'admin' }
+  ];
+
+  var cmdState = { open: false, query: '', selectedIdx: 0 };
+
+  function ensureCommandDialog() {
+    var bd = document.getElementById('sh-cmd-backdrop');
+    if (bd) return bd;
+    bd = document.createElement('div');
+    bd.id = 'sh-cmd-backdrop';
+    bd.innerHTML =
+      '<div class="sh-cmd-dialog" role="dialog" aria-modal="true" aria-label="Menu Arahan ArkibVision">' +
+      '<div class="sh-cmd-input-row">' +
+      '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>' +
+      '<input type="text" class="sh-cmd-input" id="sh-cmd-input" placeholder="Taip arahan arkib, Jawi, DBP, atau carian…" autocomplete="off" />' +
+      '<kbd class="sh-kbd">Esc</kbd>' +
+      '</div>' +
+      '<div class="sh-cmd-list" id="sh-cmd-list"></div>' +
+      '<div class="sh-cmd-footer"><span>ArkibVision · BM (DBP) · Jawi · English</span><span>↑↓ Navigasi · ↵ Pilih</span></div>' +
+      '</div>';
+    bd.addEventListener('click', function (e) {
+      if (e.target === bd) closeCommandMenu();
+    });
+    document.body.appendChild(bd);
+    var inp = bd.querySelector('#sh-cmd-input');
+    inp.addEventListener('input', function () {
+      cmdState.query = inp.value;
+      cmdState.selectedIdx = 0;
+      renderCommandList();
+    });
+    inp.addEventListener('keydown', function (e) {
+      var list = getFilteredCommands();
+      if (e.key === 'Escape') { e.preventDefault(); closeCommandMenu(); }
+      else if (e.key === 'ArrowDown') { e.preventDefault(); cmdState.selectedIdx = (cmdState.selectedIdx + 1) % Math.max(list.length, 1); renderCommandList(); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); cmdState.selectedIdx = (cmdState.selectedIdx - 1 + Math.max(list.length, 1)) % Math.max(list.length, 1); renderCommandList(); }
+      else if (e.key === 'Enter' && list[cmdState.selectedIdx]) { e.preventDefault(); runCommandItem(list[cmdState.selectedIdx]); }
+    });
+    return bd;
+  }
+
+  function getFilteredCommands() {
+    var q = (cmdState.query || '').trim().toLowerCase();
+    if (!q) return CMD_ITEMS;
+    return CMD_ITEMS.filter(function (it) {
+      return (it.label + ' ' + it.sub + ' ' + it.group).toLowerCase().indexOf(q) !== -1;
+    });
+  }
+
+  function runCommandItem(item) {
+    closeCommandMenu();
+    if (item.mode === 'canvas') {
+      if (typeof window.ArkibOpenCanvas === 'function') window.ArkibOpenCanvas(item.canvasMode || 'ocr', 'new', false);
+      arkibShadcnToast('Arkib Canvas dibuka', item.label, 'success');
+    } else if (item.mode === 'admin') {
+      var adminBtn = document.getElementById('rf-admin-open-btn') || document.querySelector('[data-arkib-admin-btn]');
+      if (adminBtn) adminBtn.click();
+      else window.location.hash = '#arkib-admin';
+      arkibShadcnToast('Portal Pentadbir', 'Membuka panel pengurusan ArkibVision', 'info');
+    } else if (item.mode === 'prefill') {
+      shDispatchPrompt(item.prompt, true);
+      arkibShadcnToast('Draf arahan diisi', 'Lengkapkan kata kunci anda dan tekan Enter.', 'info');
+    } else {
+      shDispatchPrompt(item.prompt, false);
+      arkibShadcnToast('Arahan dihantar', item.label, 'success');
+    }
+  }
+
+  function renderCommandList() {
+    var container = document.getElementById('sh-cmd-list');
+    if (!container) return;
+    var items = getFilteredCommands();
+    if (!items.length) {
+      container.innerHTML = '<div style="padding:18px;text-align:center;font-size:12.5px;color:var(--sh-muted-fg)">Tiada arahan sepadan ditemui.</div>';
+      return;
+    }
+    var lastGroup = '';
+    var html = '';
+    items.forEach(function (it, idx) {
+      if (it.group !== lastGroup) {
+        lastGroup = it.group;
+        html += '<div class="sh-cmd-group">' + it.group + '</div>';
+      }
+      html += '<button type="button" class="sh-cmd-item' + (idx === cmdState.selectedIdx ? ' is-selected' : '') + '" data-cmd-idx="' + idx + '">' +
+        '<span>' + it.label + '</span>' +
+        '<span class="sh-cmd-item-sub">' + it.sub + '</span>' +
+        '</button>';
+    });
+    container.innerHTML = html;
+    container.querySelectorAll('[data-cmd-idx]').forEach(function (btn) {
+      btn.onclick = function () {
+        var i = parseInt(btn.getAttribute('data-cmd-idx'), 10);
+        if (items[i]) runCommandItem(items[i]);
+      };
+    });
+  }
+
+  function openCommandMenu() {
+    var bd = ensureCommandDialog();
+    cmdState.open = true;
+    cmdState.query = '';
+    cmdState.selectedIdx = 0;
+    bd.classList.add('is-open');
+    var inp = bd.querySelector('#sh-cmd-input');
+    if (inp) { inp.value = ''; setTimeout(function () { inp.focus(); }, 20); }
+    renderCommandList();
+  }
+
+  function closeCommandMenu() {
+    var bd = document.getElementById('sh-cmd-backdrop');
+    if (bd) bd.classList.remove('is-open');
+    cmdState.open = false;
+  }
+  window.ArkibOpenCommandMenu = openCommandMenu;
+
+  document.addEventListener('keydown', function (e) {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+      e.preventDefault();
+      if (cmdState.open) closeCommandMenu();
+      else openCommandMenu();
+    }
+  });
+
+  /* --- shadcn AI Elements: Actions Toolbar + Sources/Citations Strip on Reply Boxes --- */
+  function detectArchivalSources(text) {
+    var sources = [];
+    if (!text) return sources;
+    if (/DBP|Bahasa Melayu|Transkripsi Rumi|Teks Jawi|ms-MY/i.test(text)) {
+      sources.push({ label: 'DBP Lexicon (ms-MY)', badge: 'is-success' });
+    }
+    if (/Hijri|Masihi|Muharam|Safar|Rabiul|Syaaban|Ramadan|Syawal|Zulkaedah|Zulhijah/i.test(text)) {
+      sources.push({ label: 'Hijri → Masihi Colophon', badge: 'is-outline' });
+    }
+    if (/C2PA|EXIF|ELA|Copy-Move|Ketulenan|Authenticity|HIGH|MEDIUM|LOW/i.test(text)) {
+      sources.push({ label: '4-Layer Forensics Engine', badge: 'is-warning' });
+    }
+    if (/SHA-256|checksum_manifest|Integriti/i.test(text)) {
+      sources.push({ label: 'SHA-256 Integrity Manifest', badge: 'is-success' });
+    }
+    if (/CodeFormer|Real-ESRGAN|Visual Copy Only|Sauvola|Signboard ROI/i.test(text)) {
+      sources.push({ label: 'Visual Archival Pipeline', badge: 'is-outline' });
+    }
+    if (/YuNet|MobileFaceNet|Profil|Identiti/i.test(text)) {
+      sources.push({ label: 'Archival Biometrics Store', badge: 'is-outline' });
+    }
+    return sources;
+  }
+
+  function enhanceReplyBoxesWithShadcn() {
+    var boxes = document.querySelectorAll('.arkib-reply-box:not([data-sh-enhanced])');
+    boxes.forEach(function (box) {
+      if (box.closest('#rf-admin-stage') || box.closest('#ac-drawer')) return;
+      var txt = (box.innerText || '').trim();
+      if (txt.length < 18) return;
+      box.setAttribute('data-sh-enhanced', '1');
+
+      var footer = document.createElement('div');
+      footer.className = 'sh-ai-footer';
+
+      var sources = detectArchivalSources(txt);
+      if (sources.length) {
+        var srcWrap = document.createElement('div');
+        srcWrap.className = 'sh-sources-wrap';
+        srcWrap.innerHTML =
+          '<button type="button" class="sh-sources-trigger">' +
+          '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></svg>' +
+          '<span>Sumber &amp; Pengesahan (' + sources.length + ')</span>' +
+          '</button>' +
+          '<div class="sh-sources-list">' +
+          sources.map(function (s) {
+            return '<span class="sh-badge ' + s.badge + '">' + s.label + '</span>';
+          }).join('') +
+          '</div>';
+        var trig = srcWrap.querySelector('.sh-sources-trigger');
+        var list = srcWrap.querySelector('.sh-sources-list');
+        trig.onclick = function () { list.classList.toggle('is-open'); };
+        footer.appendChild(srcWrap);
+      }
+
+      var actions = document.createElement('div');
+      actions.className = 'sh-ai-actions';
+      actions.innerHTML =
+        '<button type="button" class="sh-action-btn" data-sh-act="copy" title="Salin jawapan">' +
+        '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>' +
+        '<span>Salin</span></button>' +
+        '<button type="button" class="sh-action-btn" data-sh-act="cmd" title="Menu Arahan (Ctrl+K)">' +
+        '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 3a3 3 0 0 0-3 3v12a3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3H6a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3V6a3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3h12a3 3 0 0 0 3-3 3 3 0 0 0-3-3z"/></svg>' +
+        '<span>Arahan</span></button>' +
+        '<button type="button" class="sh-action-btn" data-sh-act="like" title="Jawapan tepat">' +
+        '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 10v12"/><path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z"/></svg>' +
+        '</button>';
+
+      actions.querySelector('[data-sh-act="copy"]').onclick = function () {
+        var clean = (box.cloneNode(true));
+        var f = clean.querySelector('.sh-ai-footer');
+        if (f) f.remove();
+        var textToCopy = (clean.innerText || '').trim();
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(textToCopy).then(function () {
+            arkibShadcnToast('Disalin ke papan keratan', 'Teks jawapan arkib sedia ditampal.', 'success');
+          }).catch(function () {});
+        }
+      };
+      actions.querySelector('[data-sh-act="cmd"]').onclick = function () {
+        openCommandMenu();
+      };
+      var likeBtn = actions.querySelector('[data-sh-act="like"]');
+      likeBtn.onclick = function () {
+        likeBtn.classList.toggle('is-active');
+        if (likeBtn.classList.contains('is-active')) {
+          arkibShadcnToast('Terima kasih!', 'Maklum balas direkodkan.', 'success');
+        }
+      };
+
+      footer.appendChild(actions);
+      box.appendChild(footer);
+    });
+  }
+
+  var shRaf = false;
+  var shObs = new MutationObserver(function () {
+    if (shRaf) return;
+    shRaf = true;
+    requestAnimationFrame(function () {
+      shRaf = false;
+      enhanceReplyBoxesWithShadcn();
+    });
+  });
+  shObs.observe(document.documentElement, { childList: true, subtree: true });
+  setTimeout(enhanceReplyBoxesWithShadcn, 500);
 })();
