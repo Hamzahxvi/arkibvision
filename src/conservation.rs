@@ -2262,56 +2262,125 @@ pub fn classify_image_domain(rgb: &RgbImage) -> ImageDomainReport {
 }
 
 /// Detects a high-chroma Malaysian signboard ROI (blue/green/dark sign panel) with +10% margin padding.
+/// Find the tightest dense connected cluster on a coarse grid mask (prevents scattered trees/sky
+/// from stretching the signboard bounding box to the full image).
+fn largest_dense_grid_box(mask: &[bool], gw: usize, gh: usize) -> Option<(usize, usize, usize, usize, usize)> {
+    let mut visited = vec![false; gw * gh];
+    let mut best: Option<(usize, usize, usize, usize, usize)> = None; // (area_hits, min_x, min_y, max_x, max_y)
+    let mut stack: Vec<(usize, usize)> = Vec::new();
+
+    for sy in 0..gh {
+        for sx in 0..gw {
+            let idx = sy * gw + sx;
+            if !mask[idx] || visited[idx] {
+                continue;
+            }
+            visited[idx] = true;
+            stack.push((sx, sy));
+            let mut min_x = sx;
+            let mut min_y = sy;
+            let mut max_x = sx;
+            let mut max_y = sy;
+            let mut count = 0usize;
+
+            while let Some((cx, cy)) = stack.pop() {
+                count += 1;
+                if cx < min_x { min_x = cx; }
+                if cy < min_y { min_y = cy; }
+                if cx > max_x { max_x = cx; }
+                if cy > max_y { max_y = cy; }
+                for (dx, dy) in [(-1isize, 0), (1, 0), (0, -1), (0, 1)] {
+                    let nx = cx as isize + dx;
+                    let ny = cy as isize + dy;
+                    if nx >= 0 && ny >= 0 && (nx as usize) < gw && (ny as usize) < gh {
+                        let nidx = (ny as usize) * gw + (nx as usize);
+                        if mask[nidx] && !visited[nidx] {
+                            visited[nidx] = true;
+                            stack.push((nx as usize, ny as usize));
+                        }
+                    }
+                }
+            }
+
+            let bw = max_x - min_x + 1;
+            let bh = max_y - min_y + 1;
+            let fill = count as f64 / (bw * bh).max(1) as f64;
+            // Signboards are compact, dense rectangles (fill >= 0.25, at least 4x2 grid cells)
+            if bw >= 4 && bh >= 2 && fill >= 0.25 {
+                if best.is_none_or(|b| count > b.0) {
+                    best = Some((count, min_x, min_y, max_x, max_y));
+                }
+            }
+        }
+    }
+    best
+}
+
 pub fn detect_signboard_roi(rgb: &RgbImage) -> Option<(u32, u32, u32, u32)> {
     let (w, h) = rgb.dimensions();
     if w < 32 || h < 32 {
         return None;
     }
-    let step = (w.max(h) / 240).max(1);
-    let mut min_x = w;
-    let mut min_y = h;
-    let mut max_x = 0u32;
-    let mut max_y = 0u32;
-    let mut hits = 0u64;
+    let step = (w.max(h) / 160).max(1);
+    let gw = ((w + step - 1) / step) as usize;
+    let gh = ((h + step - 1) / step) as usize;
+    let mut blue_mask = vec![false; gw * gh];
+    let mut green_mask = vec![false; gw * gh];
 
-    let mut y = 0u32;
-    while y < h {
-        let mut x = 0u32;
-        while x < w {
+    for gy in 0..gh {
+        let y = ((gy as u32) * step).min(h - 1);
+        for gx in 0..gw {
+            let x = ((gx as u32) * step).min(w - 1);
             let [r, g, b] = rgb.get_pixel(x, y).0;
-            // Malaysian road/public signage: deep blue (b > r+25 && b > g+12) or highway green (g > r+20 && g > b+15 && g < 165)
-            let is_sign_blue = b > r.saturating_add(25) && b > g.saturating_add(12) && b > 70;
-            let is_sign_green =
-                g > r.saturating_add(22) && g > b.saturating_add(15) && g > 55 && g < 150 && r < 95;
-            if is_sign_blue || is_sign_green {
-                hits += 1;
-                if x < min_x {
-                    min_x = x;
-                }
-                if y < min_y {
-                    min_y = y;
-                }
-                if x > max_x {
-                    max_x = x;
-                }
-                if y > max_y {
-                    max_y = y;
-                }
-            }
-            x += step;
+            // Malaysian blue road sign (deep/muted royal blue, excluding bright white sky)
+            let is_sign_blue =
+                b > r.saturating_add(22) && b > g.saturating_add(10) && b > 65 && r < 145;
+            // Malaysian highway green sign (emerald/teal green: b >= r - 12 excludes yellow-green trees/grass!)
+            let is_sign_green = g > r.saturating_add(22)
+                && g > b.saturating_add(12)
+                && g > 55
+                && g < 150
+                && r < 85
+                && b.saturating_add(12) >= r;
+            let idx = gy * gw + gx;
+            blue_mask[idx] = is_sign_blue;
+            green_mask[idx] = is_sign_green;
         }
-        y += step;
     }
 
-    let sampled = ((w / step).max(1) as u64) * ((h / step).max(1) as u64);
-    let ratio = hits as f64 / sampled.max(1) as f64;
-    if ratio < 0.015 || max_x <= min_x + 16 || max_y <= min_y + 12 {
+    // Prefer largest dense blue signboard cluster; fall back to emerald highway-green cluster
+    let best = match (
+        largest_dense_grid_box(&blue_mask, gw, gh),
+        largest_dense_grid_box(&green_mask, gw, gh),
+    ) {
+        (Some(b), Some(g)) => {
+            if b.0 * 2 >= g.0 {
+                Some(b)
+            } else {
+                Some(g)
+            }
+        }
+        (Some(b), None) => Some(b),
+        (None, Some(g)) => Some(g),
+        (None, None) => None,
+    }?;
+
+    let total_cells = (gw * gh).max(1) as f64;
+    if (best.0 as f64 / total_cells) < 0.012 {
+        return None;
+    }
+
+    let min_x = (best.1 as u32) * step;
+    let min_y = (best.2 as u32) * step;
+    let max_x = (((best.3 + 1) as u32) * step).min(w - 1);
+    let max_y = (((best.4 + 1) as u32) * step).min(h - 1);
+    if max_x <= min_x + 16 || max_y <= min_y + 12 {
         return None;
     }
     let bw = max_x - min_x;
     let bh = max_y - min_y;
-    let pad_x = (bw as f64 * 0.08).round() as u32;
-    let pad_y = (bh as f64 * 0.10).round() as u32;
+    let pad_x = (bw as f64 * 0.06).round() as u32;
+    let pad_y = (bh as f64 * 0.08).round() as u32;
     let x0 = min_x.saturating_sub(pad_x);
     let y0 = min_y.saturating_sub(pad_y);
     let x1 = (max_x + pad_x).min(w - 1);

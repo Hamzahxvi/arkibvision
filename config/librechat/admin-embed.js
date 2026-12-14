@@ -7471,6 +7471,47 @@
     }
 
     if (primary === 'arkib_enhance_image') {
+      var isSceneOrSign = /scene photo|signboard|papan tanda|original preserved|jalan |poskod/i.test(replyText || '');
+      if (isSceneOrSign) {
+        return {
+          surfaceId: 'scene-enhance-followup',
+          breadcrumb: ['Arkib', 'Gambar Luar / Papan Tanda', 'Langkah Seterusnya'],
+          title: 'Pilih Tindakan Seterusnya',
+          subtitle: 'Gambar luar & papan tanda dikesan — pilih tindakan susulan yang sesuai:',
+          badge: 'Pilihan Tunggal',
+          choicePicker: {
+            selectionMode: 'single',
+            defaultValue: 'ocr_sign',
+            options: [
+              {
+                id: 'ocr_sign',
+                label: 'Baca Teks Papan Tanda (Jawi & Rumi)',
+                description: 'Ekstrak dan sahkan tulisan Jawi serta Rumi DBP daripada papan tanda yang dipotong',
+                prompt: 'Baca dan transkripsikan semua tulisan Jawi dan Rumi pada papan tanda dalam gambar ini mengikut ejaan DBP.'
+              },
+              {
+                id: 'identify_scene',
+                label: 'Cam Individu / Objek dalam Gambar',
+                description: 'Kenal pasti individu atau objek dalam gambar daripada pangkalan data arkib',
+                prompt: 'Kenal pasti individu atau objek yang kelihatan dalam gambar ini.'
+              },
+              {
+                id: 'face_upscale',
+                label: 'Tajamkan Gambar & Pulihara Wajah (AI 2×)',
+                description: 'Tingkatkan kejelasan gambar dan wajah secara semula jadi tanpa merosakkan warna asal',
+                prompt: 'Pulihkan kejelasan wajah dan tajamkan gambar ini menggunakan AI 2x secara semula jadi.'
+              },
+              {
+                id: 'authenticity',
+                label: 'Semak Ketulenan & Tanda AI',
+                description: 'Jalankan semakan forensik ketulenan, metadata, dan pengesanan manipulasi AI',
+                prompt: 'Semak ketulenan gambar ini dan kesan sebarang tanda suntingan atau janaan AI.'
+              }
+            ]
+          },
+          primaryButton: 'Jalankan Tindakan'
+        };
+      }
       return {
         surfaceId: 'enhance-followup',
         breadcrumb: ['Archive', 'Image Restoration', 'Select Technique'],
