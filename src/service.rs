@@ -1621,6 +1621,12 @@ impl ArkibService {
                     let sep = if full_items.iter().all(|s| !s.contains(' ')) { ", " } else { " " };
                     md.push_str(&format!("\n**Bacaan Penuh (Rumi DBP):**\n> {}", full_items.join(sep)));
                     obj.insert("formatted_markdown_table".to_string(), Value::String(md));
+                    obj.insert(
+                        "display_instruction".to_string(),
+                        Value::String(
+                            "STRICT: Output `formatted_markdown_table` VERBATIM followed by `canvas_markdown_link` ONLY. NEVER invent phonetic guesses (e.g. qiyeqqn/kiakn), NEVER add Arabic harakat/baris marks, and NEVER write extra prose commentary.".to_string(),
+                        ),
+                    );
                 }
             }
             let mut sess = Map::new();

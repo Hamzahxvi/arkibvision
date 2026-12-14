@@ -1935,6 +1935,14 @@ mod tests {
         assert_eq!(rumi, "dapur periuk pinggan mangkuk sudu");
         assert_eq!(out["rerun_with_kraken"], true);
 
+        // 2b. Variant with Arabic harakat and Qaf-Ain-Qaf-Nun ("قِيعَقن") must also decode cleanly to pinggan
+        let harakat_ocr = "داڤور ڤریوق قِيعَقن مڤکوق سودو";
+        let out_h = decode_jawi_text(harakat_ocr.to_string()).unwrap();
+        assert_eq!(
+            out_h["standard_malay_rumi_text"].as_str().unwrap_or(""),
+            "dapur periuk pinggan mangkuk sudu"
+        );
+
         // 3. Truly unknown gibberish word NOT in dbp_jawi_rumi.tsv -> MUST set needs_review=true and output Unknown placeholder
         let gib = decode_jawi_text("قظضثغ".to_string()).unwrap();
         assert_eq!(gib["needs_review"], true);

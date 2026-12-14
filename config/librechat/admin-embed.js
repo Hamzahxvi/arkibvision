@@ -10508,7 +10508,7 @@
 
   function enhanceReplyBoxesWithShadcn() {
     // Continuously strip Arabic harakat/baris marks even as tokens stream in live chat
-    document.querySelectorAll('.arkib-reply-box, .markdown, [data-testid*="message"]').forEach(function (el) {
+    document.querySelectorAll('main p, main li, main td, main th, main blockquote, .arkib-reply-box, .markdown, [data-testid*="message"]').forEach(function (el) {
       if (el.closest('#rf-admin-stage') || el.closest('#ac-drawer')) return;
       stripArabicHarakatInElement(el);
     });
