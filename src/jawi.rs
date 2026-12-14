@@ -746,13 +746,21 @@ fn lookup_jawi_morphological(key: &str, lex: &JawiFstLexicon) -> Option<String> 
     const PREFIXES: &[(&str, &str)] = &[
         ("بر", "ber"),
         ("تر", "ter"),
+        ("ڤر", "per"),
+        ("فر", "per"),
         ("مڠ", "meng"),
+        ("مغ", "meng"),
         ("مم", "mem"),
         ("من", "men"),
         ("مڽ", "meny"),
+        ("مپ", "meny"),
+        ("م", "me"),
         ("ڤڠ", "peng"),
+        ("فڠ", "peng"),
         ("ڤم", "pem"),
+        ("فم", "pem"),
         ("ڤن", "pen"),
+        ("فن", "pen"),
         ("د", "di"),
         ("ك", "ke"),
         ("س", "se"),
@@ -763,6 +771,9 @@ fn lookup_jawi_morphological(key: &str, lex: &JawiFstLexicon) -> Option<String> 
         ("ڽ", "nya"),
         ("كن", "kan"),
         ("ان", "an"),
+        ("ن", "an"),
+        ("اءي", "i"),
+        ("ي", "i"),
     ];
 
     for &(j_pre, r_pre) in PREFIXES {
