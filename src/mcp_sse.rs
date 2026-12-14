@@ -308,10 +308,6 @@ async fn dispatch_tool(
                 }
                 "arkib_detect_faces" => Ok(svc.tool_detect_faces(&arg_str(&args, "image_path"))),
                 "arkib_decode_jawi" => Ok(svc.tool_decode_jawi(&arg_str(&args, "text"))),
-                "arkib_decode_ancient_script" => Ok(svc.tool_decode_ancient_script(
-                    &arg_str(&args, "text"),
-                    &arg_str(&args, "script"),
-                )),
                 "arkib_verify_integrity" => {
                     Ok(svc.tool_verify_integrity(arg_bool(&args, "update_manifest", true)))
                 }
@@ -534,18 +530,6 @@ pub fn tool_definitions() -> Vec<Value> {
                     }
                 }),
                 json!({
-                    "name": "arkib_decode_ancient_script",
-                    "description": "Transliterate Jawi/Pallava/Kawi/Rencong to Rumi.",
-                    "inputSchema": {
-                        "type": "object",
-                        "required": ["text"],
-                        "properties": {
-                            "text": { "type": "string" },
-                            "script": { "type": "string", "default": "auto" }
-                        }
-                    }
-                }),
-                json!({
                     "name": "arkib_choose_image_action",
                     "description": "Call this FIRST when user uploads an image with NO text/question so they can choose an action (saves tokens). Pass image_path=\"\".",
                     "inputSchema": { "type": "object", "properties": { "image_path": { "type": "string" } } }
@@ -654,9 +638,11 @@ mod tests {
     #[test]
     fn test_mcp_tool_catalog_and_host_guard() {
         let tools = tool_definitions();
-        assert_eq!(tools.len(), 22);
+        assert_eq!(tools.len(), 21);
         for t in &tools {
-            assert!(t["name"].as_str().unwrap_or("").starts_with("arkib_"));
+            let name = t["name"].as_str().unwrap_or("");
+            assert!(name.starts_with("arkib_"));
+            assert_ne!(name, "arkib_decode_ancient_script");
             assert_eq!(t["inputSchema"]["type"].as_str(), Some("object"));
         }
         assert!(is_allowed_host("localhost:8005"));

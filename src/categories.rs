@@ -51,7 +51,7 @@ fn default_categories() -> Vec<CategoryItem> {
             "manuskrip",
             "Manuskrip",
             "#8b5cf6",
-            "Historical Jawi, Kawi, Pallava, Rencong, and handwritten manuscripts",
+            "Historical Jawi, Bahasa Melayu, and English handwritten manuscripts",
         ),
         (
             "gambar",

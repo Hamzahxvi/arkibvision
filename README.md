@@ -1,6 +1,6 @@
 # ArkibVision Enterprise Archival Vision, Biometrics, Forensics & Governance Platform (Native Rust)
 
-An **air-gapped, 100% on-premise multimodal AI & archival governance platform** written in **Native Rust (`#![forbid(unsafe_code)]`)** that integrates **Biometric Face Recognition**, **Privacy-Aware Identity & Visual Photo Retrieval**, **Historical Script OCR (Jawi, Pallava, Kawi, Rencong) + FST DBP Lexicon & Hijri→Masihi Colophon Parsing**, **4-Layer Deep Authenticity & AI Watermark Forensics**, **Archival Conservation / Damage Healing & Enhancement**, **Split-Screen Arkib Canvas (Jawi OCR Workbench, Identity Enrollment, Interactive Before/After Comparison Studio)**, **Native Rust DOCX/PDF Export**, **Audit Rules Engine & Outlier Detection**, **Before/After Revision Tracking**, and **User Behavior & Hot-Topics SVG Analytics** natively inside **LibreChat** (`http://localhost:3080`) — powered by a single compiled **Rust Axum + Tokio MCP SSE & Headless JSON API Server** (`http://0.0.0.0:8005/sse`).
+An **air-gapped, 100% on-premise multimodal AI & archival governance platform** written in **Native Rust (`#![forbid(unsafe_code)]`)** that integrates **Biometric Face Recognition**, **Privacy-Aware Identity & Visual Photo Retrieval**, **Jawi, Bahasa Melayu (DBP), & English OCR/HTR + FST DBP Lexicon & Hijri→Masihi Colophon Parsing**, **4-Layer Deep Authenticity & AI Watermark Forensics**, **Archival Conservation / Damage Healing & Enhancement**, **Split-Screen Arkib Canvas (Jawi OCR Workbench, Identity Enrollment, Interactive Before/After Comparison Studio)**, **Native Rust DOCX/PDF Export**, **Audit Rules Engine & Outlier Detection**, **Before/After Revision Tracking**, and **User Behavior & Hot-Topics SVG Analytics** natively inside **LibreChat** (`http://localhost:3080`) — powered by a single compiled **Rust Axum + Tokio MCP SSE & Headless JSON API Server** (`http://0.0.0.0:8005/sse`).
 
 ![ArkibVision Pipeline Architecture Diagram](reports/arkibvision_architecture.jpg)
 
@@ -33,7 +33,7 @@ An **air-gapped, 100% on-premise multimodal AI & archival governance platform** 
 - **Historical Malay & Ancient Script OCR + Build-Time FST DBP Lexicon**:
   - **Adaptive 3–4 Line Chunker** (`arkib_ocr_document`): Detects red-ink rubrication (*dakwat merah*), applies $O(1)$ integral-image Sauvola adaptive thresholding blended 70/30, and slices dense manuscripts cleanly into 1024px-capped strips.
   - **Deterministic Modern + Classical Jawi Decoder** (`arkib_decode_jawi`): Unicode NFKC + Presentation Forms-A/B normalization, zero-copy build-time compiled `fst::Map` DBP lexicon (`build.rs` + `data/lexicon/dbp_jawi_rumi.tsv`), 3-dot Jawi restoration (`چ ڠ ڤ ݢ ڽ ۏ`), and deterministic **Hijri → Masihi colophon date conversion**.
-  - **Ancient Scripts** (`arkib_decode_ancient_script`): Auto-detects and transliterates **Jawi**, **Pallava**, **Kawi** (`U+11F00–U+11F5F`), and **Rencong / Surat Ulu** (`U+A930–U+A95F`).
+  - **DBP Malay Translation & Anti-Indonesian Gate** (`arkib_translate_dbp`): Enforces Standard Bahasa Melayu Malaysia (`ms-MY`, DBP lexicon) and prevents Indonesian language leakage.
 - **Native Rust Archival Export (`DOCX` & `PDF`)**: Exports verified Jawi + Rumi documents (with native Word `<w:bidi/><w:rtl/>` RTL Jawi paragraphs and multi-page A4 `lopdf` PDFs) and formal **Audit Inspection Reports** directly from the Admin Portal and Arkib Canvas.
 - **AI Upload Auto-Fill, Maintainable Categories & Click Preference Learning**:
   - Upload any image, PDF, DOCX, or text file to auto-suggest **Category**, **Subject / Title**, **Year**, **Source**, **Script**, and **Summary** (`POST /admin/api/analyze-upload`).
@@ -81,7 +81,7 @@ flowchart TD
 | [src/jawi.rs](src/jawi.rs) | Zero-`unsafe` Modern + Classical Jawi decoder: NFKC + Lam-Alif/Kaf/Yeh/Ga Unicode normalization, dotless *rasm* skeleton dropped-dot (*titik*) repair, FST DBP lexicon lookup, morphology, and Hijri→Masihi colophon converter. |
 | [src/ocr_pipeline.rs](src/ocr_pipeline.rs) | Strict **OCR (`PyMuPDF` + `ImageMagick` + `PaddleOCR`)** & **HTR (`ImageMagick` + `Kraken`)** multi-track pipeline: Native Rust layout analyzer (`matan`, `marginalia`, `colophon`, `table`, `stamp_or_seal`), Track A/B/C script router, 48/64 px curved-baseline line dewarper, and additive `< 0.75` `Jawi-OCR-Qwen-v2` fallback gate. |
 | [src/translate.rs](src/translate.rs) | 4-Step Regionalized `ms-MY` (DBP) translation engine: deterministic archival glossary lock, `TranslateGemma` / VLM translation, Indonesian leakage detection gate (lexicon + optional FastText `lid.176.bin`), and Tier A/B automated rewrite (also wired into Jawi decoding). |
-| [src/ancient_scripts.rs](src/ancient_scripts.rs) | Auto-detects & transliterates **Jawi**, **Pallava**, **Kawi** (`U+11F00–U+11F5F`), and **Rencong / Surat Ulu** (`U+A930–U+A95F`) with Old Malay / Srivijaya archival glossary notes. |
+| [src/translate.rs](src/translate.rs) | 4-step Bahasa Melayu Malaysia (`ms-MY`, DBP) translation with Indonesian leakage gate & glossary enforcement. |
 | [src/export.rs](src/export.rs) | 100% Native Rust OOXML **DOCX** (`zip` + native `<w:bidi/><w:rtl/>` Jawi + Rumi) and multi-page A4 **PDF** (`lopdf`) generator for archival documents and audit reports. |
 | [src/forensics.rs](src/forensics.rs) | Single-read/single-decode 4-layer authenticity engine (C2PA/JUMBF, IPTC, XMP, PNG chunks, raw JPEG segments, 8×8 ELA/noise/blockiness/LSB, Vision-AI fusion), duplicate guard, and SHA-256 manifest audit. |
 | [src/conservation.rs](src/conservation.rs) | Native Rust quality scoring, 4-class damage classifier (`tear`, `faded`, `mold`, `aging`), **3-Stage Smart-Routed Photo Restoration** (`Restormer ONNX -> Real-ESRGAN 2x/4x/Anime -> Archival Contrast`), and **5-Step Jawi Manuscript Enhancement** (Deskew, Illumination Flattening, Red-Ink Split, Bilateral/NAFNet, Dual Visual + Titik-Safe Sauvola Output). |
@@ -229,7 +229,7 @@ Exposed over standard MCP SSE (`http://host.docker.internal:8005/sse` and `/mess
 | | `arkib_search_documents` | Searches/lists managed archival **Document** folders by title, reference code, script, category, topic, or extracted text. |
 | **C. Historical Scripts, Vision & Forensics** | `arkib_ocr_document` | Rubrication + Sauvola adaptive 3–4 line OCR chunking (`/images/ocr-chunks/`) + clickable Jawi OCR Workbench card. |
 | | `arkib_decode_jawi` | Deterministic Modern & Classical Jawi-to-Rumi decoder (FST DBP lexicon + Hijri→Masihi colophon) + Canvas card. |
-| | `arkib_decode_ancient_script` | Auto-detects & transliterates **Jawi**, **Pallava**, **Kawi**, and **Rencong / Surat Ulu** with archival glossary notes. |
+| | `arkib_translate_dbp` | Translates English/Malay into official Standard Bahasa Melayu Malaysia (DBP `ms-MY`) while blocking Indonesian leakage. |
 | | `arkib_analyze_image` | Concurrent all-in-one check: EXIF/GPS/PNG metadata, **4-layer authenticity**, quality/damage, face count, and CLIP location match. |
 | | `arkib_detect_authenticity` | **4-layer forensic authenticity & AI watermark detector** (duplicates, C2PA/IPTC/JPEG/PNG, ELA/noise/LSB, Vision-AI fusion). |
 | | `arkib_summarize_document` | Multi-format (`TXT/MD/CSV/JSON/HTML/DOCX/PDF/Image`) archival summarization with Hijri/Masihi dates & deep authenticity. |
@@ -296,7 +296,7 @@ Open **LibreChat (`http://localhost:3080`)** and click the **Admin Portal** shie
 │   ├── vector_store.rs             # Versioned zero-clone top-K SIMD cosine vector store
 │   ├── vision_ops.rs               # EXIF orientation, 16x16 aHash, rubrication, Sauvola, OCR chunker
 │   ├── jawi.rs                     # FST DBP lexicon Jawi-to-Rumi decoder & Hijri→Masihi colophon
-│   ├── ancient_scripts.rs          # Jawi, Pallava, Kawi & Rencong script decoder
+│   ├── translate.rs                # Standard Bahasa Melayu (DBP ms-MY) & Indonesian leakage gate
 │   ├── export.rs                   # Native Rust RTL DOCX & multi-page A4 PDF exporter
 │   ├── forensics.rs                # 4-layer authenticity, C2PA/IPTC/JPEG/ELA/LSB & SHA-256 manifest
 │   ├── conservation.rs             # Quality scoring, tear/faded/mold/aging lab & 5-mode enhancer

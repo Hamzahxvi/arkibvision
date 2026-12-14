@@ -105,11 +105,11 @@
   <!-- Engine 2: Historical Scripts & Export -->
   <rect x="284" y="414" width="242" height="194" rx="11" fill="#1e293b" stroke="#8b5cf6" stroke-width="1.2"/>
   <text x="298" y="438" fill="#a78bfa" font-size="12" font-weight="800">2. SCRIPTS OCR &amp; EXPORT</text>
-  <text x="298" y="460" fill="#f8fafc" font-size="11.5" font-weight="600">jawi.rs · ancient_scripts · export</text>
+  <text x="298" y="460" fill="#f8fafc" font-size="11.5" font-weight="600">jawi.rs · translate.rs · export</text>
   <text x="298" y="482" fill="#cbd5e1" font-size="11">• Sauvola + Rubrication Chunker</text>
   <text x="298" y="500" fill="#cbd5e1" font-size="11">• Zero-Copy FST DBP Lexicon</text>
   <text x="298" y="518" fill="#cbd5e1" font-size="11">• Modern + Classical Jawi</text>
-  <text x="298" y="536" fill="#cbd5e1" font-size="11">• Pallava · Kawi · Rencong</text>
+  <text x="298" y="536" fill="#cbd5e1" font-size="11">• BM (DBP) · Jawi · English Only</text>
   <text x="298" y="554" fill="#cbd5e1" font-size="11">• Hijri → Masihi Colophon</text>
   <text x="298" y="572" fill="#cbd5e1" font-size="11">• Pure-Rust RTL DOCX &amp; A4 PDF</text>
   <text x="298" y="592" fill="#94a3b8" font-size="10.5">lopdf PDF + OOXML ZIP Parser</text>

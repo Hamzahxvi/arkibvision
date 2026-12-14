@@ -2728,7 +2728,7 @@
   function openDocumentModal(doc) {
     var wrap = document.createElement('div');
     wrap.className = 'rf-modal-backdrop';
-    var scripts = ['Jawi', 'Pallava', 'Kawi', 'Rencong', 'Rumi / Bahasa Melayu', 'English', 'Multilingual'];
+    var scripts = ['Jawi', 'Rumi / Bahasa Melayu', 'English', 'Multilingual (BM / Jawi / EN)'];
     var pendingInitialFile = null;
     var lastSuggestions = null;
 
@@ -6744,16 +6744,6 @@
       done: 'Document transcription and DBP-verified metadata ready',
       failed: 'Unable to read uploaded document'
     },
-    arkib_decode_ancient_script: {
-      breadcrumb: ['Archive', 'Manuscripts & OCR', 'Classical Script'],
-      steps: [
-        'Inspecting historical script characters',
-        'Identifying classical script family and era markers',
-        'Transcribing and translating into readable text'
-      ],
-      done: 'Ancient script analysis complete',
-      failed: 'Unable to decode classical script'
-    },
     arkib_search_documents: {
       breadcrumb: ['Archive', 'Documents', 'Catalog Search'],
       steps: [
@@ -7040,7 +7030,6 @@
     arkib_compare_before_after: { min: 5, max: 12, label: 'Comparing before and after…' },
     arkib_analyze_image: { min: 7, max: 16, label: 'Analyzing archival image…' },
     arkib_ocr_document: { min: 8, max: 18, label: 'Transcribing document scan…' },
-    arkib_decode_ancient_script: { min: 8, max: 18, label: 'Analyzing classical script…' },
     arkib_assess_conservation: { min: 7, max: 16, label: 'Assessing image condition…' },
     arkib_detect_authenticity: { min: 6, max: 14, label: 'Checking image authenticity…' },
     arkib_summarize_document: { min: 6, max: 14, label: 'Drafting archival summary…' },
@@ -7525,7 +7514,7 @@
       };
     }
 
-    if (primary === 'arkib_decode_jawi' || primary === 'arkib_ocr_document' || primary === 'arkib_decode_ancient_script') {
+    if (primary === 'arkib_decode_jawi' || primary === 'arkib_ocr_document') {
       var canvasSid = '';
       if (mdBody) {
         var cLink = mdBody.querySelector('a[href*="#arkib-canvas:ocr:"]');
@@ -8963,7 +8952,7 @@
     var hasMultiActionFold = !!(parentTurnEl && /Ran\s+\d+\s+actions.*arkib-tools/i.test(parentTurnEl.textContent || ''));
     var noProfileOrCompare = !mdBody || (!mdBody.querySelector('table') && !mdBody.querySelector('[data-a2ui-ba-grid]'));
     if (hasJawiChars || hasOcrCanvasLink ||
-        /(jawi|rumi|transkripsi|manuskrip|\bocr\b|aksara|pallava|kawi|rencong|kitab|baca tulisan)/i.test(combined) ||
+        /(jawi|rumi|transkripsi|manuskrip|\bocr\b|kitab|baca tulisan)/i.test(combined) ||
         (hasChatImage && hasMultiActionFold && noProfileOrCompare && txt.length >= 25)) {
       return buildA2UISpecForTools(['arkib_decode_jawi'], txt, mdBody);
     }
@@ -9120,7 +9109,6 @@
     arkib_enhance_image: ['Restoring archival image…', 'Restored archival image'],
     arkib_decode_jawi: ['Decoding Jawi manuscript…', 'Decoded Jawi manuscript'],
     arkib_ocr_document: ['Transcribing archival document…', 'Transcribed archival document'],
-    arkib_decode_ancient_script: ['Analyzing classical script…', 'Analyzed classical script'],
     arkib_identify_faces: ['Verifying face identity…', 'Verified face identity'],
     arkib_detect_faces: ['Detecting faces in photo…', 'Detected faces in photo'],
     arkib_search_identity: ['Retrieving identity profile…', 'Retrieved identity profile'],
@@ -9393,7 +9381,6 @@
     arkib_enhance_image: 'pemuliharaan dan penajaman imej',
     arkib_decode_jawi: 'transkripsi tulisan Jawi',
     arkib_ocr_document: 'pengimbasan teks dokumen (OCR)',
-    arkib_decode_ancient_script: 'analisis skrip klasik',
     arkib_assess_conservation: 'penilaian pemuliharaan imej',
     arkib_detect_authenticity: 'semakan ketulenan gambar',
     arkib_analyze_image: 'analisis imej arkib',

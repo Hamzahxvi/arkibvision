@@ -1,6 +1,5 @@
 #![forbid(unsafe_code)]
 
-use crate::ancient_scripts::decode_ancient_script;
 use crate::archives::{
     ensure_default_document_groups, ensure_default_location_groups, ensure_default_locations,
     ensure_default_people_groups, extract_document_structure, extract_text_from_file,
@@ -1588,10 +1587,6 @@ impl ArkibService {
             }
         }
         res
-    }
-
-    pub fn tool_decode_ancient_script(&self, text: &str, script_hint: &str) -> Value {
-        decode_ancient_script(text, script_hint)
     }
 
     /// Dedicated zero-temperature local Vision-AI forensic auditor.

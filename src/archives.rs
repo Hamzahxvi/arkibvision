@@ -3,7 +3,6 @@
 //! Managed Archival Folders (Locations & Documents) + Multi-Format Document Extraction
 //! & Automatic Archival Summarization (100% Pure Safe Rust).
 
-use crate::ancient_scripts::detect_script;
 use crate::biometrics::FaceEngine;
 use crate::config::{AppConfig, OLLAMA_UNIFORM_NUM_CTX, is_document_ext, is_image_ext};
 use crate::conservation::analyze_image_quality_and_conservation;
@@ -24,6 +23,56 @@ use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use uuid::Uuid;
+
+/// Detects supported ArkibVision scripts ONLY: Jawi, Rumi (Bahasa Melayu Malaysia), English, or Mixed.
+pub fn detect_supported_script(text: &str) -> &'static str {
+    let mut jawi = 0usize;
+    let mut latin = 0usize;
+    for ch in text.chars() {
+        let cp = ch as u32;
+        if (0x0600..=0x06FF).contains(&cp)
+            || (0x0750..=0x077F).contains(&cp)
+            || (0xFB50..=0xFDFF).contains(&cp)
+            || (0xFE70..=0xFEFF).contains(&cp)
+        {
+            jawi += 1;
+        } else if ch.is_ascii_alphabetic() {
+            latin += 1;
+        }
+    }
+    if jawi > 0 && latin > 8 {
+        "mixed"
+    } else if jawi > 0 {
+        "jawi"
+    } else if latin > 0 {
+        // Distinguish English vs Bahasa Melayu (Rumi) by common stopwords
+        let low = text.to_ascii_lowercase();
+        let bm_hits = [" yang ", " dan ", " untuk ", " kepada ", " daripada ", " negara ", " arkib ", " kerajaan "]
+            .iter()
+            .filter(|&&w| low.contains(w))
+            .count();
+        let en_hits = [" the ", " and ", " for ", " with ", " from ", " archive ", " government ", " document "]
+            .iter()
+            .filter(|&&w| low.contains(w))
+            .count();
+        if en_hits > bm_hits && en_hits >= 2 {
+            "english"
+        } else {
+            "rumi"
+        }
+    } else {
+        "rumi"
+    }
+}
+
+fn supported_script_display_name(code: &str) -> &'static str {
+    match code {
+        "jawi" => "Jawi (Tulisan Jawi — Bahasa Melayu)",
+        "english" => "English",
+        "mixed" => "Mixed (Jawi & Rumi / English)",
+        _ => "Rumi / Bahasa Melayu (DBP)",
+    }
+}
 
 // ─── Managed Location Folders (e.g. National Archives of Malaysia wings/rooms) ───
 
@@ -917,12 +966,12 @@ pub fn add_document_file(
         } else {
             format!("{existing_text}\n\n--- {final_name} ---\n{extracted}")
         };
-        let detected = detect_script(&combined);
+        let detected = detect_supported_script(&combined);
         patch.insert("extracted_text".to_string(), Value::String(combined));
-        if detected != crate::ancient_scripts::AncientScript::LatinOrUnknown {
+        if detected != "rumi" {
             patch.insert(
                 "script_type".to_string(),
-                Value::String(detected.display_name().to_string()),
+                Value::String(supported_script_display_name(detected).to_string()),
             );
         }
     }
@@ -1308,7 +1357,7 @@ pub fn extract_document_structure(text: &str) -> Value {
         .collect::<Vec<_>>()
         .join(" ");
 
-    let detected = detect_script(text);
+    let detected = detect_supported_script(text);
     let hijri_colophon_dates = extract_hijri_colophon_dates(text);
     let primary_hijri = hijri_colophon_dates
         .first()
@@ -1321,8 +1370,8 @@ pub fn extract_document_structure(text: &str) -> Value {
         .and_then(Value::as_str)
         .unwrap_or("");
     json!({
-        "detected_script": detected.as_str(),
-        "script_name": detected.display_name(),
+        "detected_script": detected,
+        "script_name": supported_script_display_name(detected),
         "word_count": text.split_whitespace().count(),
         "line_count": text.lines().filter(|l| !l.trim().is_empty()).count(),
         "character_count": text.chars().count(),
@@ -1707,7 +1756,7 @@ pub fn ensure_default_document_groups(cfg: &AppConfig) {
     let defaults = [
         (
             "Historical Manuscripts",
-            "Classical Malay, Jawi, Pallava, Kawi, and Rencong heritage manuscripts.",
+            "Classical Bahasa Melayu, Jawi, and English heritage manuscripts.",
         ),
         (
             "Official Records",
@@ -2353,7 +2402,7 @@ pub async fn analyze_file_for_suggestions(
     }
 
     let structured = extract_document_structure(&extracted_text);
-    let script_info = detect_script(&extracted_text);
+    let script_info = detect_supported_script(&extracted_text);
     let (det_cat, det_cat_reason) =
         guess_category_deterministic(filename, &extracted_text, is_img, &categories);
 
@@ -2414,7 +2463,7 @@ pub async fn analyze_file_for_suggestions(
         .to_string();
 
     let script_type = {
-        let det = script_info.as_str();
+        let det = script_info;
         let ai_s = ai_str("script_type");
         if !det.is_empty() && det != "unknown" {
             det.to_string()

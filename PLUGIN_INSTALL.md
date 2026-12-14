@@ -74,7 +74,7 @@ All **22 ArkibVision Image & Archival tools** will appear automatically under `a
 |---|---|
 | **Image Intent Router** | `arkib_choose_image_action` |
 | **Biometric Face ID & Directory** | `arkib_identify_faces`, `arkib_detect_faces`, `arkib_search_identity`, `arkib_list_identities` |
-| **Jawi, Ancient Scripts & OCR** | `arkib_ocr_document`, `arkib_decode_jawi`, `arkib_decode_ancient_script` |
+| **Jawi, Bahasa Melayu & English OCR** | `arkib_ocr_document`, `arkib_decode_jawi`, `arkib_translate_dbp` |
 | **Regionalized Translation (`ms-MY` DBP)** | `arkib_translate_dbp` |
 | **Forensics & Authenticity** | `arkib_detect_authenticity`, `arkib_verify_integrity`, `arkib_analyze_image` |
 | **Conservation & Image Restoration** | `arkib_assess_conservation`, `arkib_enhance_image`, `arkib_compare_before_after` |
