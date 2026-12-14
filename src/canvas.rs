@@ -148,6 +148,7 @@ pub fn canvas_router(state: AdminState) -> Router {
             "/canvas/api/compare-document/{slug}",
             get(canvas_compare_document),
         )
+        .route("/canvas/api/inspect-image", post(canvas_inspect_image))
         .layer(DefaultBodyLimit::max(24 * 1024 * 1024))
         .layer(middleware::from_fn(host_guard_middleware))
         .layer(middleware::from_fn_with_state(
@@ -1461,6 +1462,208 @@ async fn canvas_compare_document(
         )
             .into_response(),
     }
+}
+
+#[derive(Deserialize)]
+struct InspectImagePayload {
+    #[serde(default)]
+    image_data_url: String,
+}
+
+/// Fast context-aware image inspection for the shadcn Attachment + Questionnaire flow (~1–3s):
+/// 1. Runs YuNet face detection + Domain/Sharpness stats in Rust (<30 ms)
+/// 2. Runs a single-shot 384px vision caption via local Ollama (no 21-tool overhead) to describe
+///    the image and read any visible text
+/// 3. Returns ONLY logical, context-aware Questionnaire choices (e.g., never offers Jawi OCR or
+///    Face ID on a blurry cat photo!).
+async fn canvas_inspect_image(
+    State(state): State<AdminState>,
+    Json(payload): Json<InspectImagePayload>,
+) -> Response {
+    let raw_url = payload.image_data_url.trim();
+    let b64_clean = if let Some(idx) = raw_url.find("base64,") {
+        &raw_url[idx + 7..]
+    } else {
+        raw_url
+    };
+    let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(b64_clean) else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "status": "error", "reason": "Invalid base64 image data." })),
+        )
+            .into_response();
+    };
+    if bytes.is_empty() || bytes.len() > MAX_CANVAS_IMAGE_BYTES {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "status": "error", "reason": "Image payload empty or too large." })),
+        )
+            .into_response();
+    }
+
+    let tmp_path = std::env::temp_dir().join(format!("arkib_inspect_{}.jpg", Uuid::new_v4().simple()));
+    if fs::write(&tmp_path, &bytes).is_err() {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "status": "error", "reason": "Failed writing temp image." })),
+        )
+            .into_response();
+    }
+
+    // Step 1: Fast deterministic YuNet face count + domain/quality metrics (<30 ms)
+    let engine = state.engine.clone();
+    let tmp_clone = tmp_path.clone();
+    let (face_count, is_natural_scene, is_blurry, b64_small) = tokio::task::spawn_blocking(move || {
+        let faces = engine.detect_faces(&tmp_clone).map(|v| v.len()).unwrap_or(0);
+        let is_nat = crate::vision_ops::load_rgb_image(&tmp_clone)
+            .ok()
+            .map(|img| crate::conservation::classify_image_domain(&img.to_rgb8()).is_natural_scene)
+            .unwrap_or(true);
+        let blurry = crate::conservation::analyze_image_quality_and_conservation(&tmp_clone)
+            .ok()
+            .and_then(|v| v["image_quality"]["readability"]["sharpness_index"].as_f64())
+            .is_some_and(|s| s < 14.0);
+        let small = crate::vision_ops::encode_image_bytes_b64(&bytes, 384, 78)
+            .unwrap_or_else(|_| base64::engine::general_purpose::STANDARD.encode(&bytes));
+        (faces, is_nat, blurry, small)
+    })
+    .await
+    .unwrap_or((0, true, false, b64_clean.to_string()));
+    let _ = fs::remove_file(&tmp_path);
+
+    // Step 2: Fast single-shot local Ollama vision description (384px, no tool schemas)
+    let mut description = String::new();
+    let mut extracted_text = String::new();
+    let mut has_text = false;
+    let mut has_jawi = false;
+    let mut category = if face_count > 0 {
+        "portrait".to_string()
+    } else if !is_natural_scene {
+        "manuscript".to_string()
+    } else {
+        "photo".to_string()
+    };
+
+    let prompt = "Inspect this image briefly. Reply ONLY with JSON (no markdown): \
+{\"description\":\"1 short factual sentence in Bahasa Melayu Malaysia (DBP, NO Indonesian words like bisa/kantor/arsip/foto)\",\
+\"has_text\":false,\"has_jawi\":false,\"extracted_text\":\"short visible text if any else empty\",\
+\"category\":\"portrait|manuscript|signage|animal_or_object|scene\"}";
+
+    let body = json!({
+        "model": state.cfg.vision_model,
+        "stream": false,
+        "think": false,
+        "keep_alive": "30m",
+        "options": {
+            "num_ctx": crate::config::OLLAMA_UNIFORM_NUM_CTX,
+            "temperature": 0.1,
+            "num_predict": 110
+        },
+        "messages": [{
+            "role": "user",
+            "content": prompt,
+            "images": [b64_small]
+        }]
+    });
+
+    if let Ok(client) = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(std::time::Duration::from_secs(20))
+        .build()
+        && let Ok(resp) = client.post(&state.cfg.ollama_url).json(&body).send().await
+        && resp.status().is_success()
+        && let Ok(val) = resp.json::<Value>().await
+        && let Some(raw) = val["message"]["content"].as_str()
+    {
+        let clean = raw.rfind("</think>").map(|i| &raw[i + 8..]).unwrap_or(raw).trim();
+        if let (Some(s), Some(e)) = (clean.find('{'), clean.rfind('}'))
+            && let Ok(parsed) = serde_json::from_str::<Value>(&clean[s..=e])
+        {
+            if let Some(d) = parsed["description"].as_str() {
+                let (dbp_desc, _, _) = crate::translate::apply_dbp_lexical_gate(d.trim());
+                description = dbp_desc;
+            }
+            has_text = parsed["has_text"].as_bool().unwrap_or(false);
+            has_jawi = parsed["has_jawi"].as_bool().unwrap_or(false);
+            if let Some(t) = parsed["extracted_text"].as_str() {
+                extracted_text = t.trim().to_string();
+                if !extracted_text.is_empty() {
+                    has_text = true;
+                }
+            }
+            if let Some(c) = parsed["category"].as_str()
+                && !c.trim().is_empty()
+            {
+                category = c.trim().to_ascii_lowercase();
+            }
+        }
+    }
+
+    if description.is_empty() {
+        description = if face_count > 0 {
+            format!("Gambar potret dengan {face_count} wajah manusia dikesan.")
+        } else if !is_natural_scene {
+            "Imbasan dokumen atau manuskrip arkib dikesan.".to_string()
+        } else if is_blurry {
+            "Gambar dikesan agak kabur dan berpotensi untuk ditajamkan.".to_string()
+        } else {
+            "Gambar dimuat naik dan sedia untuk diproses.".to_string()
+        };
+    }
+
+    // Step 3: Build ONLY logical, context-aware Questionnaire choices
+    let suggested_actions: Vec<Value> = if has_jawi || category == "manuscript" || (!is_natural_scene && has_text) {
+        vec![
+            json!({ "key": "1", "label": "Baca & Transkripsi Jawi → Rumi (DBP)", "sub": "Ekstrak tulisan Jawi dan sahkan ejaan rasmi DBP", "prompt": "Baca dan transkripsikan tulisan Jawi/teks dalam dokumen ini ke Bahasa Melayu (DBP)." }),
+            json!({ "key": "2", "label": "Pulihara Manuskrip (Bacaan & OCR)", "sub": "Ratakan pencahayaan & buang kekuningan tanpa mengubah huruf", "prompt": "Enhance this Jawi manuscript for reading and OCR" }),
+            json!({ "key": "3", "label": "Ringkaskan / Terjemah (DBP)", "sub": "Jana ringkasan arkib atau terjemahan Bahasa Melayu rasmi", "prompt": "Ringkaskan kandungan dokumen ini dalam Bahasa Melayu Malaysia (DBP)." }),
+            json!({ "key": "4", "label": "Nilai Kerosakan & Ketulenan", "sub": "Semak tahap kerosakan kertas, pudar, atau kulat", "prompt": "Nilai tahap kerosakan, kualiti imej, dan ketulenan dokumen arkib ini." }),
+        ]
+    } else if has_text || category == "signage" {
+        vec![
+            json!({ "key": "1", "label": "Baca Teks / Papan Tanda (OCR)", "sub": "Ekstrak teks Jawi & Rumi yang kelihatan pada gambar", "prompt": "Baca semua teks Jawi dan Rumi yang terdapat dalam gambar ini." }),
+            json!({ "key": "2", "label": "Pulihara & Tajamkan Gambar", "sub": "Tingkatkan kejelasan gambar tanpa merosakkan warna asal", "prompt": "Pulihkan dan tajamkan gambar ini serta paparkan perbandingan sebelum dan selepas." }),
+            json!({ "key": "3", "label": "Semak Ketulenan Gambar", "sub": "Analisis metadata, tanda AI, atau suntingan", "prompt": "Semak ketulenan gambar ini dan analisis sebarang tanda suntingan atau AI." }),
+        ]
+    } else if face_count > 0 || category == "portrait" {
+        vec![
+            json!({ "key": "1", "label": "Cam Wajah & Profil Identiti", "sub": "Semak individu ini dalam direktori identiti arkib", "prompt": "Kenal pasti wajah dalam gambar yang dimuat naik dan paparkan profil arkib yang sepadan." }),
+            json!({ "key": "2", "label": "Pulihara Wajah Potret", "sub": "Baiki kekaburan wajah untuk salinan paparan visual", "prompt": "Pulihara wajah dalam gambar potret ini dengan mod face_restore." }),
+            json!({ "key": "3", "label": "Tingkatkan Resolusi Gambar (2×)", "sub": "Tajamkan keseluruhan gambar dan bandingkan sebelum & selepas", "prompt": "Tingkatkan resolusi dan kejelasan gambar ini (2×) serta paparkan perbandingan sebelum dan selepas." }),
+            json!({ "key": "4", "label": "Semak Ketulenan & Tanda AI", "sub": "Kesan sebarang manipulasi, deepfake, atau watermark AI", "prompt": "Semak ketulenan gambar ini dan analisis sebarang tanda suntingan atau AI." }),
+        ]
+    } else {
+        // Animal (e.g., cat), object, or general scene: NO Jawi OCR and NO Face ID!
+        let enhance_label = if is_blurry {
+            "Tajamkan & Pulihara Gambar Kabur (4×)"
+        } else {
+            "Tingkatkan Resolusi & Kejelasan Gambar (2×)"
+        };
+        let enhance_prompt = if is_blurry {
+            "Tajamkan dan tingkatkan resolusi gambar kabur ini (4×) serta paparkan perbandingan sebelum dan selepas."
+        } else {
+            "Pulihkan dan tingkatkan kualiti gambar ini (2×) serta paparkan perbandingan sebelum dan selepas."
+        };
+        vec![
+            json!({ "key": "1", "label": enhance_label, "sub": "Pulihkan kejelasan gambar dan tunjukkan perbandingan sebelum & selepas", "prompt": enhance_prompt }),
+            json!({ "key": "2", "label": "Semak Ketulenan & Tanda AI", "sub": "Analisis metadata, tanda janaan AI, atau suntingan imej", "prompt": "Semak ketulenan gambar ini dan analisis sebarang tanda suntingan atau AI." }),
+            json!({ "key": "3", "label": "Nilai Kualiti Imej", "sub": "Semak resolusi, pencahayaan, dan tahap kejelasan gambar", "prompt": "Nilai kualiti resolusi, pencahayaan, dan kejelasan gambar ini." }),
+        ]
+    };
+
+    Json(json!({
+        "status": "ok",
+        "description": description,
+        "extracted_text": extracted_text,
+        "has_text": has_text,
+        "has_jawi": has_jawi,
+        "face_count": face_count,
+        "is_blurry": is_blurry,
+        "is_natural_scene": is_natural_scene,
+        "category": category,
+        "suggested_actions": suggested_actions,
+    }))
+    .into_response()
 }
 
 #[cfg(test)]
