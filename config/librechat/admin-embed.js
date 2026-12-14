@@ -10701,15 +10701,23 @@
 
       footer.appendChild(actions);
       box.appendChild(footer);
+    });
 
-      // Smart Context-Aware shadcn Questionnaire below replies (matches ui.shadcn.com/docs/components/base/questionnaire)
-      var msgWrap = box.closest('[data-testid*="message"], .message-render, article, .group');
-      var isSceneSignEnhanced = /Isolated Signboard ROI|Scene Photo Preserved|Original Quality Preserved|papan tanda/i.test(txt) || !!box.querySelector('[data-a2ui-signboard-card="1"]');
+    // Smart Context-Aware shadcn Questionnaire (independent pass so async ROI/Metrics cards always trigger it!)
+    document.querySelectorAll('.arkib-reply-box, .agent-turn .markdown.prose.message-content').forEach(function (box) {
+      if (box.closest('#rf-admin-stage') || box.closest('#ac-drawer')) return;
+      if (box.classList.contains('result-streaming') || box.classList.contains('submitting')) return;
+      // Avoid duplicate if parent or child already has a questionnaire
+      var msgWrap = box.closest('[data-testid*="message"], .message-render, .agent-turn, article, .group') || box;
+      if (msgWrap.querySelector('.sh-q-inline')) return;
+      var txt = (box.innerText || '').trim();
+      if (txt.length < 18) return;
+      var isSceneSignEnhanced = /Isolated Signboard ROI|Scene Photo Preserved|Original Quality Preserved|Cropped Signboard ROI|papan tanda/i.test(txt) || !!box.querySelector('[data-a2ui-signboard-card="1"]');
       var isGeneralEnhanced = /Before\s*·\s*Original|After\s*·\s*Enhanced|Conservation & Integrity/i.test(txt) || !!box.querySelector('[data-a2ui-ba-grid="1"]');
       var isForensicReply = /Ketulenan|Authenticity|fraud_risk|Forensic/i.test(txt);
       var hasOcrText = /Teks Jawi|Transkripsi Rumi|OCR|transkripsi|manuskrip|papan tanda|teks yang dikesan/i.test(txt);
       var hasHumanOrObj = /kucing|haiwan|orang|individu|wajah|potret|lelaki|wanita|motosikal|bangunan|objek|cat|person|man|woman|portrait|building|animal|object/i.test(txt);
-      if (!isForensicReply && (isSceneSignEnhanced || isGeneralEnhanced || hasOcrText || hasHumanOrObj) && !box.querySelector('.sh-q-inline')) {
+      if (!isForensicReply && (isSceneSignEnhanced || isGeneralEnhanced || hasOcrText || hasHumanOrObj)) {
         var qChoices = [];
         if (isSceneSignEnhanced) {
           qChoices = [
