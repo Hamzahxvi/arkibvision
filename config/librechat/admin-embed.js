@@ -10764,6 +10764,78 @@
 
       footer.appendChild(actions);
       box.appendChild(footer);
+
+      // Smart Context-Aware shadcn Questionnaire below image replies (after AI reads/describes the image)
+      var msgWrap = box.closest('[data-testid*="message"], .message-render, article, .group');
+      var hasOcrText = /Teks Jawi|Transkripsi Rumi|OCR|transkripsi|manuskrip|papan tanda|teks yang dikesan/i.test(txt);
+      var hasHumanOrObj = /kucing|haiwan|orang|individu|wajah|potret|lelaki|wanita|motosikal|bangunan|objek|cat|person|man|woman|portrait|building|animal|object/i.test(txt);
+      var alreadyEnhancedOrForensic = /Before\s*·\s*Original|After\s*·\s*Enhanced|Ketulenan|Authenticity|fraud_risk|Kerosakan|Conservation/i.test(txt);
+      if (!alreadyEnhancedOrForensic && (hasOcrText || hasHumanOrObj) && !box.querySelector('.sh-q-inline')) {
+        var qChoices = [];
+        if (hasOcrText && hasHumanOrObj) {
+          // Both text + human/object -> suggest ALL
+          qChoices = [
+            { key: '1', label: 'Cam Individu / Objek dalam Arkib', sub: 'Kenal pasti individu atau objek daripada direktori arkib', prompt: 'Kenal pasti individu atau objek dalam gambar ini daripada direktori arkib.' },
+            { key: '2', label: 'Pulihara Imej Teks / Wajah / Objek', sub: 'Tingkatkan kejelasan gambar dan bandingkan sebelum & selepas', prompt: 'Pulihkan dan tingkatkan kualiti gambar ini serta paparkan perbandingan sebelum dan selepas.' },
+            { key: '3', label: 'Semak Ketulenan & Tanda AI', sub: 'Kesan sebarang manipulasi, suntingan, atau janaan AI', prompt: 'Semak ketulenan gambar ini dan analisis sebarang tanda suntingan atau AI.' },
+            { key: '4', label: 'Nilai Kualiti & Kerosakan Imej', sub: 'Semak resolusi, pencahayaan, dan tahap kerosakan imej', prompt: 'Nilai kualiti resolusi, pencahayaan, dan tahap kerosakan gambar ini.' }
+          ];
+        } else if (hasOcrText) {
+          // Text-only image (OCR/HTR already done) -> enhance text image, check originality/AI, image quality
+          qChoices = [
+            { key: '1', label: 'Pulihara Imej Teks / Manuskrip', sub: 'Ratakan pencahayaan & tajamkan tulisan untuk bacaan dan OCR', prompt: 'Enhance this Jawi manuscript for reading and OCR' },
+            { key: '2', label: 'Semak Ketulenan & Tanda AI', sub: 'Semak ketulenan dokumen, metadata, atau sebarang suntingan AI', prompt: 'Semak ketulenan dokumen/gambar ini dan analisis sebarang tanda suntingan atau AI.' },
+            { key: '3', label: 'Nilai Kualiti & Kerosakan Imej', sub: 'Nilai tahap pudar, koyak, kulat, penuaan, dan cadangan pemuliharaan', prompt: 'Nilai tahap kerosakan, kualiti imej, dan cadangan pemuliharaan bagi dokumen ini.' }
+          ];
+        } else {
+          // Human or object only -> identify person/object, enhance face/object, check originality/AI, image quality
+          qChoices = [
+            { key: '1', label: 'Cam Individu / Objek', sub: 'Kenal pasti individu atau objek dalam pangkalan data arkib', prompt: 'Kenal pasti wajah individu atau objek dalam gambar ini daripada direktori arkib.' },
+            { key: '2', label: 'Pulihara Wajah / Tajamkan Gambar', sub: 'Pulihkan kejelasan wajah atau objek dan bandingkan sebelum & selepas', prompt: 'Pulihkan dan tajamkan gambar ini serta paparkan perbandingan sebelum dan selepas.' },
+            { key: '3', label: 'Semak Ketulenan & Tanda AI', sub: 'Analisis ketulenan gambar, metadata, atau tanda janaan AI', prompt: 'Semak ketulenan gambar ini dan analisis sebarang tanda suntingan atau AI.' },
+            { key: '4', label: 'Nilai Kualiti Imej', sub: 'Semak resolusi, pencahayaan, dan tahap kejelasan gambar', prompt: 'Nilai kualiti resolusi, pencahayaan, dan kejelasan gambar ini.' }
+          ];
+        }
+        var qBox = document.createElement('div');
+        qBox.className = 'sh-q-root sh-q-inline';
+        qBox.style.cssText = 'margin:10px 0 0 0;padding:12px 14px;box-shadow:none;';
+        var sel = 0;
+        qBox.innerHTML =
+          '<div class="sh-q-header">' +
+          '<div><h4 class="sh-q-title">Langkah Seterusnya</h4><p class="sh-q-desc">Pilih tindakan susulan yang sesuai untuk gambar ini:</p></div>' +
+          '</div>' +
+          '<fieldset class="sh-q-choices">' +
+          qChoices.map(function (o, i) {
+            return '<button type="button" class="sh-q-choice' + (i === 0 ? ' is-selected' : '') + '" data-iq-idx="' + i + '" role="radio" aria-checked="' + (i === 0 ? 'true' : 'false') + '">' +
+              '<span class="sh-q-radio"></span>' +
+              '<span class="sh-q-choice-text"><span class="sh-q-choice-label">' + o.label + '</span><span class="sh-q-choice-sub">' + o.sub + '</span></span>' +
+              '<kbd class="sh-q-shortcut">' + o.key + '</kbd>' +
+              '</button>';
+          }).join('') +
+          '</fieldset>' +
+          '<div class="sh-q-footer">' +
+          '<button type="button" class="sh-q-btn-submit" data-iq-submit="1">Jalankan Tindakan</button>' +
+          '</div>';
+        qBox.querySelectorAll('[data-iq-idx]').forEach(function (b) {
+          b.onclick = function () {
+            sel = parseInt(b.getAttribute('data-iq-idx'), 10);
+            qBox.querySelectorAll('[data-iq-idx]').forEach(function (el) {
+              var on = parseInt(el.getAttribute('data-iq-idx'), 10) === sel;
+              el.classList.toggle('is-selected', on);
+              el.setAttribute('aria-checked', on ? 'true' : 'false');
+            });
+          };
+          b.ondblclick = function () {
+            sel = parseInt(b.getAttribute('data-iq-idx'), 10);
+            if (qChoices[sel]) shDispatchPrompt(qChoices[sel].prompt, false);
+          };
+        });
+        qBox.querySelector('[data-iq-submit]').onclick = function () {
+          if (qChoices[sel]) shDispatchPrompt(qChoices[sel].prompt, false);
+        };
+        box.appendChild(qBox);
+        void msgWrap;
+      }
     });
   }
 
@@ -10778,246 +10850,4 @@
   });
   shObs.observe(document.documentElement, { childList: true, subtree: true });
   setTimeout(enhanceReplyBoxesWithShadcn, 500);
-
-  /* --- Pipeline 1: Smart Context-Aware shadcn Attachment + Questionnaire --- */
-  function captureThumbDataUrl(imgEl) {
-    return new Promise(function (resolve) {
-      if (!imgEl || !imgEl.src) { resolve(''); return; }
-      var draw = function (im) {
-        try {
-          var w = im.naturalWidth || im.width || 256;
-          var h = im.naturalHeight || im.height || 256;
-          var scale = Math.min(1, 384 / Math.max(w, h, 1));
-          var cw = Math.max(1, Math.round(w * scale));
-          var ch = Math.max(1, Math.round(h * scale));
-          var c = document.createElement('canvas');
-          c.width = cw;
-          c.height = ch;
-          c.getContext('2d').drawImage(im, 0, 0, cw, ch);
-          resolve(c.toDataURL('image/jpeg', 0.82));
-        } catch (_) {
-          resolve('');
-        }
-      };
-      if (imgEl.complete && imgEl.naturalWidth > 0) {
-        draw(imgEl);
-      } else {
-        var tmp = new Image();
-        tmp.crossOrigin = 'anonymous';
-        tmp.onload = function () { draw(tmp); };
-        tmp.onerror = function () { resolve(''); };
-        tmp.src = imgEl.src;
-      }
-    });
-  }
-
-  function showInstantImageActionConfirmation(form) {
-    var existing = document.getElementById('sh-img-confirm-card');
-    if (existing) existing.remove();
-
-    var dock = document.querySelector('[data-arkib-quick-dock="1"]');
-    if (dock) dock.style.display = 'none';
-
-    var scope = (form && form.parentElement) || form || document;
-    var thumbEl = scope.querySelector('img[src^="blob:"], img[src*="/images/"]');
-    var thumbSrc = thumbEl ? thumbEl.getAttribute('src') : '';
-
-    var opts = [];
-    var selectedIdx = 0;
-
-    var root = document.createElement('div');
-    root.id = 'sh-img-confirm-card';
-    root.className = 'sh-q-root';
-
-    function closeQ() {
-      root.remove();
-      document.removeEventListener('keydown', onQKey);
-    }
-
-    function submitQ() {
-      var chosen = opts[selectedIdx];
-      if (!chosen) return;
-      closeQ();
-      shDispatchPrompt(chosen.prompt, false);
-    }
-
-    function onQKey(e) {
-      if (!document.body.contains(root)) {
-        document.removeEventListener('keydown', onQKey);
-        return;
-      }
-      if (e.key === 'Escape') { e.preventDefault(); closeQ(); }
-      else if (opts.length && e.key >= '1' && e.key <= String(opts.length)) {
-        e.preventDefault();
-        selectedIdx = parseInt(e.key, 10) - 1;
-        syncChoiceUI();
-      } else if (opts.length && e.key === 'ArrowDown') {
-        e.preventDefault();
-        selectedIdx = (selectedIdx + 1) % opts.length;
-        syncChoiceUI();
-      } else if (opts.length && e.key === 'ArrowUp') {
-        e.preventDefault();
-        selectedIdx = (selectedIdx - 1 + opts.length) % opts.length;
-        syncChoiceUI();
-      } else if (opts.length && e.key === 'Enter') {
-        e.preventDefault();
-        submitQ();
-      }
-    }
-
-    function syncChoiceUI() {
-      root.querySelectorAll('[data-q-idx]').forEach(function (el) {
-        var idx = parseInt(el.getAttribute('data-q-idx'), 10);
-        var active = idx === selectedIdx;
-        el.classList.toggle('is-selected', active);
-        el.setAttribute('aria-checked', active ? 'true' : 'false');
-      });
-    }
-
-    function renderQuestionnaireBody(descText, extractedText, choices) {
-      opts = choices;
-      selectedIdx = 0;
-      var safeDesc = descText || 'Gambar dimuat naik dan sedia diproses.';
-      var textPreviewHtml = extractedText
-        ? '<div style="margin-top:4px;padding:7px 10px;border-radius:6px;border:1px solid var(--sh-border);background:var(--sh-muted);font-size:12px;color:var(--sh-fg)"><strong style="font-size:11px;color:var(--sh-muted-fg);display:block;margin-bottom:2px">Teks dikesan dalam gambar:</strong>' + extractedText.replace(/</g, '&lt;') + '</div>'
-        : '';
-
-      var attachmentHtml =
-        '<div class="sh-attachment-group" style="margin:0">' +
-        '<div class="sh-attachment" style="width:100%">' +
-        '<div class="sh-attachment-media">' +
-        (thumbSrc
-          ? '<img src="' + thumbSrc + '" alt="Lampiran gambar" />'
-          : '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>') +
-        '</div>' +
-        '<div class="sh-attachment-content">' +
-        '<div class="sh-attachment-title">Kandungan Gambar</div>' +
-        '<div class="sh-attachment-desc" style="white-space:normal;line-height:1.35">' + safeDesc.replace(/</g, '&lt;') + '</div>' +
-        '</div>' +
-        '</div>' +
-        '</div>' + textPreviewHtml;
-
-      root.innerHTML =
-        '<div class="sh-q-header">' +
-        '<div>' +
-        '<h4 class="sh-q-title">Apakah yang anda ingin lakukan dengan gambar ini?</h4>' +
-        '<p class="sh-q-desc">Pilihan disesuaikan mengikut kandungan gambar (tekan 1–' + opts.length + ' atau klik).</p>' +
-        '</div>' +
-        '<button type="button" class="sh-action-btn" data-q-close="1" title="Tutup">✕</button>' +
-        '</div>' +
-        attachmentHtml +
-        '<fieldset class="sh-q-choices">' +
-        opts.map(function (o, i) {
-          return '<button type="button" class="sh-q-choice' + (i === 0 ? ' is-selected' : '') + '" data-q-idx="' + i + '" role="radio" aria-checked="' + (i === 0 ? 'true' : 'false') + '">' +
-            '<span class="sh-q-radio"></span>' +
-            '<span class="sh-q-choice-text">' +
-            '<span class="sh-q-choice-label">' + String(o.label || '').replace(/</g, '&lt;') + '</span>' +
-            '<span class="sh-q-choice-sub">' + String(o.sub || '').replace(/</g, '&lt;') + '</span>' +
-            '</span>' +
-            '<kbd class="sh-q-shortcut">' + (o.key || (i + 1)) + '</kbd>' +
-            '</button>';
-        }).join('') +
-        '</fieldset>' +
-        '<div class="sh-q-footer">' +
-        '<button type="button" class="sh-q-btn-cancel" data-q-close="1">Batal</button>' +
-        '<button type="button" class="sh-q-btn-submit" data-q-submit="1">Teruskan</button>' +
-        '</div>';
-
-      root.querySelectorAll('[data-q-close]').forEach(function (b) { b.onclick = closeQ; });
-      root.querySelector('[data-q-submit]').onclick = submitQ;
-      root.querySelectorAll('[data-q-idx]').forEach(function (b) {
-        b.onclick = function () {
-          selectedIdx = parseInt(b.getAttribute('data-q-idx'), 10);
-          syncChoiceUI();
-        };
-        b.ondblclick = function () {
-          selectedIdx = parseInt(b.getAttribute('data-q-idx'), 10);
-          submitQ();
-        };
-      });
-    }
-
-    // Show instant analyzing Attachment state while /canvas/api/inspect-image runs (~1-3s)
-    root.innerHTML =
-      '<div class="sh-q-header">' +
-      '<div><h4 class="sh-q-title">Mengenal pasti kandungan gambar…</h4><p class="sh-q-desc">Menyemak jenis imej, wajah, dan teks sebelum mencadangkan tindakan yang sesuai.</p></div>' +
-      '<button type="button" class="sh-action-btn" data-q-close="1" title="Tutup">✕</button>' +
-      '</div>' +
-      '<div class="sh-attachment" style="width:100%">' +
-      '<div class="sh-attachment-media">' + (thumbSrc ? '<img src="' + thumbSrc + '" alt="Lampiran" />' : '') + '</div>' +
-      '<div class="sh-attachment-content"><div class="sh-attachment-title">Menganalisis gambar…</div><div class="sh-attachment-desc">Sila tunggu sebentar…</div></div>' +
-      '</div>';
-    root.querySelector('[data-q-close]').onclick = closeQ;
-
-    if (form && form.parentNode) {
-      form.parentNode.insertBefore(root, form);
-    }
-    document.addEventListener('keydown', onQKey);
-
-    var fallbackChoices = [
-      { key: '1', label: 'Pulihara & Tajamkan Gambar (2×)', sub: 'Tingkatkan kejelasan gambar dan bandingkan sebelum & selepas', prompt: 'Pulihkan dan tingkatkan kualiti gambar ini (2×) serta paparkan perbandingan sebelum dan selepas.' },
-      { key: '2', label: 'Semak Ketulenan & Tanda AI', sub: 'Analisis ketulenan, metadata, dan sebarang suntingan', prompt: 'Semak ketulenan gambar ini dan analisis sebarang tanda suntingan atau AI.' },
-      { key: '3', label: 'Nilai Kualiti Imej', sub: 'Semak resolusi, pencahayaan, dan tahap kejelasan', prompt: 'Nilai kualiti resolusi, pencahayaan, dan kejelasan gambar ini.' }
-    ];
-
-    captureThumbDataUrl(thumbEl).then(function (dataUrl) {
-      if (!dataUrl || !document.body.contains(root)) {
-        if (document.body.contains(root)) renderQuestionnaireBody('Gambar dimuat naik dan sedia diproses.', '', fallbackChoices);
-        return;
-      }
-      var apiBase = (window.location.port === '8005') ? '' : 'http://localhost:8005';
-      fetch(apiBase + '/canvas/api/inspect-image', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ image_data_url: dataUrl })
-      })
-        .then(function (r) { return r.json(); })
-        .then(function (data) {
-          if (!document.body.contains(root)) return;
-          var actions = (data && Array.isArray(data.suggested_actions) && data.suggested_actions.length)
-            ? data.suggested_actions
-            : fallbackChoices;
-          renderQuestionnaireBody(data && data.description, data && data.extracted_text, actions);
-        })
-        .catch(function () {
-          if (document.body.contains(root)) {
-            renderQuestionnaireBody('Gambar dimuat naik dan sedia diproses.', '', fallbackChoices);
-          }
-        });
-    });
-  }
-
-  function interceptEmptyImageSend(e) {
-    var ta = document.getElementById('prompt-textarea');
-    if (!ta) return;
-    var form = ta.closest && ta.closest('form');
-    if (!form || form.closest('#rf-admin-stage') || form.closest('#ac-drawer')) return;
-    var textVal = (ta.tagName === 'TEXTAREA' || ta.tagName === 'INPUT') ? (ta.value || '') : (ta.textContent || '');
-    if (textVal.trim().length > 0) return;
-    var scope = form.parentElement || form;
-    var hasImg = !!scope.querySelector('img[src^="blob:"], img[src*="/images/"], [data-testid*="file"], [aria-label*="Remove" i], button[aria-label*="Delete" i]');
-    if (!hasImg) return;
-    e.preventDefault();
-    e.stopImmediatePropagation();
-    showInstantImageActionConfirmation(form);
-  }
-
-  document.addEventListener('submit', function (e) {
-    if (e.target && e.target.querySelector && e.target.querySelector('#prompt-textarea')) {
-      interceptEmptyImageSend(e);
-    }
-  }, true);
-
-  document.addEventListener('click', function (e) {
-    var btn = e.target && e.target.closest && e.target.closest('button[data-testid="send-button"], button[type="submit"], button[aria-label*="Send" i]');
-    if (btn && btn.closest && btn.closest('form') && btn.closest('form').querySelector('#prompt-textarea')) {
-      interceptEmptyImageSend(e);
-    }
-  }, true);
-
-  document.addEventListener('keydown', function (e) {
-    if (e.key === 'Enter' && !e.shiftKey && e.target && e.target.id === 'prompt-textarea') {
-      interceptEmptyImageSend(e);
-    }
-  }, true);
 })();
