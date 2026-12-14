@@ -741,7 +741,140 @@ fn lookup_jawi_exact(key: &str, lex: &JawiFstLexicon) -> Option<(&'static str, &
     None
 }
 
-/// Deterministic morphological prefix/suffix decomposition validated against the embedded FST lexicon.
+/// Atomic Jawi character tokenizer: guarantees the 6 unique Jawi letters
+/// (`ڤ`, `ڠ`, `ݢ`, `ڽ`, `چ`, `ۏ`) are ALWAYS preserved as single indivisible tokens
+/// (never decomposed into base Arabic letter + combining dots for Kraken/OCR).
+pub fn tokenize_jawi_atomic(text: &str) -> Vec<String> {
+    let cleaned = strip_arabic_harakat(text);
+    let mut tokens = Vec::with_capacity(cleaned.chars().count());
+    for ch in cleaned.chars() {
+        let atomic = match ch {
+            '\u{06A8}' | '\u{06A6}' => 'ڤ',
+            '\u{06AF}' | '\u{06AC}' | '\u{06AD}' | '\u{06AB}' => 'ݢ',
+            '\u{067E}' => 'ڽ', // Classical Jawi 3-dot-below Pa/Nya normalized to atomic Nya when standalone
+            other => other,
+        };
+        tokens.push(atomic.to_string());
+    }
+    tokens
+}
+
+/// Consonant skeleton for Malay Jawi root matching: drops vowel-shift Alif/Wau (`ا`/`و`)
+/// and folds classical Jawi `ف`↔`ڤ`, `پ`↔`ڽ`, `غ`↔`ڠ` so affixed forms with Jawi vowel shifts
+/// (e.g. `فرجلانن` -> root `جالن`, `ممفسكاي` -> root `ڤوساک`, `مڠكياكن` -> root `کاي`, `مپتاكن` -> root `ڽات`)
+/// resolve against root-only lexicon entries without storing inflected whole words.
+fn jawi_root_consonant_key(s: &str) -> String {
+    let norm = normalize_jawi_key(s);
+    let mut out = String::with_capacity(norm.len());
+    for ch in norm.chars() {
+        match ch {
+            'ا' | 'أ' | 'إ' | 'آ' | 'ٱ' | 'و' | 'ؤ' | 'ء' | 'ئ' => continue,
+            'ف' | 'ڤ' => out.push('ڤ'),
+            'پ' | 'ڽ' => out.push('ڽ'),
+            'غ' | 'ڠ' => out.push('ڠ'),
+            'ك' | 'ک' => out.push('ك'),
+            'ي' | 'ی' | 'ى' => out.push('ي'),
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+fn jawi_consonant_root_index() -> &'static HashMap<String, Vec<(&'static str, &'static str)>> {
+    static IDX: OnceLock<HashMap<String, Vec<(&'static str, &'static str)>>> = OnceLock::new();
+    IDX.get_or_init(|| {
+        let mut map: HashMap<String, Vec<(&'static str, &'static str)>> = HashMap::new();
+        for &(jawi, rumi) in &jawi_fst().values {
+            let ck = jawi_root_consonant_key(jawi);
+            if ck.chars().count() >= 2 {
+                let entry = map.entry(ck).or_default();
+                if !entry.iter().any(|(_, r)| r.eq_ignore_ascii_case(rumi)) {
+                    entry.push((jawi, rumi));
+                }
+            }
+        }
+        map
+    })
+}
+
+fn lookup_root_for_morphology(root: &str, lex: &JawiFstLexicon) -> Option<&'static str> {
+    if let Some((_, r)) = lex.get(root) {
+        return Some(r);
+    }
+    let ck = jawi_root_consonant_key(root);
+    if ck.chars().count() >= 2
+        && let Some(cands) = jawi_consonant_root_index().get(&ck)
+    {
+        if cands.len() == 1 {
+            return Some(cands[0].1);
+        }
+        // Disambiguate consonant-skeleton collisions (e.g. کاي kaya vs کايو kayu vs اكي aki)
+        // by matching first Jawi consonant and Jawi vowel-ending / length.
+        let r_norm = normalize_jawi_key(root);
+        let r_first = r_norm.chars().next();
+        let r_ends_a = r_norm.ends_with('ا');
+        let r_len = r_norm.chars().count();
+        let filtered: Vec<&(&str, &str)> = cands
+            .iter()
+            .filter(|&&(cj, cr)| {
+                let cn = normalize_jawi_key(cj);
+                let first_ok = match (r_first, cn.chars().next()) {
+                    (Some('ف' | 'ڤ'), Some('ف' | 'ڤ')) => true,
+                    (Some('پ' | 'ڽ'), Some('پ' | 'ڽ')) => true,
+                    (Some('غ' | 'ڠ'), Some('غ' | 'ڠ')) => true,
+                    (a, b) => a == b,
+                };
+                let len_ok = cn.chars().count().abs_diff(r_len) <= 1;
+                let end_ok = !r_ends_a || cr.to_lowercase().ends_with('a');
+                first_ok && len_ok && end_ok
+            })
+            .collect();
+        if filtered.len() == 1 {
+            return Some(filtered[0].1);
+        }
+    }
+    None
+}
+
+/// Apply direct root check (no peluluhan) or Malay nasal assimilation (*Hukum Peluluhan* dropping `k/p/t/s`).
+fn resolve_prefixed_root(
+    r_pre: &str,
+    root: &str,
+    lex: &JawiFstLexicon,
+    allow_peluluhan: bool,
+) -> Option<String> {
+    if !allow_peluluhan {
+        if let Some(root_rumi) = lookup_root_for_morphology(root, lex) {
+            let low = root_rumi.to_lowercase();
+            if r_pre == "me" && !matches!(low.chars().next(), Some('l' | 'm' | 'n' | 'r' | 'w' | 'y')) {
+                return None;
+            }
+            return Some(format!("{r_pre}{low}"));
+        }
+        return None;
+    }
+    // Peluluhan: recover elided initial consonant (k/p/t/s)
+    let elided: Option<(char, char)> = match r_pre {
+        "meng" | "peng" => Some(('ك', 'k')),
+        "mem" | "pem" => Some(('ڤ', 'p')),
+        "men" | "pen" => Some(('ت', 't')),
+        "meny" | "peny" => Some(('س', 's')),
+        _ => None,
+    };
+    if let Some((j_ch, r_ch)) = elided {
+        let candidate = format!("{j_ch}{root}");
+        if let Some(root_rumi) = lookup_root_for_morphology(&candidate, lex) {
+            let low = root_rumi.to_lowercase();
+            if let Some(stripped) = low.strip_prefix(r_ch) {
+                return Some(format!("{r_pre}{stripped}"));
+            }
+        }
+    }
+    None
+}
+
+/// Deterministic Malay morphological prefix/suffix/circumfix engine validated against root-only FST lexicon.
+/// Dictionary is the root checker; Malay affix + Jawi vowel-shift + peluluhan rules are the logic.
 fn lookup_jawi_morphological(key: &str, lex: &JawiFstLexicon) -> Option<String> {
     const PREFIXES: &[(&str, &str)] = &[
         ("بر", "ber"),
@@ -761,6 +894,7 @@ fn lookup_jawi_morphological(key: &str, lex: &JawiFstLexicon) -> Option<String> 
         ("فم", "pem"),
         ("ڤن", "pen"),
         ("فن", "pen"),
+        ("ڤڽ", "peny"),
         ("د", "di"),
         ("ك", "ke"),
         ("س", "se"),
@@ -776,34 +910,41 @@ fn lookup_jawi_morphological(key: &str, lex: &JawiFstLexicon) -> Option<String> 
         ("ي", "i"),
     ];
 
-    for &(j_pre, r_pre) in PREFIXES {
-        if let Some(rest) = key.strip_prefix(j_pre)
-            && rest.chars().count() >= 2
-            && let Some((_, root_rumi)) = lookup_jawi_exact(rest, lex)
-        {
-            return Some(format!("{r_pre}{}", root_rumi.to_lowercase()));
+    // 1. Direct circumfix first (no peluluhan), then peluluhan circumfix
+    for allow_pel in [false, true] {
+        for &(j_pre, r_pre) in PREFIXES {
+            if let Some(after_pre) = key.strip_prefix(j_pre) {
+                for &(j_suf, r_suf) in SUFFIXES {
+                    if let Some(root) = after_pre.strip_suffix(j_suf)
+                        && root.chars().count() >= 2
+                        && let Some(stem) = resolve_prefixed_root(r_pre, root, lex, allow_pel)
+                    {
+                        return Some(format!("{stem}{r_suf}"));
+                    }
+                }
+            }
         }
     }
 
+    // 2. Direct prefix + root first, then peluluhan prefix + root (menulis, memakai, mengarang, menyapu)
+    for allow_pel in [false, true] {
+        for &(j_pre, r_pre) in PREFIXES {
+            if let Some(rest) = key.strip_prefix(j_pre)
+                && rest.chars().count() >= 2
+                && let Some(stem) = resolve_prefixed_root(r_pre, rest, lex, allow_pel)
+            {
+                return Some(stem);
+            }
+        }
+    }
+
+    // 3. Root + suffix
     for &(j_suf, r_suf) in SUFFIXES {
         if let Some(rest) = key.strip_suffix(j_suf)
             && rest.chars().count() >= 2
-            && let Some((_, root_rumi)) = lookup_jawi_exact(rest, lex)
+            && let Some(root_rumi) = lookup_root_for_morphology(rest, lex)
         {
-            return Some(format!("{root_rumi}{r_suf}"));
-        }
-    }
-
-    for &(j_pre, r_pre) in PREFIXES {
-        if let Some(after_pre) = key.strip_prefix(j_pre) {
-            for &(j_suf, r_suf) in SUFFIXES {
-                if let Some(root) = after_pre.strip_suffix(j_suf)
-                    && root.chars().count() >= 2
-                    && let Some((_, root_rumi)) = lookup_jawi_exact(root, lex)
-                {
-                    return Some(format!("{r_pre}{}{r_suf}", root_rumi.to_lowercase()));
-                }
-            }
+            return Some(format!("{}{r_suf}", root_rumi.to_lowercase()));
         }
     }
 
@@ -1977,5 +2118,32 @@ mod tests {
         assert!(!check_jawi_dot_confidence("ڤيڠݢن", "paddleocr-ar", 0.99).0);
         assert!(!check_jawi_dot_confidence("ڤيڠݢن", "kraken", 0.70).0);
         assert!(check_jawi_dot_confidence("ڤيڠݢن", "kraken", 0.85).0);
+    }
+
+    #[test]
+    fn test_malay_jawi_morphology_subword_roots_and_atomic_tokens() {
+        // 1. Atomic tokenizer: ڤ ڠ ݢ ڽ چ ۏ MUST stay single indivisible tokens
+        let toks = tokenize_jawi_atomic("ڤڠݢڽچۏ");
+        assert_eq!(toks, vec!["ڤ", "ڠ", "ݢ", "ڽ", "چ", "ۏ"]);
+
+        // 2. Classical & modern affixed Jawi words decoded purely from ROOT entries via Malay morphology
+        let out = decode_jawi_text("فرجلانن\nممفسكاي\nمڠكياكن\nمپتاكن".to_string()).unwrap();
+        let lines: Vec<&str> = out["standard_malay_rumi_lines"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
+        assert_eq!(lines, vec!["perjalanan", "mempusakai", "mengkayakan", "menyatakan"]);
+
+        // 3. Malay nasal assimilation (peluluhan meN- dropping t/p/k/s) from roots only
+        let pel = decode_jawi_text("منوليس\nمماکاي\nمڠارڠ\nمڽاڤو".to_string()).unwrap();
+        let pel_lines: Vec<&str> = pel["standard_malay_rumi_lines"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
+        assert_eq!(pel_lines, vec!["menulis", "memakai", "mengarang", "menyapu"]);
     }
 }
