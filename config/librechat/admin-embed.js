@@ -5029,9 +5029,13 @@
         ac.ocrPanX = 0;
         ac.ocrPanY = 0;
         ac.activeStripIdx = -1;
-        ac.jawiText = String(r.data.raw_jawi_text || '');
+        var rawJ = String(r.data.raw_jawi_text || '').replace(/[\u064B-\u065F\u0670\u06D6-\u06ED]/g, '');
+        var corrJ = (Array.isArray(r.data.corrected_jawi_lines) && r.data.corrected_jawi_lines.length)
+          ? r.data.corrected_jawi_lines.join('\n').replace(/[\u064B-\u065F\u0670\u06D6-\u06ED]/g, '')
+          : rawJ;
+        ac.initialJawiText = rawJ;
+        ac.jawiText = corrJ;
         ac.rumiText = String(r.data.standard_malay_rumi_text || '');
-        ac.initialJawiText = ac.jawiText;
         ac.initialRumiText = ac.rumiText;
         ac.initialCoveragePct = typeof r.data.coverage_pct === 'number' ? r.data.coverage_pct : null;
         ac.latestCoveragePct = ac.initialCoveragePct;
@@ -6564,6 +6568,45 @@
         '  </span>' +
         '</span>' +
         '<span class="ac-cc-open"><span>Open</span>' + AC_ICONS.arrowUpRight + '</span>';
+
+      // Guarantee the pure Jawi <-> Rumi (DBP) table is ALWAYS displayed in chat even if the LLM omitted it
+      if (isOcr && parsed.id && !a.getAttribute('data-jawi-tbl-injected')) {
+        a.setAttribute('data-jawi-tbl-injected', '1');
+        var replyBox = a.closest('.arkib-reply-box, .markdown, [data-testid*="message"]') || a.parentElement;
+        var alreadyHasJawi = replyBox && /[\u0600-\u06FF]/.test(replyBox.innerText || '');
+        if (!alreadyHasJawi) {
+          fetch(API_BASE + '/canvas/api/session/ocr?id=' + encodeURIComponent(parsed.id), { credentials: 'include' })
+            .then(function (resp) { return resp.ok ? resp.json() : null; })
+            .then(function (data) {
+              if (!data || !Array.isArray(data.corrected_jawi_lines) || !data.corrected_jawi_lines.length) return;
+              if (replyBox && replyBox.querySelector('.arkib-chat-jawi-tbl')) return;
+              var jLines = data.corrected_jawi_lines.map(function (s) {
+                return String(s || '').replace(/[\u064B-\u065F\u0670\u06D6-\u06ED]/g, '').trim();
+              }).filter(Boolean);
+              var rLines = Array.isArray(data.standard_malay_rumi_lines) ? data.standard_malay_rumi_lines : [];
+              if (!jLines.length) return;
+              var rowsHtml = jLines.map(function (jl, idx) {
+                var rl = String(rLines[idx] || '').trim();
+                var cap = rl ? rl.charAt(0).toUpperCase() + rl.slice(1) : '';
+                return '<tr><td dir="rtl" style="padding:7px 12px;border-bottom:1px solid var(--sh-border,rgba(148,163,184,0.18));font-size:17px;font-family:\'Amiri\',\'Scheherazade New\',\'Traditional Arabic\',serif;text-align:right">' +
+                  esc(jl) + '</td><td style="padding:7px 12px;border-bottom:1px solid var(--sh-border,rgba(148,163,184,0.18));font-size:13.5px">' +
+                  esc(cap) + '</td></tr>';
+              }).join('');
+              var tblWrap = document.createElement('div');
+              tblWrap.className = 'arkib-chat-jawi-tbl';
+              tblWrap.style.cssText = 'margin:8px 0 10px 0;border:1px solid var(--sh-border,rgba(148,163,184,0.22));border-radius:10px;overflow:hidden;background:rgba(15,23,42,0.35)';
+              tblWrap.innerHTML =
+                '<table style="width:100%;border-collapse:collapse">' +
+                '<thead><tr style="background:rgba(148,163,184,0.08)">' +
+                '<th style="padding:7px 12px;text-align:right;font-size:12px;font-weight:600;border-bottom:1px solid var(--sh-border,rgba(148,163,184,0.22))">Teks Jawi</th>' +
+                '<th style="padding:7px 12px;text-align:left;font-size:12px;font-weight:600;border-bottom:1px solid var(--sh-border,rgba(148,163,184,0.22))">Rumi (DBP)</th>' +
+                '</tr></thead><tbody>' + rowsHtml + '</tbody></table>';
+              var anchorParent = a.parentNode;
+              if (anchorParent) anchorParent.insertBefore(tblWrap, a);
+            })
+            .catch(function () {});
+        }
+      }
     });
   }
 
