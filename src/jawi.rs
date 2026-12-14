@@ -8,7 +8,7 @@
 #![forbid(unsafe_code)]
 #![allow(dead_code)]
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
 use fst::automaton::Levenshtein;
@@ -958,6 +958,90 @@ struct LineDecodeStats {
     total_jawi_tokens: usize,
     matched_jawi_tokens: usize,
     old_jawi_hits: usize,
+    unknown_words: Vec<String>,
+}
+
+/// Fix 3: Strict Jawi Character Allowlist.
+/// Output must only contain valid Jawi characters:
+/// `ا ب ت ث ج چ ح خ د ذ ر ز س ش ص ض ط ظ ع غ ف ق ك ک ݢ ل م ن و ه ة ء ي ى ئ ؤ أ إ آ ې ڤ ڠ ڽ ۏ`
+/// (plus whitespace, digits, Arabic-Indic digits, and standard punctuation).
+/// Flags Persian `ی` (U+06CC) or non-Jawi scripts so caller rejects and re-runs with Kraken.
+pub fn validate_jawi_char_allowlist(text: &str) -> (bool, Vec<char>) {
+    const ALLOWED_JAWI: &[char] = &[
+        'ا', 'ب', 'ت', 'ث', 'ج', 'چ', 'ح', 'خ', 'د', 'ذ', 'ر', 'ز', 'س', 'ش', 'ص', 'ض', 'ط', 'ظ',
+        'ع', 'غ', 'ف', 'ق', 'ك', 'ک', 'ݢ', 'ل', 'م', 'ن', 'و', 'ه', 'ة', 'ء', 'ي', 'ى', 'ئ', 'ؤ',
+        'أ', 'إ', 'آ', 'ې', 'ڤ', 'ڠ', 'ڽ', 'ۏ', 'پ', 'ڬ', 'گ', 'ݣ', 'ھ', 'ـ',
+        '٠', '١', '٢', '٣', '٤', '٥', '٦', '٧', '٨', '٩', '،', '؛', '؟',
+    ];
+    let mut rejected: Vec<char> = Vec::new();
+    for ch in text.chars() {
+        if ch.is_whitespace()
+            || ch.is_ascii_digit()
+            || ch.is_ascii_punctuation()
+            || ('\u{064B}'..='\u{065F}').contains(&ch)
+            || ('\u{200B}'..='\u{200F}').contains(&ch)
+            || ALLOWED_JAWI.contains(&ch)
+        {
+            continue;
+        }
+        // Explicitly reject Persian Yeh `ی` (U+06CC) and any non-Jawi letter
+        if !rejected.contains(&ch) {
+            rejected.push(ch);
+        }
+    }
+    (rejected.is_empty(), rejected)
+}
+
+/// Fix 4: Jawi 3-dot / special-letter confidence check.
+/// For any word containing `ڤ`, `ڠ`, `ݢ`, `ڽ`, or `چ`:
+/// - PaddleOCR is strictly banned (`needs_review = true`).
+/// - Kraken requires `confidence > 0.75`, otherwise flagged for human review.
+pub fn check_jawi_dot_confidence(word: &str, engine: &str, confidence: f64) -> (bool, &'static str) {
+    let has_jawi_dot_letter = word
+        .chars()
+        .any(|c| matches!(c, 'ڤ' | 'ڠ' | 'ݢ' | 'ڽ' | 'چ'));
+    if !has_jawi_dot_letter {
+        return (true, "no_jawi_special_dots");
+    }
+    let eng_low = engine.to_ascii_lowercase();
+    if eng_low.contains("paddleocr") {
+        return (false, "paddleocr_banned_for_jawi_dots_use_kraken");
+    }
+    if confidence > 0.75 {
+        (true, "kraken_jawi_dots_verified")
+    } else {
+        (false, "jawi_dot_confidence_below_0.75_needs_review")
+    }
+}
+
+/// Cached set of known DBP Rumi words from `dbp_jawi_rumi.tsv` FST + `MALAY_RUMI_LEXICON`.
+fn is_known_dbp_rumi_word(word: &str) -> bool {
+    static RUMI_SET: OnceLock<HashSet<String>> = OnceLock::new();
+    let set = RUMI_SET.get_or_init(|| {
+        let mut s = HashSet::new();
+        for (_, r) in &jawi_fst().values {
+            for part in r.split(|c: char| !c.is_ascii_alphabetic()) {
+                if !part.is_empty() {
+                    s.insert(part.to_ascii_lowercase());
+                }
+            }
+        }
+        for &w in MALAY_RUMI_LEXICON {
+            for part in w.split(|c: char| !c.is_ascii_alphabetic()) {
+                if !part.is_empty() {
+                    s.insert(part.to_ascii_lowercase());
+                }
+            }
+        }
+        s
+    });
+    let clean = word.trim().to_ascii_lowercase();
+    if clean.is_empty() || clean.chars().all(|c| c.is_ascii_digit()) {
+        return true;
+    }
+    clean
+        .split('-')
+        .all(|p| p.is_empty() || set.contains(p))
 }
 
 fn is_arabic_or_presentation_char(c: char) -> bool {
@@ -977,6 +1061,7 @@ fn decode_line_with_stats(line: &str) -> LineDecodeStats {
             total_jawi_tokens: 0,
             matched_jawi_tokens: 0,
             old_jawi_hits: 0,
+            unknown_words: Vec::new(),
         };
     }
 
@@ -1003,6 +1088,7 @@ fn decode_line_with_stats(line: &str) -> LineDecodeStats {
         let mut total_jawi_tokens = 0usize;
         let mut matched_jawi_tokens = 0usize;
         let mut old_jawi_hits = 0usize;
+        let mut unknown_words: Vec<String> = Vec::new();
 
         for tok in py_split_whitespace(&cleaned) {
             let digit_trans = translate_arabic_digits(tok);
@@ -1110,11 +1196,37 @@ fn decode_line_with_stats(line: &str) -> LineDecodeStats {
                 continue;
             }
 
-            // 5. Phonetic skeleton & transliteration fallback
+            // 4.5. Single-candidate dotless rasm skeleton recovery (e.g., قيعكن -> ڤيڠݢن / pinggan)
+            let skel = jawi_rasm_skeleton(&norm_key);
+            if let Some(cands) = jawi_rasm_index().get(&skel) {
+                let mut same_len: Vec<(&str, &str)> = Vec::new();
+                let target_len = norm_key.chars().count();
+                for &(cj, cr) in cands {
+                    if normalize_jawi_key(cj).chars().count() == target_len
+                        && !same_len.iter().any(|(_, r)| r.eq_ignore_ascii_case(cr))
+                    {
+                        same_len.push((cj, cr));
+                    }
+                }
+                if same_len.len() == 1 {
+                    let (j_word, r_word) = same_len[0];
+                    matched_jawi_tokens += 1;
+                    jawi_out.push(format!("{prefix}{j_word}{suffix}"));
+                    rumi_out.push(format!("{rumi_prefix}{r_word}{rumi_suffix}"));
+                    continue;
+                }
+            }
+
+            // 5. Strict DBP Lexicon Gate: NEVER output hallucinated gibberish (e.g. "kiakn") as final Rumi!
             jawi_out.push(tok.to_string());
             let rough = transliterate_jawi_chars(&translate_arabic_digits(&norm_key));
             let norm = normalize_word_str(&rough);
-            rumi_out.push(format!("{rumi_prefix}{norm}{rumi_suffix}"));
+            if is_known_dbp_rumi_word(&norm) {
+                rumi_out.push(format!("{rumi_prefix}{norm}{rumi_suffix}"));
+            } else {
+                unknown_words.push(tok.to_string());
+                rumi_out.push(format!("{rumi_prefix}[Unknown word - needs human]{rumi_suffix}"));
+            }
         }
 
         return LineDecodeStats {
@@ -1123,6 +1235,7 @@ fn decode_line_with_stats(line: &str) -> LineDecodeStats {
             total_jawi_tokens,
             matched_jawi_tokens,
             old_jawi_hits,
+            unknown_words,
         };
     }
 
@@ -1144,6 +1257,7 @@ fn decode_line_with_stats(line: &str) -> LineDecodeStats {
         total_jawi_tokens: 0,
         matched_jawi_tokens: 0,
         old_jawi_hits: 0,
+        unknown_words: Vec::new(),
     }
 }
 
@@ -1170,6 +1284,8 @@ pub fn decode_jawi_text(text: String) -> Result<Value, String> {
     let mut total_jawi = 0usize;
     let mut matched_jawi = 0usize;
     let mut old_hits = 0usize;
+    let mut unknown_words: Vec<String> = Vec::new();
+    let (allowlist_valid, rejected_chars) = validate_jawi_char_allowlist(&text);
 
     for ln in py_splitlines(&text) {
         if py_trim(ln).is_empty() {
@@ -1179,6 +1295,7 @@ pub fn decode_jawi_text(text: String) -> Result<Value, String> {
         total_jawi += stats.total_jawi_tokens;
         matched_jawi += stats.matched_jawi_tokens;
         old_hits += stats.old_jawi_hits;
+        unknown_words.extend(stats.unknown_words);
         if !stats.jawi.is_empty() {
             jawi_lines.push(stats.jawi);
         }
@@ -1201,6 +1318,7 @@ pub fn decode_jawi_text(text: String) -> Result<Value, String> {
         "modern_jawi"
     };
     let hijri_colophon_dates = extract_hijri_colophon_dates(&text);
+    let needs_review = !unknown_words.is_empty() || !allowlist_valid;
 
     Ok(json!({
         "corrected_jawi_lines": jawi_lines,
@@ -1210,6 +1328,11 @@ pub fn decode_jawi_text(text: String) -> Result<Value, String> {
         "total_jawi_tokens": total_jawi,
         "coverage_pct": coverage_pct,
         "script_style": script_style,
+        "needs_review": needs_review,
+        "unknown_words": unknown_words,
+        "allowlist_valid": allowlist_valid,
+        "rerun_with_kraken": !allowlist_valid,
+        "rejected_chars": rejected_chars.iter().map(|c| c.to_string()).collect::<Vec<_>>(),
         "fst_lexicon_entries": jawi_fst().values.len(),
         "hijri_colophon_dates": hijri_colophon_dates,
     }))
@@ -1790,5 +1913,42 @@ mod tests {
         assert_eq!(lines[2], "pinggan");
         assert_eq!(lines[3], "mangkuk");
         assert_eq!(lines[4], "sudu");
+    }
+
+    #[test]
+    fn test_signboard_jawi_5_lines_pinggan_mangkuk_no_kiakn() {
+        // Exact failing OCR string from signboard_jawi_5_lines.jpg:
+        // "داڤور ڤریوق قیعکن مڤکوق سودو" -> must output Dapur, Periuk, Pinggan, Mangkuk, Sudu (NEVER "kiakn")
+        let wrong_ocr = "داڤور ڤریوق قیعکن مڤکوق سودو";
+
+        // 1. Allowlist must catch Persian ی (U+06CC) in ڤریوق and flag rerun_with_kraken
+        let (ok, rejected) = validate_jawi_char_allowlist(wrong_ocr);
+        assert!(!ok, "Persian ی must be rejected by Jawi allowlist");
+        assert!(rejected.contains(&'ی'));
+
+        // 2. Decode must recover pinggan & mangkuk and NEVER output "kiakn"
+        let out = decode_jawi_text(wrong_ocr.to_string()).unwrap();
+        let rumi = out["standard_malay_rumi_text"].as_str().unwrap_or("");
+        assert!(!rumi.to_ascii_lowercase().contains("kiakn"), "Must NEVER output kiakn: {rumi}");
+        assert!(rumi.to_ascii_lowercase().contains("pinggan"), "Must output pinggan: {rumi}");
+        assert!(rumi.to_ascii_lowercase().contains("mangkuk"), "Must output mangkuk: {rumi}");
+        assert_eq!(rumi, "dapur periuk pinggan mangkuk sudu");
+        assert_eq!(out["rerun_with_kraken"], true);
+
+        // 3. Truly unknown gibberish word NOT in dbp_jawi_rumi.tsv -> MUST set needs_review=true and output Unknown placeholder
+        let gib = decode_jawi_text("قظضثغ".to_string()).unwrap();
+        assert_eq!(gib["needs_review"], true);
+        assert!(
+            gib["standard_malay_rumi_text"]
+                .as_str()
+                .unwrap_or("")
+                .contains("Unknown word - needs human"),
+            "Unknown word must not hallucinate: {gib}"
+        );
+
+        // 4. Dot check: PaddleOCR banned for ڤ/ڠ/ݢ/ڽ/چ; Kraken requires > 0.75
+        assert!(!check_jawi_dot_confidence("ڤيڠݢن", "paddleocr-ar", 0.99).0);
+        assert!(!check_jawi_dot_confidence("ڤيڠݢن", "kraken", 0.70).0);
+        assert!(check_jawi_dot_confidence("ڤيڠݢن", "kraken", 0.85).0);
     }
 }
