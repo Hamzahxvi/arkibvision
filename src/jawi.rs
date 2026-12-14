@@ -369,6 +369,7 @@ pub fn normalize_jawi_key(s: &str) -> String {
             'ک' | 'ڪ' => out.push('ك'),
             'ی' | 'ے' => out.push('ي'),
             'گ' | 'ڬ' | 'ݣ' => out.push('ݢ'),
+            'ڨ' | 'ڦ' => out.push('ڤ'),
             'ھ' | 'ۀ' => out.push('ه'),
             'أ' | 'إ' | 'آ' | 'ٱ' => out.push('ا'),
             other => out.push(other),
@@ -638,7 +639,7 @@ fn transliterate_jawi_chars(word: &str) -> String {
             'ر' => out.push('r'),
             'ش' => out.push_str("sy"),
             'غ' | 'ڠ' => out.push_str("ng"),
-            'ف' | 'ڤ' => out.push('p'),
+            'ف' | 'ڤ' | 'ڨ' | 'ڦ' => out.push('p'),
             'ق' | 'ك' | 'ک' => out.push('k'),
             'ݢ' | 'ڬ' | 'گ' | 'ݣ' => out.push('g'),
             'ل' => out.push('l'),
@@ -1775,5 +1776,19 @@ mod tests {
         assert_eq!(mm[0]["auto_corrected"], false);
         assert_eq!(mm[0]["jawi_token"], "ڤاسير");
         assert_eq!(mm[0]["rumi_token"], "fasir");
+    }
+
+    #[test]
+    fn test_jawi_kitchen_words_and_qaf3dot_normalization() {
+        // Vision OCR often emits U+06A8 (ڨ) instead of U+06A4 (ڤ) for Jawi Pa:
+        // داڨور -> dapur, ڨريوق -> periuk, ڨيڠݢن -> pinggan, مڠکوق -> mangkuk, سودو -> sudu
+        let sample = "داڨور\nڨريوق\nڨيڠݢن\nمڠکوق\nسودو";
+        let out = decode_jawi_text(sample.to_string()).unwrap();
+        let lines = out["standard_malay_rumi_lines"].as_array().unwrap();
+        assert_eq!(lines[0], "dapur");
+        assert_eq!(lines[1], "periuk");
+        assert_eq!(lines[2], "pinggan");
+        assert_eq!(lines[3], "mangkuk");
+        assert_eq!(lines[4], "sudu");
     }
 }

@@ -24,6 +24,7 @@ fn normalize_jawi_key(s: &str) -> String {
             'ک' | 'ڪ' => out.push('ك'),
             'ی' | 'ے' => out.push('ي'),
             'گ' | 'ڬ' | 'ݣ' => out.push('ݢ'),
+            'ڨ' | 'ڦ' => out.push('ڤ'),
             'ھ' | 'ۀ' => out.push('ه'),
             'أ' | 'إ' | 'آ' | 'ٱ' => out.push('ا'),
             other => out.push(other),
