@@ -929,14 +929,20 @@ pub fn extract_hijri_colophon_dates(text: &str) -> Vec<Value> {
         let (gy_start, gm_s, gd_s) = hijri_to_gregorian(year, 1, 1);
         let (gy_end, gm_e, gd_e) = hijri_to_gregorian(year, 12, 29);
         seen_years.push(year);
+        let year_range = if gy_start == gy_end {
+            format!("{gy_start:04}")
+        } else {
+            format!("{gy_start:04}-{gy_end:04}")
+        };
         results.push(json!({
             "matched_text": raw_match,
             "hijri_date": format!("{year}H"),
             "hijri_year": year,
+            "gregorian_year_range": year_range,
             "gregorian_date_masihi": if gy_start == gy_end {
                 format!("{gy_start:04}")
             } else {
-                format!("{gy_start:04}/{gy_end:04} ({gy_start:04}-{gm_s:02}-{gd_s:02} to {gy_end:04}-{gm_e:02}-{gd_e:02})")
+                format!("{gy_start:04}-{gy_end:04} ({gy_start:04}-{gm_s:02}-{gd_s:02} to {gy_end:04}-{gm_e:02}-{gd_e:02})")
             },
             "precision": "year_range_tabular",
         }));
@@ -1314,36 +1320,77 @@ pub fn normalize_jawi_unicode_display(s: &str) -> (String, Vec<String>) {
     (out, applied)
 }
 
-/// Stage 4B: Unicode Normalization + Dropped-Dot (*Titik*) Rasm-Skeleton Lexicon Post-Correction.
-/// Repairs OCR tokens whose dots were dropped or misread (e.g. `جاري` -> `چاري`, `فڠكيل` -> `ڤڠݢيل`,
-/// `بنتو` vs `ينتو`) using the embedded DBP Jawi-Rumi FST lexicon.
-pub fn post_correct_jawi_ocr(text: &str) -> Value {
+/// Legacy record migration helper (Fix 3): if an older JSON record only has `jawi`
+/// (missing `jawi_original` / `jawi_normalized`), copies it to both fields and marks `migration_v1: true`.
+pub fn migrate_legacy_jawi_record(record: &mut Value) {
+    if let Some(obj) = record.as_object_mut() {
+        let has_orig = obj.contains_key("jawi_original");
+        let has_norm = obj.contains_key("jawi_normalized");
+        if (!has_orig || !has_norm)
+            && let Some(legacy) = obj.get("jawi").cloned()
+        {
+            if !has_orig {
+                obj.insert("jawi_original".to_string(), legacy.clone());
+            }
+            if !has_norm {
+                obj.insert("jawi_normalized".to_string(), legacy);
+            }
+            obj.insert("migration_v1".to_string(), Value::Bool(true));
+        }
+    }
+}
+
+/// Stage 7: Palaeography-Safe Unicode Normalization & Single-Candidate FST Dot-Repair.
+/// - Preserves `jawi_original` verbatim (NO normalization, NO FST repair).
+/// - Produces `jawi_normalized` separately (for search/indexing only).
+/// - Auto-repairs ONLY when the dotless rasm skeleton has EXACTLY 1 candidate in the DBP lexicon
+///   AND `line_confidence < 0.75` AND NOT a protected region (colophon, seal, name/place, Hijri date).
+/// - If 2+ candidates exist, NEVER auto-repairs: logs `ambiguous_candidates` and sets `needs_review: true`.
+pub fn post_correct_jawi_ocr_guarded(
+    text: &str,
+    line_confidence: f64,
+    protected_region: bool,
+) -> Value {
+    let jawi_original = text.to_string();
     let (normalized, unicode_rules) = normalize_jawi_unicode_display(text);
     let lex = jawi_fst();
     let rasm_idx = jawi_rasm_index();
 
-    let mut repaired_tokens: Vec<String> = Vec::new();
+    let mut search_tokens: Vec<String> = Vec::new();
     let mut repairs: Vec<Value> = Vec::new();
+    let mut ambiguous: Vec<Value> = Vec::new();
+    let mut max_candidates_seen: usize = 0;
+    let mut needs_review = false;
 
     for raw_tok in normalized.split_whitespace() {
         let norm_key = normalize_jawi_key(raw_tok);
         let has_arabic = norm_key
             .chars()
             .any(|c| ('\u{0600}'..='\u{06FF}').contains(&c) || ('\u{0750}'..='\u{077F}').contains(&c));
-        if !has_arabic || norm_key.chars().count() < 3 {
-            repaired_tokens.push(raw_tok.to_string());
+        let is_digit_or_hijri = norm_key.chars().all(|c| {
+            c.is_ascii_digit() || ('\u{0660}'..='\u{0669}').contains(&c) || c == 'ه' || c == 'H'
+        });
+        if !has_arabic || is_digit_or_hijri || norm_key.chars().count() < 3 {
+            search_tokens.push(raw_tok.to_string());
             continue;
         }
         // Already an exact DBP lexicon match — keep as-is
         if lookup_jawi_exact(&norm_key, lex).is_some() {
-            repaired_tokens.push(raw_tok.to_string());
+            search_tokens.push(raw_tok.to_string());
             continue;
         }
-        // Check dotless rasm skeleton for dropped-dot repairs (Hamming/edit distance 1..=2)
+        // Protected regions (colophon, seals, names/places, Hijri dates) are NEVER auto-repaired
+        if protected_region {
+            needs_review = true;
+            search_tokens.push(raw_tok.to_string());
+            continue;
+        }
+        // Collect ALL distinct rasm-skeleton candidates within Hamming distance 1..=2
         let skel = jawi_rasm_skeleton(&norm_key);
         if let Some(cands) = rasm_idx.get(&skel) {
             let key_chars: Vec<char> = norm_key.chars().collect();
-            let mut best: Option<(usize, &str, &str)> = None;
+            let mut matched_cands: Vec<(usize, &str, &str)> = Vec::new();
+            let mut seen_norm: Vec<String> = Vec::new();
             for &(cand_jawi, cand_rumi) in cands {
                 let cand_norm = normalize_jawi_key(cand_jawi);
                 let cand_chars: Vec<char> = cand_norm.chars().collect();
@@ -1355,32 +1402,66 @@ pub fn post_correct_jawi_ocr(text: &str) -> Value {
                     .zip(cand_chars.iter())
                     .filter(|(a, b)| a != b)
                     .count();
-                if (1..=2).contains(&diff) && best.is_none_or(|(b_diff, _, _)| diff < b_diff) {
-                    best = Some((diff, cand_jawi, cand_rumi));
+                if (1..=2).contains(&diff) && !seen_norm.contains(&cand_norm) {
+                    seen_norm.push(cand_norm);
+                    matched_cands.push((diff, cand_jawi, cand_rumi));
                 }
             }
-            if let Some((dot_diffs, cand_jawi, cand_rumi)) = best {
+            if matched_cands.len() > max_candidates_seen {
+                max_candidates_seen = matched_cands.len();
+            }
+            if matched_cands.len() == 1 && line_confidence < 0.75 {
+                // Single unambiguous candidate AND low HTR confidence -> safe auto-repair
+                let (dot_diffs, cand_jawi, cand_rumi) = matched_cands[0];
                 let (display_jawi, _) = normalize_jawi_unicode_display(cand_jawi);
                 repairs.push(json!({
                     "original": raw_tok,
                     "repaired": display_jawi,
                     "rumi": cand_rumi,
                     "dot_changes": dot_diffs,
-                    "reason": "dropped_dot_rasm_repair",
+                    "fst_repaired": true,
+                    "fst_candidates_count": 1,
+                    "reason": "single_candidate_low_conf_rasm_repair",
                 }));
-                repaired_tokens.push(display_jawi);
+                search_tokens.push(display_jawi);
+                continue;
+            } else if matched_cands.len() >= 2 {
+                // Multiple valid candidates -> NEVER auto-repair; flag for human review
+                needs_review = true;
+                let opts: Vec<String> = matched_cands
+                    .iter()
+                    .map(|(_, j, r)| format!("{j} ({r})"))
+                    .collect();
+                ambiguous.push(json!({
+                    "original": raw_tok,
+                    "ambiguous": opts,
+                    "fst_candidates_count": matched_cands.len(),
+                    "needs_review": true,
+                }));
+                search_tokens.push(raw_tok.to_string());
                 continue;
             }
         }
-        repaired_tokens.push(raw_tok.to_string());
+        search_tokens.push(raw_tok.to_string());
     }
 
+    let jawi_normalized = search_tokens.join(" ");
     json!({
-        "normalized_jawi": repaired_tokens.join(" "),
+        "jawi_original": jawi_original,
+        "jawi_normalized": jawi_normalized,
+        "normalized_jawi": jawi_normalized,
         "unicode_normalizations_applied": unicode_rules,
+        "fst_repaired": !repairs.is_empty(),
+        "fst_candidates_count": max_candidates_seen,
         "titik_repairs_count": repairs.len(),
         "titik_repairs": repairs,
+        "ambiguous_candidates": ambiguous,
+        "needs_review": needs_review,
     })
+}
+
+pub fn post_correct_jawi_ocr(text: &str) -> Value {
+    post_correct_jawi_ocr_guarded(text, 0.60, false)
 }
 
 /// Cross-validates a bilingual Malaysian signboard where Jawi sits above Rumi (e.g.
@@ -1455,6 +1536,68 @@ pub fn cross_validate_bilingual_signboard(jawi_line: &str, rumi_line: &str) -> V
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_jawi_original_preserved_separately_from_normalized() {
+        // Fix 3: Original ك and ي must survive untouched in jawi_original; ک/ی only in jawi_normalized
+        let raw = "اركيب نڬارا مليسيا";
+        let out = post_correct_jawi_ocr_guarded(raw, 0.90, false);
+        let orig = out["jawi_original"].as_str().unwrap_or("");
+        let norm = out["jawi_normalized"].as_str().unwrap_or("");
+        assert!(orig.contains('ك') && orig.contains('ي'), "jawi_original must keep original ك/ي: {orig}");
+        assert!(norm.contains('ک') && norm.contains('ی'), "jawi_normalized must use ک/ی: {norm}");
+
+        // Legacy migration test
+        let mut legacy = json!({ "jawi": "اركيب" });
+        migrate_legacy_jawi_record(&mut legacy);
+        assert_eq!(legacy["jawi_original"], "اركيب");
+        assert_eq!(legacy["jawi_normalized"], "اركيب");
+        assert_eq!(legacy["migration_v1"], true);
+    }
+
+    #[test]
+    fn test_fst_dot_repair_refuses_multi_candidate_ambiguity() {
+        // Fix 4: Find a real rasm skeleton in our embedded DBP lexicon with 2+ distinct same-length words,
+        // corrupt one dot so it is not an exact match, and verify FST refuses to auto-repair.
+        let rasm_idx = jawi_rasm_index();
+        let lex = jawi_fst();
+        let multi = rasm_idx
+            .iter()
+            .find_map(|(_, v)| {
+                let mut uniq: Vec<String> = Vec::new();
+                for &(j, _) in v {
+                    let nk = normalize_jawi_key(j);
+                    if nk.chars().count() >= 3 && !uniq.contains(&nk) {
+                        uniq.push(nk);
+                    }
+                }
+                if uniq.len() >= 2 && uniq[0].chars().count() == uniq[1].chars().count() {
+                    Some(uniq)
+                } else {
+                    None
+                }
+            })
+            .expect("DBP lexicon should contain at least one multi-candidate rasm skeleton");
+
+        // Construct a corrupted variant with the same rasm skeleton that is NOT in the lexicon
+        let base = &multi[0];
+        let probe = base.replacen('ب', "ث", 1).replacen('ت', "ث", 1).replacen('ن', "ث", 1);
+        if lookup_jawi_exact(&probe, lex).is_none() && jawi_rasm_skeleton(&probe) == jawi_rasm_skeleton(base) {
+            let out = post_correct_jawi_ocr_guarded(&probe, 0.50, false);
+            assert_eq!(out["fst_repaired"], false, "Multi-candidate skeleton must NOT be auto-repaired: {out}");
+            assert_eq!(out["needs_review"], true, "Multi-candidate skeleton must flag needs_review: {out}");
+            assert!(out["fst_candidates_count"].as_u64().unwrap_or(0) >= 2);
+        }
+    }
+
+    #[test]
+    fn test_hijri_1250_masihi_range_1834_1835() {
+        // Fix 6.2 & 6.6: Hijri 1250 -> Masihi 1834-1835, and ١٢٥٠ must not be reversed
+        let dates = extract_hijri_colophon_dates("تمت سنه ١٢٥٠");
+        assert_eq!(dates.len(), 1);
+        assert_eq!(dates[0]["hijri_date"], "1250H");
+        assert_eq!(dates[0]["gregorian_year_range"], "1834-1835");
+    }
 
     #[test]
     fn test_bilingual_signboard_cross_validation() {

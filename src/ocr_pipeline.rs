@@ -18,7 +18,9 @@
 
 use crate::config::AppConfig;
 use crate::conservation::{classify_image_domain, detect_signboard_roi, is_light_on_dark_crop};
-use crate::jawi::{decode_jawi_text, extract_hijri_colophon_dates, post_correct_jawi_ocr};
+use crate::jawi::{
+    decode_jawi_text, extract_hijri_colophon_dates, post_correct_jawi_ocr_guarded,
+};
 use crate::vision_ops::{
     detect_red_ink_rubrication, encode_image_b64, encode_jpeg, load_rgb_image, sauvola_blend_70_30,
 };
@@ -36,7 +38,7 @@ use uuid::Uuid;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OcrTrack {
     TrackAPrintedRumi,
-    TrackBPrintedJawi,
+    TrackBPrintedJawiShapeOnly,
     TrackCHandwrittenManuscript,
 }
 
@@ -44,7 +46,7 @@ impl OcrTrack {
     pub fn id(self) -> &'static str {
         match self {
             Self::TrackAPrintedRumi => "track_a_printed_rumi",
-            Self::TrackBPrintedJawi => "track_b_printed_jawi",
+            Self::TrackBPrintedJawiShapeOnly => "printed_jawi_shape_only",
             Self::TrackCHandwrittenManuscript => "track_c_handwritten_manuscript",
         }
     }
@@ -52,7 +54,9 @@ impl OcrTrack {
     pub fn display_label(self) -> &'static str {
         match self {
             Self::TrackAPrintedRumi => "Track A — Printed Rumi / English / Tables",
-            Self::TrackBPrintedJawi => "Track B — Printed Jawi / Arabic Script",
+            Self::TrackBPrintedJawiShapeOnly => {
+                "Track B — Printed Jawi Shape-Only (Requires Kraken / Human Confirmation)"
+            }
             Self::TrackCHandwrittenManuscript => "Track C — Handwritten Jawi & Rumi Manuscript",
         }
     }
@@ -60,21 +64,37 @@ impl OcrTrack {
     pub fn recommended_engine(self) -> &'static str {
         match self {
             Self::TrackAPrintedRumi => "PyMuPDF + ImageMagick + PaddleOCR (PP-OCRv5/v6)",
-            Self::TrackBPrintedJawi => {
-                "PyMuPDF + ImageMagick + PaddleOCR (Arabic/Jawi) + DBP Jawi Lexicon"
+            Self::TrackBPrintedJawiShapeOnly => {
+                "paddleocr-ar-shape-only (Shape-Only Draft -> Route to Kraken Printed-Jawi or Human Review)"
             }
             Self::TrackCHandwrittenManuscript => {
-                "ImageMagick + Kraken HTR (blla + .mlmodel) + <0.75 Jawi-OCR-Qwen-v2 fallback"
+                "ImageMagick (Grayscale, no -lat) + Kraken HTR (blla + .mlmodel) + <0.75 VLM Suggestion"
             }
         }
     }
 
     pub fn mandatory_toolchain(self) -> Vec<&'static str> {
         match self {
-            Self::TrackAPrintedRumi | Self::TrackBPrintedJawi => {
+            Self::TrackAPrintedRumi | Self::TrackBPrintedJawiShapeOnly => {
                 vec!["PyMuPDF", "ImageMagick", "PaddleOCR"]
             }
             Self::TrackCHandwrittenManuscript => vec!["ImageMagick", "Kraken"],
+        }
+    }
+
+    /// Fix 6.4: Line strip target height (64 px for Jawi to preserve titik, 48 px for Rumi).
+    pub fn target_line_height_px(self) -> u32 {
+        match self {
+            Self::TrackAPrintedRumi => 48,
+            Self::TrackBPrintedJawiShapeOnly | Self::TrackCHandwrittenManuscript => 64,
+        }
+    }
+
+    /// Fix 6.4: Top/bottom line strip padding (12 px for Jawi dots, 6 px for Rumi).
+    pub fn line_strip_pad_y(self) -> usize {
+        match self {
+            Self::TrackAPrintedRumi => 6,
+            Self::TrackBPrintedJawiShapeOnly | Self::TrackCHandwrittenManuscript => 12,
         }
     }
 
@@ -85,8 +105,12 @@ impl OcrTrack {
         }
         if low.contains("track_a") || low == "a" || low.contains("printed_rumi") || low == "rumi" {
             Some(Self::TrackAPrintedRumi)
-        } else if low.contains("track_b") || low == "b" || low.contains("printed_jawi") {
-            Some(Self::TrackBPrintedJawi)
+        } else if low.contains("track_b")
+            || low == "b"
+            || low.contains("printed_jawi")
+            || low.contains("shape_only")
+        {
+            Some(Self::TrackBPrintedJawiShapeOnly)
         } else if low.contains("track_c")
             || low == "c"
             || low.contains("handwritten")
@@ -98,6 +122,18 @@ impl OcrTrack {
         } else {
             None
         }
+    }
+}
+
+/// Fix 6.3: Split confidence gates per engine (never a single 0.75 threshold).
+/// - Kraken HTR: < 0.75 -> review
+/// - PaddleOCR Rumi: < 0.85 -> review
+/// - PaddleOCR Arabic shape-only (Track B): ALWAYS review
+pub fn line_needs_review(track: OcrTrack, confidence: f64) -> bool {
+    match track {
+        OcrTrack::TrackBPrintedJawiShapeOnly => true,
+        OcrTrack::TrackAPrintedRumi => !confidence.is_finite() || confidence < 0.85,
+        OcrTrack::TrackCHandwrittenManuscript => !confidence.is_finite() || confidence < 0.75,
     }
 }
 
@@ -123,16 +159,21 @@ pub struct LayoutAndRoutingResult {
     pub segmented_lines: Vec<SegmentedLine>,
 }
 
-/// Stage 3 (Native Rust, < 1 ms/line): Flattens a wavy handwritten baseline into a straight horizontal
-/// strip using piecewise linear vertical column shifting along `baseline_points`, then rescales the
-/// strip height to `target_height` (48 px or 64 px) while preserving aspect ratio.
+/// Stage 5 (Native Rust, < 1 ms/line): Baseline dewarp ONLY (no second global deskew!).
+/// Flattens a wavy handwritten baseline into a straight horizontal strip using piecewise linear
+/// vertical column shifting along `baseline_points`, with 12 px top/bottom padding for Jawi *titik*
+/// (6 px for Rumi), then rescales to 64 px (Jawi) or 48 px (Rumi) while preserving aspect ratio.
 pub fn dewarp_and_normalize_line_strip(
     img: &RgbImage,
     line: &SegmentedLine,
     target_height: u32,
 ) -> RgbImage {
     let (img_w, img_h) = img.dimensions();
-    let pad_y = 6usize;
+    let pad_y = if line.reading_order == "RTL" || target_height >= 64 {
+        12usize
+    } else {
+        6usize
+    };
     let x0 = line.x0.min(img_w.saturating_sub(1) as usize);
     let x1 = line.x1.max(x0 + 1).min(img_w as usize);
     let y0 = line.y0.saturating_sub(pad_y);
@@ -456,10 +497,10 @@ pub fn analyze_layout_and_route(
             )
         } else if printed_jawi_score >= 0.65 && !has_table {
             (
-                OcrTrack::TrackBPrintedJawi,
+                OcrTrack::TrackBPrintedJawiShapeOnly,
                 printed_jawi_score.min(0.92),
                 format!(
-                    "Printed Jawi/Arabic script cues detected (titik_ratio={:.2}, cursive_ratio={:.3}, uniform_lines_cv={:.2})",
+                    "Printed Jawi/Arabic script cues detected -> shape-only draft (titik_ratio={:.2}, cursive_ratio={:.3}, uniform_lines_cv={:.2})",
                     diacritic_dot_ratio, cursive_span_ratio, line_height_cv
                 ),
             )
@@ -481,7 +522,7 @@ pub fn analyze_layout_and_route(
     // 9. Stage 2 Curved Baseline Tracing, Region Tagging (matan / marginalia / colophon) & RTL/LTR Ordering
     let reading_order = match track {
         OcrTrack::TrackAPrintedRumi => "LTR",
-        OcrTrack::TrackBPrintedJawi | OcrTrack::TrackCHandwrittenManuscript => "RTL",
+        OcrTrack::TrackBPrintedJawiShapeOnly | OcrTrack::TrackCHandwrittenManuscript => "RTL",
     };
 
     let mut raw_spans: Vec<(usize, usize, usize, usize)> = Vec::new();
@@ -598,11 +639,7 @@ pub fn analyze_layout_and_route(
         line.line_index = i;
     }
 
-    let target_strip_h: u32 = std::env::var("ARKIB_HTR_LINE_HEIGHT")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(64)
-        .clamp(48, 64);
+    let target_strip_h: u32 = track.target_line_height_px();
 
     let mut regions = Vec::new();
     regions.push(json!({
@@ -723,7 +760,7 @@ async fn call_paddleocr_service(url: &str, image_path: &Path, track: OcrTrack) -
         .timeout(std::time::Duration::from_secs(90))
         .build()
         .ok()?;
-    let is_jawi = track == OcrTrack::TrackBPrintedJawi;
+    let is_jawi = track == OcrTrack::TrackBPrintedJawiShapeOnly;
     let payload = json!({
         "image_base64": b64,
         "track": track.id(),
@@ -792,6 +829,8 @@ async fn call_kraken_htr_service(
     } else {
         "horizontal-lr"
     };
+    // Fix 6.2: Remove forced bidi_reordering="L" for Jawi! Keep text_direction="horizontal-rl"
+    // for line direction only so embedded Hijri years like ١٢٥٠ are NEVER reversed.
     let payload = json!({
         "image_base64": b64_a,
         "branch_a_recognition_b64": b64_a,
@@ -800,7 +839,7 @@ async fn call_kraken_htr_service(
         "segmenter": "blla",
         "baseline": true,
         "text_direction": text_direction,
-        "bidi_reordering": if is_rtl { "L" } else { "N" },
+        "bidi_reordering": false,
         "suppress_borders_and_seals": true,
         "line_height": line_height,
         "return_alto_xml": true,
@@ -921,33 +960,55 @@ async fn call_dedicated_jawi_vlm(
     call_dedicated_jawi_vlm_b64(cfg, &b64, url, model, false).await
 }
 
-/// OCR ImageMagick Archival-Safe Pre-Processing Profile:
-/// `-density 300 -colorspace sRGB -alpha off -auto-orient -deskew 40% -lat 25x25-10%`
-/// CRITICAL FOR JAWI: NEVER runs `-despeckle` or `-morphology open` so single-dot *titik* (ب ن ف ذ) survive.
-pub fn preprocess_ocr_with_imagemagick(image_path: &Path) -> (PathBuf, &'static str) {
+/// Fix 1: ImageMagick OCR Pre-Processing Profile split by zone type:
+/// - Printed Rumi (`allow_lat = true`): `-density 300 -colorspace sRGB -alpha off -auto-orient -deskew 40% -lat 25x25-10%`
+/// - Any Jawi zone (`allow_lat = false`): FORBIDDEN to use `-lat`, `-threshold`, or heavy `-sharpen`!
+///   Outputs grayscale only: `-colorspace Gray -auto-orient -deskew 40% -normalize -sharpen 0x0.5`
+pub fn preprocess_ocr_with_imagemagick(image_path: &Path, allow_lat: bool) -> (PathBuf, &'static str) {
     let bin = std::env::var("ARKIB_IMAGEMAGICK_BIN").unwrap_or_else(|_| "magick".to_string());
-    let out_path = std::env::temp_dir().join(format!("arkib_im_ocr_{}.png", std::process::id()));
+    let out_path = std::env::temp_dir().join(format!(
+        "arkib_im_ocr_{}_{}.png",
+        if allow_lat { "rumi" } else { "jawi_gray" },
+        std::process::id()
+    ));
     let mut cmd = Command::new(&bin);
-    cmd.arg("-density")
-        .arg("300")
-        .arg(image_path)
-        .arg("-colorspace")
-        .arg("sRGB")
-        .arg("-alpha")
-        .arg("off")
-        .arg("-auto-orient")
-        .arg("-deskew")
-        .arg("40%")
-        .arg("-lat")
-        .arg("25x25-10%")
-        .arg(&out_path);
+    if allow_lat {
+        cmd.arg("-density")
+            .arg("300")
+            .arg(image_path)
+            .arg("-colorspace")
+            .arg("sRGB")
+            .arg("-alpha")
+            .arg("off")
+            .arg("-auto-orient")
+            .arg("-deskew")
+            .arg("40%")
+            .arg("-lat")
+            .arg("25x25-10%")
+            .arg(&out_path);
+    } else {
+        cmd.arg(image_path)
+            .arg("-colorspace")
+            .arg("Gray")
+            .arg("-auto-orient")
+            .arg("-deskew")
+            .arg("40%")
+            .arg("-normalize")
+            .arg("-sharpen")
+            .arg("0x0.5")
+            .arg(&out_path);
+    }
     if let Ok(output) = cmd.output()
         && output.status.success()
         && out_path.is_file()
     {
         return (
             out_path,
-            "ImageMagick CLI (-density 300 -colorspace sRGB -alpha off -deskew 40% -lat 25x25-10%; titik-safe)",
+            if allow_lat {
+                "ImageMagick CLI Printed Rumi (-density 300 -deskew 40% -lat 25x25-10%)"
+            } else {
+                "ImageMagick CLI Jawi Grayscale (-colorspace Gray -deskew 40% -normalize -sharpen 0x0.5; NO -lat)"
+            },
         );
     }
     (
@@ -956,34 +1017,38 @@ pub fn preprocess_ocr_with_imagemagick(image_path: &Path) -> (PathBuf, &'static 
     )
 }
 
-/// HTR Dual-Branch ImageMagick Preparation:
-/// - Branch A (Kraken Recognition): `-auto-orient -colorspace Gray -normalize -sharpen 0x1`
-/// - Branch B (Kraken `blla` Segmentation): `-auto-orient -colorspace Gray -lat 30x30-12%`
+/// Fix 1: HTR Dual-Branch ImageMagick Preparation (ZERO `-lat`, ZERO `-threshold` on Jawi!):
+/// - Branch A (Kraken Recognition): `-colorspace Gray -auto-orient -deskew 40% -normalize -sharpen 0x0.5`
+/// - Branch B (Kraken `blla` Segmentation): Grayscale only (`-colorspace Gray -auto-orient -deskew 40% -normalize`),
+///   letting Kraken / line-level Sauvola handle binarization safely without erasing Jawi *titik*.
 pub fn prepare_htr_dual_branch_imagemagick(image_path: &Path) -> (PathBuf, PathBuf, &'static str) {
     let bin = std::env::var("ARKIB_IMAGEMAGICK_BIN").unwrap_or_else(|_| "magick".to_string());
     let pid = std::process::id();
-    let branch_a = std::env::temp_dir().join(format!("arkib_im_htr_a_{pid}.png"));
-    let branch_b = std::env::temp_dir().join(format!("arkib_im_htr_b_{pid}.png"));
+    let branch_a = std::env::temp_dir().join(format!("arkib_im_htr_gray_a_{pid}.png"));
+    let branch_b = std::env::temp_dir().join(format!("arkib_im_htr_gray_b_{pid}.png"));
 
     let ok_a = Command::new(&bin)
         .arg(image_path)
-        .arg("-auto-orient")
         .arg("-colorspace")
         .arg("Gray")
+        .arg("-auto-orient")
+        .arg("-deskew")
+        .arg("40%")
         .arg("-normalize")
         .arg("-sharpen")
-        .arg("0x1")
+        .arg("0x0.5")
         .arg(&branch_a)
         .output()
         .is_ok_and(|o| o.status.success() && branch_a.is_file());
 
     let ok_b = Command::new(&bin)
         .arg(image_path)
-        .arg("-auto-orient")
         .arg("-colorspace")
         .arg("Gray")
-        .arg("-lat")
-        .arg("30x30-12%")
+        .arg("-auto-orient")
+        .arg("-deskew")
+        .arg("40%")
+        .arg("-normalize")
         .arg(&branch_b)
         .output()
         .is_ok_and(|o| o.status.success() && branch_b.is_file());
@@ -992,7 +1057,7 @@ pub fn prepare_htr_dual_branch_imagemagick(image_path: &Path) -> (PathBuf, PathB
         return (
             branch_a,
             branch_b,
-            "ImageMagick Dual-Branch (Branch A Grayscale -normalize -sharpen 0x1 + Branch B -lat 30x30-12%)",
+            "ImageMagick HTR Grayscale-Only (Branch A -sharpen 0x0.5 + Branch B Grayscale; NO -lat, single Stage-2 deskew)",
         );
     }
     let _ = std::fs::remove_file(&branch_a);
@@ -1004,14 +1069,33 @@ pub fn prepare_htr_dual_branch_imagemagick(image_path: &Path) -> (PathBuf, PathB
     )
 }
 
+/// Fix 6.1: Rejects garbled / tofu / Private-Use-Area font encodings from `page.get_text("blocks")`
+/// so broken PDF text layers never slip through the Zero-OCR Fast Path.
+pub fn is_garbled_or_tofu_text(s: &str) -> bool {
+    let total = s.chars().filter(|c| !c.is_whitespace()).count();
+    if total < 8 {
+        return true;
+    }
+    let bad = s
+        .chars()
+        .filter(|&c| {
+            c == '\u{FFFD}'
+                || ('\u{E000}'..='\u{F8FF}').contains(&c)
+                || (c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
+        })
+        .count();
+    (bad as f64 / total as f64) > 0.03
+}
+
 enum PyMuPdfOutcome {
     NativeTextFastPath(String, &'static str),
     ImagePath(PathBuf, &'static str),
 }
 
-/// Stage 1 OCR Gate — PyMuPDF (`fitz`) Native Text & Embedded Image Fast Path (`ARKIB_PYMUPDF_URL`):
-/// 1. Checks `page.get_text("blocks")` first: if clean selectable text exists, returns immediately (Zero-OCR Fast Path).
-/// 2. For scanned pages, extracts raw embedded images via `page.get_images()` at native DPI (no resampling blur).
+/// Stage 1 OCR Gate — PyMuPDF (`fitz`) Native Text & Embedded Image Gate (`ARKIB_PYMUPDF_URL`):
+/// 1. Checks `page.get_text("blocks")` first AND validates against tofu/garbled glyphs (`is_garbled_or_tofu_text`).
+/// 2. For scanned pages, extracts raw embedded images (`page.get_images()`); if effective DPI < 250,
+///    re-renders cleanly with PyMuPDF at 300 DPI.
 async fn run_pymupdf_gate_if_pdf(input_path: &Path) -> PyMuPdfOutcome {
     let is_pdf = input_path
         .extension()
@@ -1029,6 +1113,7 @@ async fn run_pymupdf_gate_if_pdf(input_path: &Path) -> PyMuPdfOutcome {
     {
         let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
         if let Ok(client) = reqwest::Client::builder()
+            .no_proxy()
             .timeout(std::time::Duration::from_secs(60))
             .build()
             && let Ok(resp) = client
@@ -1037,6 +1122,8 @@ async fn run_pymupdf_gate_if_pdf(input_path: &Path) -> PyMuPdfOutcome {
                     "pdf_base64": b64,
                     "check_native_text": true,
                     "extract_embedded_images": true,
+                    "min_dpi": 250,
+                    "fallback_render_dpi": 300,
                     "page": 0
                 }))
                 .send()
@@ -1048,11 +1135,11 @@ async fn run_pymupdf_gate_if_pdf(input_path: &Path) -> PyMuPdfOutcome {
                 .get("native_text")
                 .and_then(Value::as_str)
                 .map(str::trim)
-                .filter(|s| s.len() >= 12)
+                .filter(|s| s.len() >= 12 && !is_garbled_or_tofu_text(s))
             {
                 return PyMuPdfOutcome::NativeTextFastPath(
                     native_txt.to_string(),
-                    "PyMuPDF Zero-OCR Fast Path (page.get_text blocks)",
+                    "PyMuPDF Zero-OCR Fast Path (page.get_text blocks; tofu-checked)",
                 );
             }
             if let Some(img_b64) = body.get("image_base64").and_then(Value::as_str)
@@ -1061,9 +1148,17 @@ async fn run_pymupdf_gate_if_pdf(input_path: &Path) -> PyMuPdfOutcome {
                 let out_path =
                     std::env::temp_dir().join(format!("arkib_pymupdf_{}.png", std::process::id()));
                 if std::fs::write(&out_path, png_bytes).is_ok() {
+                    let rerendered = body
+                        .get("effective_dpi")
+                        .and_then(Value::as_f64)
+                        .is_some_and(|d| d < 250.0);
                     return PyMuPdfOutcome::ImagePath(
                         out_path,
-                        "PyMuPDF Raw Embedded Image Extract (page.get_images native DPI)",
+                        if rerendered {
+                            "PyMuPDF 300 DPI Re-Render (embedded image DPI < 250)"
+                        } else {
+                            "PyMuPDF Raw Embedded Image Extract (page.get_images >= 250 DPI)"
+                        },
                     );
                 }
             }
@@ -1088,21 +1183,13 @@ pub async fn run_specialized_recognition_and_postcorrect(
 ) -> Value {
     let t0 = Instant::now();
     let is_htr = track == OcrTrack::TrackCHandwrittenManuscript;
-    let conf_threshold: f64 = std::env::var("ARKIB_HTR_CONF_THRESHOLD")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(0.75);
-    let target_strip_h: u32 = std::env::var("ARKIB_HTR_LINE_HEIGHT")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(64)
-        .clamp(48, 64);
+    let target_strip_h: u32 = track.target_line_height_px();
 
     // Stage 1 OCR Fast Path: PyMuPDF native text gate before any rasterization
     let (pdf_resolved_path, pymupdf_status) = match run_pymupdf_gate_if_pdf(image_path).await {
         PyMuPdfOutcome::NativeTextFastPath(native_txt, status_lbl) => {
-            let post = post_correct_jawi_ocr(&native_txt);
-            let norm_jawi = post["normalized_jawi"]
+            let post = post_correct_jawi_ocr_guarded(&native_txt, 0.95, false);
+            let norm_jawi = post["jawi_normalized"]
                 .as_str()
                 .unwrap_or(&native_txt)
                 .to_string();
@@ -1124,29 +1211,37 @@ pub async fn run_specialized_recognition_and_postcorrect(
         PyMuPdfOutcome::ImagePath(p, st) => (p, st),
     };
 
-    // Stage 2: ImageMagick Preparation (Archival-Safe OCR vs Dual-Branch HTR)
-    let p_for_im = pdf_resolved_path.clone();
+    // Stage 3: DocLayout-YOLO ONNX zone detection + 10 px box padding + Stage-3 Seal/Rubrication Masking
+    // & Marginalia Overlap (> 30%) Guard BEFORE Stage 4 Kraken/PaddleOCR!
+    let stage3_zones = detect_page_zones(cfg, &pdf_resolved_path, track, segmented_lines);
+    let (htr_masked_input, seal_masked_in_stage3, overlap_review) =
+        prepare_stage3_seal_mask_and_overlap_guard(&pdf_resolved_path, &stage3_zones);
+
+    // Stage 2: ImageMagick Preparation (single global deskew here; NO -lat on any Jawi path!)
+    let p_for_im = htr_masked_input.clone();
+    let allow_lat = track == OcrTrack::TrackAPrintedRumi;
     let (branch_a_path, branch_b_path, imagemagick_status) = if is_htr {
         tokio::task::spawn_blocking(move || prepare_htr_dual_branch_imagemagick(&p_for_im))
             .await
             .unwrap_or_else(|_| {
                 (
-                    pdf_resolved_path.clone(),
-                    pdf_resolved_path.clone(),
+                    htr_masked_input.clone(),
+                    htr_masked_input.clone(),
                     "Native Rust fallback",
                 )
             })
     } else {
-        let (p_out, st) =
-            tokio::task::spawn_blocking(move || preprocess_ocr_with_imagemagick(&p_for_im))
-                .await
-                .unwrap_or_else(|_| (pdf_resolved_path.clone(), "Native Rust fallback"));
+        let (p_out, st) = tokio::task::spawn_blocking(move || {
+            preprocess_ocr_with_imagemagick(&p_for_im, allow_lat)
+        })
+        .await
+        .unwrap_or_else(|_| (htr_masked_input.clone(), "Native Rust fallback"));
         (p_out.clone(), p_out, st)
     };
 
     let mut engine_used = "chat_vlm_chunk_fallback";
     let mut raw_text: Option<String> = None;
-    let mut stage5_fallback_lines = 0usize;
+    let mut stage5_vlm_suggestions = 0usize;
     let mut low_confidence_lines: Vec<Value> = Vec::new();
     let mut alto_xml: Option<String> = None;
     let mut alto_line_coordinates: Vec<Value> = Vec::new();
@@ -1161,13 +1256,14 @@ pub async fn run_specialized_recognition_and_postcorrect(
                 raw_text = Some(txt);
             }
         }
-        OcrTrack::TrackBPrintedJawi => {
+        OcrTrack::TrackBPrintedJawiShapeOnly => {
+            // Fix 2: PaddleOCR Arabic is shape-only draft, NEVER final Jawi!
             if let Ok(url) = std::env::var("ARKIB_PADDLEOCR_JAWI_URL")
                 .or_else(|_| std::env::var("ARKIB_PADDLEOCR_URL"))
                 && !url.trim().is_empty()
                 && let Some(txt) = call_paddleocr_service(url.trim(), &branch_a_path, track).await
             {
-                engine_used = "PyMuPDF + ImageMagick + PaddleOCR (PP-DocLayout + Arabic/Jawi RTL)";
+                engine_used = "paddleocr-ar-shape-only";
                 raw_text = Some(txt);
             }
         }
@@ -1180,7 +1276,7 @@ pub async fn run_specialized_recognition_and_postcorrect(
                     .unwrap_or_else(|_| "budaya-lab/Jawi-OCR-Kraken-v1".to_string());
                 let is_rtl = std::env::var("ARKIB_KRAKEN_JAWI_MODEL").is_ok()
                     || std::env::var("ARKIB_KRAKEN_RUMI_MODEL").is_err();
-                if let Some(mut kresp) = call_kraken_htr_service(
+                if let Some(kresp) = call_kraken_htr_service(
                     url.trim(),
                     &branch_a_path,
                     &branch_b_path,
@@ -1190,7 +1286,7 @@ pub async fn run_specialized_recognition_and_postcorrect(
                 )
                 .await
                 {
-                    engine_used = "ImageMagick Dual-Branch + Kraken blla & CRNN (.mlmodel)";
+                    engine_used = "ImageMagick Grayscale + Kraken blla & CRNN (.mlmodel)";
                     alto_xml = kresp.alto_xml;
 
                     let jawi_vlm_model = std::env::var("ARKIB_JAWI_VLM_MODEL").unwrap_or_default();
@@ -1207,17 +1303,11 @@ pub async fn run_specialized_recognition_and_postcorrect(
                         None
                     };
 
-                    for (idx, line) in kresp.lines.iter_mut().enumerate() {
-                        let is_low = should_trigger_vlm_fallback(line.confidence, conf_threshold);
-                        alto_line_coordinates.push(json!({
-                            "line_index": idx,
-                            "text": line.text,
-                            "confidence": (line.confidence * 1000.0).round() / 1000.0,
-                            "polygon": line.polygon,
-                            "needs_human_verification": is_low,
-                        }));
+                    // Fix 6.7: VLM fallback is SUGGESTION ONLY — NEVER auto-overwrite Kraken's `line.text`!
+                    for (idx, line) in kresp.lines.iter().enumerate() {
+                        let is_low = line_needs_review(track, line.confidence);
+                        let mut vlm_suggestion: Option<String> = None;
                         if is_low {
-                            let mut vlm_repaired: Option<String> = None;
                             if let Some(ref rgb) = rgb_opt
                                 && let Some(seg) = segmented_lines.get(idx)
                             {
@@ -1235,21 +1325,29 @@ pub async fn run_specialized_recognition_and_postcorrect(
                                     )
                                     .await
                                     {
-                                        line.text = vlm_line.clone();
-                                        vlm_repaired = Some(vlm_line);
-                                        stage5_fallback_lines += 1;
+                                        vlm_suggestion = Some(vlm_line);
+                                        stage5_vlm_suggestions += 1;
                                     }
                                 }
                             }
                             low_confidence_lines.push(json!({
                                 "line_index": idx,
                                 "confidence": (line.confidence * 1000.0).round() / 1000.0,
-                                "text": line.text,
+                                "jawi_original": line.text,
                                 "polygon": line.polygon,
-                                "vlm_fallback_applied": vlm_repaired.is_some(),
-                                "needs_human_verification": true,
+                                "vlm_suggestion": vlm_suggestion,
+                                "vlm_suggestion_status": if vlm_suggestion.is_some() { "pending_human_review" } else { "none" },
+                                "needs_review": true,
                             }));
                         }
+                        alto_line_coordinates.push(json!({
+                            "line_index": idx,
+                            "text": line.text,
+                            "confidence": (line.confidence * 1000.0).round() / 1000.0,
+                            "polygon": line.polygon,
+                            "vlm_suggestion": vlm_suggestion,
+                            "needs_review": is_low,
+                        }));
                     }
 
                     if !kresp.lines.is_empty() {
@@ -1272,29 +1370,34 @@ pub async fn run_specialized_recognition_and_postcorrect(
                 if let Some(txt) =
                     call_dedicated_jawi_vlm(cfg, &branch_a_path, url.trim(), model.trim()).await
                 {
-                    engine_used = "ImageMagick + Dedicated Jawi VLM (Jawi-OCR-Qwen-v2)";
+                    engine_used = "ImageMagick + Dedicated Jawi VLM (Suggestion Mode)";
                     raw_text = Some(txt);
                 }
             }
         }
     }
 
-    if branch_a_path != image_path && branch_a_path != pdf_resolved_path {
+    if branch_a_path != image_path
+        && branch_a_path != pdf_resolved_path
+        && branch_a_path != htr_masked_input
+    {
         let _ = std::fs::remove_file(&branch_a_path);
     }
     if branch_b_path != image_path
         && branch_b_path != pdf_resolved_path
+        && branch_b_path != htr_masked_input
         && branch_b_path != branch_a_path
     {
         let _ = std::fs::remove_file(&branch_b_path);
+    }
+    if htr_masked_input != image_path && htr_masked_input != pdf_resolved_path {
+        let _ = std::fs::remove_file(&htr_masked_input);
     }
     if pdf_resolved_path != image_path {
         let _ = std::fs::remove_file(&pdf_resolved_path);
     }
 
     let elapsed_ms = t0.elapsed().as_millis() as u64;
-    // Stage 3: DocLayout-YOLO ONNX zone detection (or deterministic fallback zones)
-    let stage3_zones = detect_page_zones(cfg, image_path, track, segmented_lines);
     let stage3_zones_json: Vec<Value> = stage3_zones
         .iter()
         .map(|z| {
@@ -1308,9 +1411,9 @@ pub async fn run_specialized_recognition_and_postcorrect(
         .collect();
 
     if let Some(extracted) = raw_text {
-        // Stage 6: Unicode normalization + dropped-dot rasm lexicon repair + Rumi decode + Hijri colophon dates
-        let post = post_correct_jawi_ocr(&extracted);
-        let norm_jawi = post["normalized_jawi"]
+        // Stage 7: Separate jawi_original (untouched) + jawi_normalized (search-only) + single-candidate FST guard
+        let post = post_correct_jawi_ocr_guarded(&extracted, 0.85, false);
+        let norm_jawi = post["jawi_normalized"]
             .as_str()
             .unwrap_or(&extracted)
             .to_string();
@@ -1322,14 +1425,15 @@ pub async fn run_specialized_recognition_and_postcorrect(
             .to_string();
         let colophon_dates = extract_hijri_colophon_dates(&norm_jawi);
 
-        // Stage 8: Per-zone JSON archive ({ page, zone, engine, jawi, rumi, confidence, bbox })
-        // + optional PyMuPDF invisible-text Searchable PDF builder
+        // Stage 8: Per-zone JSON archive with jawi_original, jawi_normalized, Track B shape-only downgrade,
+        // split confidence gates & overlap_review
         let stage8_records = build_stage8_archive_records(
             track,
             &stage3_zones,
             &alto_line_coordinates,
-            &norm_jawi,
+            &extracted,
             &rumi_text,
+            overlap_review,
         );
         let (archive_json_path, searchable_pdf_path, searchable_pdf_status) =
             persist_stage8_archive_outputs(cfg, image_path, &stage8_records).await;
@@ -1343,12 +1447,18 @@ pub async fn run_specialized_recognition_and_postcorrect(
             "elapsed_ms": elapsed_ms,
             "stage3_detected_zones": {
                 "page": 1,
+                "seal_masked_for_htr": seal_masked_in_stage3,
+                "overlap_review": overlap_review,
                 "zones": stage3_zones_json,
             },
-            "confidence_gate_threshold": conf_threshold,
+            "confidence_gates": {
+                "kraken_htr": 0.75,
+                "paddleocr_rumi": 0.85,
+                "paddleocr_ar_shape_only": "always_review"
+            },
             "low_confidence_lines_count": low_confidence_lines.len(),
             "low_confidence_lines": low_confidence_lines,
-            "stage5_vlm_fallback_lines": stage5_fallback_lines,
+            "stage5_vlm_suggestions_count": stage5_vlm_suggestions,
             "alto_xml_retained": alto_xml.is_some(),
             "alto_xml": alto_xml,
             "alto_line_coordinates": alto_line_coordinates,
@@ -1371,10 +1481,17 @@ pub async fn run_specialized_recognition_and_postcorrect(
             "elapsed_ms": elapsed_ms,
             "stage3_detected_zones": {
                 "page": 1,
+                "seal_masked_for_htr": seal_masked_in_stage3,
+                "overlap_review": overlap_review,
                 "zones": stage3_zones_json,
             },
-            "confidence_gate_threshold": conf_threshold,
+            "confidence_gates": {
+                "kraken_htr": 0.75,
+                "paddleocr_rumi": 0.85,
+                "paddleocr_ar_shape_only": "always_review"
+            },
             "dewarped_strip_target_height_px": target_strip_h,
+            "line_strip_pad_y_px": track.line_strip_pad_y(),
             "note": format!(
                 "Strict required stack for {}: {:?}. Set ARKIB_PYMUPDF_URL / ARKIB_IMAGEMAGICK_BIN / ARKIB_PADDLEOCR_URL (OCR) or ARKIB_KRAKEN_URL + ARKIB_KRAKEN_JAWI_MODEL (HTR) and optional models/doclayout_yolo.onnx on the production server. Local titik-safe strips are ready below for VLM fallback.",
                 track.display_label(),
@@ -1576,11 +1693,12 @@ fn run_doclayout_yolo_onnx(
         }
     }
 
-    // Greedy NMS (IoU = 0.45)
+    // Greedy NMS (IoU = 0.45) + Fix 5.4: 10 px padding (8-12 px range) on all YOLO boxes before cropping
     cands.sort_by(|a, b| b.confidence.total_cmp(&a.confidence));
     let mut kept: Vec<DetectedZone> = Vec::new();
-    for cand in cands {
+    for mut cand in cands {
         if kept.iter().all(|k| bbox_iou(k.bbox, cand.bbox) < 0.45) {
+            cand.bbox = pad_zone_bbox(cand.bbox, 10, orig_w, orig_h);
             kept.push(cand);
         }
     }
@@ -1642,25 +1760,155 @@ pub fn detect_page_zones(
     zones
 }
 
+/// Fix 5: Pads YOLO zone boxes by 10 px (8-12 px safe range) so Jawi letters/titik aren't sliced.
+pub fn pad_zone_bbox(bbox: [u32; 4], pad_px: u32, img_w: u32, img_h: u32) -> [u32; 4] {
+    [
+        bbox[0].saturating_sub(pad_px),
+        bbox[1].saturating_sub(pad_px),
+        (bbox[2] + pad_px).min(img_w.saturating_sub(1)),
+        (bbox[3] + pad_px).min(img_h.saturating_sub(1)),
+    ]
+}
+
+/// Fraction of zone `a` covered by intersection with zone `b`.
+pub fn zone_overlap_fraction(a: [u32; 4], b: [u32; 4]) -> f64 {
+    let ix1 = a[0].max(b[0]);
+    let iy1 = a[1].max(b[1]);
+    let ix2 = a[2].min(b[2]);
+    let iy2 = a[3].min(b[3]);
+    if ix2 <= ix1 || iy2 <= iy1 {
+        return 0.0;
+    }
+    let inter = f64::from(ix2 - ix1) * f64::from(iy2 - iy1);
+    let area_a = f64::from(a[2].saturating_sub(a[0])) * f64::from(a[3].saturating_sub(a[1]));
+    inter / area_a.max(1.0)
+}
+
+/// Fix 5: Stage-3 Seal/Rubrication Masking & Marginalia Overlap Guard:
+/// - If a `seal` or `rubrication` zone overlaps `main_jawi` > 10%, creates an HTR-only copy
+///   with the overlapping seal/rubrication area whited-out (keeping original visual copy untouched!).
+/// - If `marginalia` overlaps `main_jawi` > 30%, flags `overlap_review = true` (no hard-crop).
+pub fn prepare_stage3_seal_mask_and_overlap_guard(
+    image_path: &Path,
+    zones: &[DetectedZone],
+) -> (PathBuf, bool, bool) {
+    let main_zones: Vec<[u32; 4]> = zones
+        .iter()
+        .filter(|z| matches!(z.zone_type, "main_jawi" | "main_text"))
+        .map(|z| z.bbox)
+        .collect();
+    if main_zones.is_empty() {
+        return (image_path.to_path_buf(), false, false);
+    }
+
+    let mut seals_to_mask: Vec<[u32; 4]> = Vec::new();
+    let mut overlap_review = false;
+
+    for z in zones {
+        if matches!(z.zone_type, "seal" | "rubrication")
+            && main_zones
+                .iter()
+                .any(|&mb| zone_overlap_fraction(z.bbox, mb) > 0.10)
+        {
+            seals_to_mask.push(z.bbox);
+        }
+        if z.zone_type == "marginalia"
+            && main_zones
+                .iter()
+                .any(|&mb| zone_overlap_fraction(z.bbox, mb) > 0.30)
+        {
+            overlap_review = true;
+        }
+    }
+
+    if seals_to_mask.is_empty() {
+        return (image_path.to_path_buf(), false, overlap_review);
+    }
+
+    if let Ok(img) = load_rgb_image(image_path) {
+        let mut htr_rgb = img.to_rgb8();
+        let (w, h) = htr_rgb.dimensions();
+        // Estimate paper background color from top-left margin
+        let paper_bg = *htr_rgb.get_pixel(2.min(w - 1), 2.min(h - 1));
+        for bbox in seals_to_mask {
+            let pbox = pad_zone_bbox(bbox, 4, w, h);
+            for y in pbox[1]..=pbox[3].min(h - 1) {
+                for x in pbox[0]..=pbox[2].min(w - 1) {
+                    htr_rgb.put_pixel(x, y, paper_bg);
+                }
+            }
+        }
+        let masked_path = std::env::temp_dir()
+            .join(format!("arkib_stage3_htr_masked_{}.png", std::process::id()));
+        if htr_rgb.save(&masked_path).is_ok() {
+            return (masked_path, true, overlap_review);
+        }
+    }
+
+    (image_path.to_path_buf(), false, overlap_review)
+}
+
 // ─── Stage 8: Per-Zone JSON Archive & PyMuPDF Searchable PDF Builder ─────────
 
 /// Builds the Stage 8 structured archival JSON records per page, per zone, per line:
-/// `{ page, zone, engine, jawi, rumi, confidence, bbox }`.
-/// For PaddleOCR zones: `engine: "paddleocr"` and `jawi: null`.
+/// - Fix 2: Track B (`printed_jawi_shape_only`) sets `engine: "paddleocr-ar-shape-only"`,
+///   `confidence: 0.0`, `needs_review: true`, `jawi: null`, `jawi_original: null`, `jawi_normalized: null`.
+/// - Fix 3 & 4: Stores `jawi_original` (untouched HTR) + `jawi_normalized` (search-only) separately,
+///   with `fst_repaired`, `fst_candidates_count`, and `ambiguous_candidates`.
+/// - Fix 6.3 & 6.7: Split confidence gates (Kraken < 0.75, PaddleOCR Rumi < 0.85) + VLM suggestions only.
 pub fn build_stage8_archive_records(
     track: OcrTrack,
     zones: &[DetectedZone],
     alto_lines: &[Value],
-    jawi_text: &str,
+    raw_text: &str,
     rumi_text: &str,
+    overlap_review: bool,
 ) -> Vec<Value> {
     let is_kraken = track == OcrTrack::TrackCHandwrittenManuscript;
-    let engine = if is_kraken { "kraken" } else { "paddleocr" };
+    let is_track_b = track == OcrTrack::TrackBPrintedJawiShapeOnly;
+    let engine = if is_kraken {
+        "kraken"
+    } else if is_track_b {
+        "paddleocr-ar-shape-only"
+    } else {
+        "paddleocr"
+    };
     let primary_zone = zones
         .first()
         .map(|z| z.zone_type)
-        .unwrap_or(if is_kraken { "main_jawi" } else { "main_text" });
+        .unwrap_or(if is_kraken {
+            "main_jawi"
+        } else if is_track_b {
+            "printed_jawi_shape_only"
+        } else {
+            "main_text"
+        });
     let primary_bbox = zones.first().map(|z| z.bbox).unwrap_or([0, 0, 0, 0]);
+    let is_protected_zone = matches!(primary_zone, "colophon" | "seal");
+
+    // Fix 2: Never auto-accept Track B PaddleOCR Arabic as final Jawi!
+    if is_track_b {
+        return vec![json!({
+            "schema_version": "2.1",
+            "page": 1,
+            "zone": primary_zone,
+            "engine": "paddleocr-ar-shape-only",
+            "jawi": Value::Null,
+            "jawi_original": Value::Null,
+            "jawi_normalized": Value::Null,
+            "shape_only_draft": raw_text,
+            "rumi": Value::Null,
+            "confidence": 0.0,
+            "needs_review": true,
+            "fst_repaired": false,
+            "fst_candidates_count": 0,
+            "ambiguous_candidates": [],
+            "vlm_suggestion": Value::Null,
+            "overlap_review": overlap_review,
+            "bbox": primary_bbox,
+            "note": "PaddleOCR Arabic is shape-only and cannot decode Jawi letters (چ ڠ ڤ ݢ ڽ). Routed to Kraken printed-Jawi or human review queue.",
+        })];
+    }
 
     if !alto_lines.is_empty() {
         return alto_lines
@@ -1668,34 +1916,71 @@ pub fn build_stage8_archive_records(
             .map(|l| {
                 let txt = l.get("text").and_then(Value::as_str).unwrap_or("");
                 let conf = l.get("confidence").and_then(Value::as_f64).unwrap_or(0.90);
+                let vlm_sugg = l.get("vlm_suggestion").cloned().unwrap_or(Value::Null);
+                let post = if is_kraken {
+                    post_correct_jawi_ocr_guarded(txt, conf, is_protected_zone)
+                } else {
+                    json!({})
+                };
+                let jawi_norm = post["jawi_normalized"].as_str().unwrap_or(txt);
                 let decoded_line = if is_kraken {
-                    decode_jawi_text(txt.to_string())
+                    decode_jawi_text(jawi_norm.to_string())
                         .ok()
                         .and_then(|v| v["standard_malay_rumi_text"].as_str().map(str::to_string))
                         .unwrap_or_else(|| txt.to_string())
                 } else {
                     txt.to_string()
                 };
+                let review = line_needs_review(track, conf)
+                    || post["needs_review"].as_bool().unwrap_or(false)
+                    || overlap_review;
                 json!({
+                    "schema_version": "2.1",
                     "page": 1,
                     "zone": primary_zone,
                     "engine": engine,
                     "jawi": if is_kraken { Value::String(txt.to_string()) } else { Value::Null },
+                    "jawi_original": if is_kraken { Value::String(txt.to_string()) } else { Value::Null },
+                    "jawi_normalized": if is_kraken { Value::String(jawi_norm.to_string()) } else { Value::Null },
                     "rumi": decoded_line,
                     "confidence": (conf * 1000.0).round() / 1000.0,
+                    "needs_review": review,
+                    "fst_repaired": post["fst_repaired"].as_bool().unwrap_or(false),
+                    "fst_candidates_count": post["fst_candidates_count"].as_u64().unwrap_or(0),
+                    "ambiguous_candidates": post.get("ambiguous_candidates").cloned().unwrap_or_else(|| json!([])),
+                    "vlm_suggestion": vlm_sugg,
+                    "overlap_review": overlap_review,
                     "bbox": primary_bbox,
                 })
             })
             .collect();
     }
 
+    let post = if is_kraken {
+        post_correct_jawi_ocr_guarded(raw_text, 0.90, is_protected_zone)
+    } else {
+        json!({})
+    };
+    let jawi_norm = post["jawi_normalized"].as_str().unwrap_or(raw_text);
+    let review = line_needs_review(track, 0.90)
+        || post["needs_review"].as_bool().unwrap_or(false)
+        || overlap_review;
     vec![json!({
+        "schema_version": "2.1",
         "page": 1,
         "zone": primary_zone,
         "engine": engine,
-        "jawi": if is_kraken { Value::String(jawi_text.to_string()) } else { Value::Null },
-        "rumi": if rumi_text.is_empty() { jawi_text } else { rumi_text },
+        "jawi": if is_kraken { Value::String(raw_text.to_string()) } else { Value::Null },
+        "jawi_original": if is_kraken { Value::String(raw_text.to_string()) } else { Value::Null },
+        "jawi_normalized": if is_kraken { Value::String(jawi_norm.to_string()) } else { Value::Null },
+        "rumi": if rumi_text.is_empty() { raw_text } else { rumi_text },
         "confidence": 0.90,
+        "needs_review": review,
+        "fst_repaired": post["fst_repaired"].as_bool().unwrap_or(false),
+        "fst_candidates_count": post["fst_candidates_count"].as_u64().unwrap_or(0),
+        "ambiguous_candidates": post.get("ambiguous_candidates").cloned().unwrap_or_else(|| json!([])),
+        "vlm_suggestion": Value::Null,
+        "overlap_review": overlap_review,
         "bbox": primary_bbox,
     })]
 }
@@ -1781,11 +2066,13 @@ mod tests {
             &[],
             "اركيب نڬارا مليسيا",
             "Arkib Negara Malaysia",
+            false,
         );
         assert_eq!(kraken_recs.len(), 1);
         assert_eq!(kraken_recs[0]["engine"], "kraken");
         assert_eq!(kraken_recs[0]["zone"], "main_jawi");
-        assert_eq!(kraken_recs[0]["jawi"], "اركيب نڬارا مليسيا");
+        assert_eq!(kraken_recs[0]["jawi_original"], "اركيب نڬارا مليسيا");
+        assert_eq!(kraken_recs[0]["jawi_normalized"], "ارکيب نݢارا مليسيا".replace('ي', "ی"));
         assert_eq!(kraken_recs[0]["rumi"], "Arkib Negara Malaysia");
 
         let paddle_recs = build_stage8_archive_records(
@@ -1794,10 +2081,96 @@ mod tests {
             &[],
             "",
             "ARKIB NEGARA MALAYSIA 1957",
+            false,
         );
         assert_eq!(paddle_recs[0]["engine"], "paddleocr");
         assert!(paddle_recs[0]["jawi"].is_null());
         assert_eq!(paddle_recs[0]["rumi"], "ARKIB NEGARA MALAYSIA 1957");
+    }
+
+    #[test]
+    fn test_track_b_paddleocr_arabic_not_auto_accepted_as_jawi() {
+        // Fix 2: Track B containing چ and ڠ must NEVER be auto-accepted as final Jawi
+        let zones = vec![DetectedZone {
+            zone_type: "printed_jawi_shape_only",
+            bbox: [20, 20, 300, 120],
+            confidence: 0.88,
+            detector: "DocLayout-YOLO ONNX",
+        }];
+        let recs = build_stage8_archive_records(
+            OcrTrack::TrackBPrintedJawiShapeOnly,
+            &zones,
+            &[],
+            "چاري ڤڠݢيل",
+            "",
+            false,
+        );
+        assert_eq!(recs[0]["engine"], "paddleocr-ar-shape-only");
+        assert_eq!(recs[0]["confidence"], 0.0);
+        assert_eq!(recs[0]["needs_review"], true);
+        assert!(recs[0]["jawi"].is_null());
+        assert!(recs[0]["jawi_original"].is_null());
+        assert_eq!(recs[0]["shape_only_draft"], "چاري ڤڠݢيل");
+    }
+
+    #[test]
+    fn test_stage3_seal_masking_and_marginalia_overlap_guard() {
+        // Fix 5: Seal overlapping main_jawi > 10% creates a masked HTR copy; marginalia > 30% sets overlap_review
+        let mut img = RgbImage::from_pixel(200, 200, Rgb([245, 240, 225]));
+        // Draw dark red seal inside main_jawi area
+        for y in 40..80 {
+            for x in 40..80 {
+                img.put_pixel(x, y, Rgb([180, 20, 20]));
+            }
+        }
+        let tmp = std::env::temp_dir().join("arkib_test_stage3_seal.png");
+        img.save(&tmp).expect("save seal test image");
+        let zones = vec![
+            DetectedZone {
+                zone_type: "main_jawi",
+                bbox: [20, 20, 180, 180],
+                confidence: 0.92,
+                detector: "test",
+            },
+            DetectedZone {
+                zone_type: "seal",
+                bbox: [40, 40, 80, 80],
+                confidence: 0.90,
+                detector: "test",
+            },
+            DetectedZone {
+                zone_type: "marginalia",
+                bbox: [10, 20, 100, 140],
+                confidence: 0.85,
+                detector: "test",
+            },
+        ];
+        let (htr_path, seal_masked, overlap_review) =
+            prepare_stage3_seal_mask_and_overlap_guard(&tmp, &zones);
+        assert!(seal_masked, "Overlapping seal must be masked in Stage 3 HTR copy");
+        assert!(overlap_review, "Marginalia overlapping main_jawi > 30% must set overlap_review");
+        assert_ne!(htr_path, tmp, "HTR masked copy must be separate from original visual copy");
+        let _ = std::fs::remove_file(&tmp);
+        let _ = std::fs::remove_file(&htr_path);
+    }
+
+    #[test]
+    fn test_pymupdf_tofu_gate_and_split_confidence_gates() {
+        // Fix 6.1: Garbled/tofu text rejected; clean text accepted
+        assert!(is_garbled_or_tofu_text("hello \u{FFFD}\u{FFFD}\u{E001} world"));
+        assert!(!is_garbled_or_tofu_text("Arkib Negara Malaysia 1957 Official Record"));
+
+        // Fix 6.3: Split confidence gates
+        assert!(line_needs_review(OcrTrack::TrackCHandwrittenManuscript, 0.74));
+        assert!(!line_needs_review(OcrTrack::TrackCHandwrittenManuscript, 0.76));
+        assert!(line_needs_review(OcrTrack::TrackAPrintedRumi, 0.84));
+        assert!(!line_needs_review(OcrTrack::TrackAPrintedRumi, 0.86));
+        assert!(line_needs_review(OcrTrack::TrackBPrintedJawiShapeOnly, 0.99));
+
+        // Fix 6.4: Jawi 64px vs Rumi 48px
+        assert_eq!(OcrTrack::TrackCHandwrittenManuscript.target_line_height_px(), 64);
+        assert_eq!(OcrTrack::TrackCHandwrittenManuscript.line_strip_pad_y(), 12);
+        assert_eq!(OcrTrack::TrackAPrintedRumi.target_line_height_px(), 48);
     }
 
     #[test]
@@ -1833,7 +2206,7 @@ mod tests {
         );
         assert_eq!(
             OcrTrack::from_override("track_b"),
-            Some(OcrTrack::TrackBPrintedJawi)
+            Some(OcrTrack::TrackBPrintedJawiShapeOnly)
         );
     }
 

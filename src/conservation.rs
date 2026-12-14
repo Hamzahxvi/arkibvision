@@ -1577,30 +1577,71 @@ fn jawi_sauvola_binarize_preserve_titik(rgb: &RgbImage, red_mask: &[bool]) -> Rg
         }
     }
 
-    // Remove ONLY isolated 1-pixel dust specks (all 8 neighbors white) so real 1-dot *titik* are 100% preserved
+    // Fix 6.5: Stroke-aware speckle removal (< 3 px connected components ONLY if > 10 px away from any stroke).
+    // Any dot within 10 px of a letter stroke is 100% preserved so single-dot Jawi *titik* are never deleted.
     let mut clean_fg = fg.clone();
     if wi >= 3 && hi >= 3 {
-        for y in 1..(hi - 1) {
-            for x in 1..(wi - 1) {
+        let mut visited = vec![false; wi * hi];
+        let mut comp_is_tiny = vec![false; wi * hi];
+        let mut tiny_comps: Vec<Vec<(usize, usize)>> = Vec::new();
+        for y in 0..hi {
+            for x in 0..wi {
                 let idx = y * wi + x;
-                if !fg[idx] {
+                if !fg[idx] || visited[idx] {
                     continue;
                 }
-                let mut neighbors = 0u8;
-                for dy in -1isize..=1 {
-                    for dx in -1isize..=1 {
-                        if dx == 0 && dy == 0 {
-                            continue;
-                        }
-                        let ny = (y as isize + dy) as usize;
-                        let nx = (x as isize + dx) as usize;
-                        if fg[ny * wi + nx] {
-                            neighbors += 1;
+                let mut stack = vec![(x, y)];
+                let mut pixels: Vec<(usize, usize)> = Vec::new();
+                visited[idx] = true;
+                while let Some((cx, cy)) = stack.pop() {
+                    pixels.push((cx, cy));
+                    for dy in -1isize..=1 {
+                        for dx in -1isize..=1 {
+                            if dx == 0 && dy == 0 {
+                                continue;
+                            }
+                            let nx = cx as isize + dx;
+                            let ny = cy as isize + dy;
+                            if nx >= 0 && ny >= 0 && (nx as usize) < wi && (ny as usize) < hi {
+                                let nidx = (ny as usize) * wi + (nx as usize);
+                                if fg[nidx] && !visited[nidx] {
+                                    visited[nidx] = true;
+                                    stack.push((nx as usize, ny as usize));
+                                }
+                            }
                         }
                     }
                 }
-                if neighbors == 0 {
-                    clean_fg[idx] = false;
+                if pixels.len() < 3 {
+                    for &(px, py) in &pixels {
+                        comp_is_tiny[py * wi + px] = true;
+                    }
+                    tiny_comps.push(pixels);
+                }
+            }
+        }
+        // Only remove a < 3px speck if NO non-tiny stroke pixel lies within 10 px radius
+        for comp in tiny_comps {
+            let mut near_stroke = false;
+            'outer: for &(px, py) in &comp {
+                let y0 = py.saturating_sub(10);
+                let y1 = (py + 10).min(hi - 1);
+                let x0 = px.saturating_sub(10);
+                let x1 = (px + 10).min(wi - 1);
+                for sy in y0..=y1 {
+                    let row = sy * wi;
+                    for sx in x0..=x1 {
+                        let sidx = row + sx;
+                        if fg[sidx] && !comp_is_tiny[sidx] {
+                            near_stroke = true;
+                            break 'outer;
+                        }
+                    }
+                }
+            }
+            if !near_stroke {
+                for &(px, py) in &comp {
+                    clean_fg[py * wi + px] = false;
                 }
             }
         }
