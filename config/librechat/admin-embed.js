@@ -7789,8 +7789,26 @@
       lexiconPairs: []
     };
 
-    var keysHtml = ['چ', 'ڠ', 'ڤ', 'ݢ', 'ۏ', 'ڽ'].map(function (ch) {
-      return '<button type="button" class="a2ui-jawi-key" data-jw-key="' + ch + '" title="Sisip huruf ' + ch + '">' + ch + '</button>';
+    var jawiSpecial = { 'چ': 1, 'ڠ': 1, 'ڤ': 1, 'ݢ': 1, 'ۏ': 1, 'ڽ': 1 };
+    var jawiRows = [
+      ['ا', 'ب', 'ت', 'ة', 'ث', 'ج', 'چ', 'ح', 'خ', 'د', 'ذ', 'ر', 'ز'],
+      ['س', 'ش', 'ص', 'ض', 'ط', 'ظ', 'ع', 'غ', 'ڠ', 'ف', 'ڤ', 'ق', 'ک', 'ݢ'],
+      ['ل', 'م', 'ن', 'و', 'ۏ', 'ه', 'ء', 'ي', 'ى', 'ڽ']
+    ];
+    var kbdRowsHtml = jawiRows.map(function (row, idx) {
+      var btns = row.map(function (ch) {
+        var sp = jawiSpecial[ch]
+          ? ' style="border-color:rgba(99,102,241,0.55);background:rgba(99,102,241,0.14);font-weight:700"'
+          : '';
+        return '<button type="button" class="a2ui-jawi-key" data-jw-key="' + ch + '" title="Sisip huruf ' + ch + '"' + sp + '>' + ch + '</button>';
+      }).join('');
+      if (idx === 2) {
+        btns +=
+          '<button type="button" class="a2ui-jawi-key" data-jw-key=" " title="Ruang" style="min-width:56px;font-size:11px;font-family:inherit">Ruang</button>' +
+          '<button type="button" class="a2ui-jawi-key" data-jw-act="bksp" title="Padam satu huruf" style="min-width:58px;font-size:11px;font-family:inherit">⌫ Padam</button>' +
+          '<button type="button" class="a2ui-jawi-key" data-jw-act="clear" title="Kosongkan medan Jawi" style="min-width:68px;font-size:11px;font-family:inherit">Kosongkan</button>';
+      }
+      return '<div style="display:flex;flex-wrap:wrap;gap:4px;justify-content:center;direction:rtl">' + btns + '</div>';
     }).join('');
 
     container.innerHTML =
@@ -7798,12 +7816,15 @@
       '<div class="a2ui-jawi-pane-head" style="margin:0">' +
       '<div><strong style="font-size:13px">Ajar Kamus Jawi → Rumi DBP</strong>' +
       '<div style="font-size:11.5px;color:var(--sh-muted-fg)">Simpan pasangan perkataan Jawi &amp; ejaan Rumi DBP ke kamus sistem</div></div>' +
-      '<div class="a2ui-jawi-keys">' + keysHtml + '</div>' +
+      '<button type="button" class="a2ui-jawi-btn" id="' + uid + '_kbd_toggle" style="font-size:11.5px;padding:4px 9px">Sembunyi Papan Kekunci</button>' +
       '</div>' +
       '<div class="a2ui-jawi-lex-row">' +
       '<input type="text" class="a2ui-jawi-inp" dir="rtl" id="' + uid + '_lex_j" placeholder="Perkataan Jawi (cth: متهاري)"/>' +
       '<input type="text" class="a2ui-jawi-inp" id="' + uid + '_lex_r" placeholder="Ejaan Rumi DBP (cth: matahari)"/>' +
       '<button type="button" class="a2ui-jawi-btn" id="' + uid + '_lex_add">+ Tambah</button>' +
+      '</div>' +
+      '<div id="' + uid + '_kbd" style="display:flex;flex-direction:column;gap:5px;padding:8px;border:1px solid var(--sh-border,rgba(148,163,184,0.22));border-radius:8px;background:rgba(15,23,42,0.35)">' +
+      kbdRowsHtml +
       '</div>' +
       '<div class="a2ui-jawi-lex-list" id="' + uid + '_lex_list"></div>' +
       '<div class="a2ui-jawi-foot" style="padding-top:4px;border:none">' +
@@ -7816,6 +7837,15 @@
     var lexList = container.querySelector('#' + uid + '_lex_list');
     var saveBtn = container.querySelector('#' + uid + '_save');
     var statusEl = container.querySelector('#' + uid + '_status');
+    var kbdWrap = container.querySelector('#' + uid + '_kbd');
+    var kbdToggle = container.querySelector('#' + uid + '_kbd_toggle');
+    if (kbdToggle && kbdWrap) {
+      kbdToggle.onclick = function () {
+        var hidden = kbdWrap.style.display === 'none';
+        kbdWrap.style.display = hidden ? 'flex' : 'none';
+        kbdToggle.textContent = hidden ? 'Sembunyi Papan Kekunci' : 'Papan Kekunci Jawi';
+      };
+    }
 
     function setStatus(msg, isErr) {
       if (!statusEl) return;
@@ -7842,11 +7872,35 @@
       kbtn.onclick = function () {
         var ch = kbtn.getAttribute('data-jw-key') || '';
         if (!lexJ) return;
-        var sPos = lexJ.selectionStart || lexJ.value.length;
-        var ePos = lexJ.selectionEnd || lexJ.value.length;
+        var sPos = typeof lexJ.selectionStart === 'number' ? lexJ.selectionStart : lexJ.value.length;
+        var ePos = typeof lexJ.selectionEnd === 'number' ? lexJ.selectionEnd : lexJ.value.length;
         lexJ.value = lexJ.value.slice(0, sPos) + ch + lexJ.value.slice(ePos);
         lexJ.focus();
         lexJ.selectionStart = lexJ.selectionEnd = sPos + ch.length;
+      };
+    });
+    container.querySelectorAll('[data-jw-act]').forEach(function (abtn) {
+      abtn.onclick = function () {
+        if (!lexJ) return;
+        var act = abtn.getAttribute('data-jw-act');
+        if (act === 'clear') {
+          lexJ.value = '';
+          lexJ.focus();
+          return;
+        }
+        if (act === 'bksp') {
+          var sPos = typeof lexJ.selectionStart === 'number' ? lexJ.selectionStart : lexJ.value.length;
+          var ePos = typeof lexJ.selectionEnd === 'number' ? lexJ.selectionEnd : lexJ.value.length;
+          if (sPos !== ePos) {
+            lexJ.value = lexJ.value.slice(0, sPos) + lexJ.value.slice(ePos);
+            lexJ.focus();
+            lexJ.selectionStart = lexJ.selectionEnd = sPos;
+          } else if (sPos > 0) {
+            lexJ.value = lexJ.value.slice(0, sPos - 1) + lexJ.value.slice(ePos);
+            lexJ.focus();
+            lexJ.selectionStart = lexJ.selectionEnd = sPos - 1;
+          }
+        }
       };
     });
 
