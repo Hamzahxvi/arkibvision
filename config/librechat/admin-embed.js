@@ -10127,7 +10127,13 @@
     return etaState.dockEl;
   }
 
-  function syncQuickActionDock(root) {
+  function syncQuickActionDock() {
+    var existing = document.querySelector('[data-arkib-quick-dock="1"]');
+    if (existing) existing.remove();
+    etaState.dockEl = null;
+  }
+
+  function _unusedSyncQuickActionDock(root) {
     var ta = document.getElementById('prompt-textarea');
     var form = ta && ta.closest && ta.closest('form');
     if (!form || form.closest('#rf-admin-stage') || form.closest('#ac-drawer')) return;
