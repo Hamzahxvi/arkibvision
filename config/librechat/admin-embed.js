@@ -7782,13 +7782,19 @@
   function renderA2UIJawiEditor(container, spec) {
     var uid = 'a2jw_' + Math.random().toString(36).slice(2, 8);
     var split = splitJawiAndRumiFromReply(spec.initialReplyText || '');
+    // Strip Arabic harakat/baris diacritics (U+064B..U+065F, U+0670) so Box 1 shows pure unvocalized Jawi (not Arabic!)
+    var cleanJawi = (split.jawi || '').replace(/[\u064B-\u065F\u0670\u06D6-\u06ED]/g, '').trim();
+    // Strip heading labels like "Bacaan Penuh (Rumi DBP):" from Box 2 Rumi text
+    var cleanRumi = (split.rumi || '')
+      .replace(/^\s*(?:Bacaan Penuh\s*\(Rumi(?:\s*DBP)?\)|Full reading in Rumi)\s*:\s*/gim, '')
+      .trim();
     var stateJ = {
       sessionId: spec.canvasSessionId || 'latest',
-      initialJawi: split.jawi,
-      initialRumi: split.rumi,
-      rawOcrText: split.jawi || split.rumi,
-      jawiText: split.jawi,
-      rumiText: split.rumi,
+      initialJawi: cleanJawi,
+      initialRumi: cleanRumi,
+      rawOcrText: cleanJawi || cleanRumi,
+      jawiText: cleanJawi,
+      rumiText: cleanRumi,
       rumiManual: !split.jawi && !!split.rumi,
       verified: false,
       lexiconPairs: [],
