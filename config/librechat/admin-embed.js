@@ -10507,10 +10507,14 @@
   }
 
   function enhanceReplyBoxesWithShadcn() {
+    // Continuously strip Arabic harakat/baris marks even as tokens stream in live chat
+    document.querySelectorAll('.arkib-reply-box, .markdown, [data-testid*="message"]').forEach(function (el) {
+      if (el.closest('#rf-admin-stage') || el.closest('#ac-drawer')) return;
+      stripArabicHarakatInElement(el);
+    });
     var boxes = document.querySelectorAll('.arkib-reply-box:not([data-sh-enhanced])');
     boxes.forEach(function (box) {
       if (box.closest('#rf-admin-stage') || box.closest('#ac-drawer')) return;
-      stripArabicHarakatInElement(box);
       var txt = (box.innerText || '').trim();
       if (txt.length < 18) return;
       box.setAttribute('data-sh-enhanced', '1');
