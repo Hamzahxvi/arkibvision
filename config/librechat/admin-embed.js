@@ -10561,9 +10561,9 @@
   }
 
   function enhanceReplyBoxesWithShadcn() {
-    // Continuously strip Arabic harakat/baris marks even as tokens stream in live chat
-    document.querySelectorAll('main p, main li, main td, main th, main blockquote, .arkib-reply-box, .markdown, [data-testid*="message"]').forEach(function (el) {
-      if (el.closest('#rf-admin-stage') || el.closest('#ac-drawer')) return;
+    // Continuously strip Arabic harakat/baris marks even as tokens stream in live chat & Canvas drawer
+    document.querySelectorAll('main p, main li, main td, main th, main blockquote, .arkib-reply-box, .markdown, [data-testid*="message"], #ac-drawer [dir="rtl"], #ac-drawer .ac-diff-box').forEach(function (el) {
+      if (el.closest('#rf-admin-stage')) return;
       stripArabicHarakatInElement(el);
     });
     var boxes = document.querySelectorAll('.arkib-reply-box:not([data-sh-enhanced])');

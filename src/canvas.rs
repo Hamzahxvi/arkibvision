@@ -271,11 +271,12 @@ async fn canvas_get_session(
             out.insert("documents".into(), json!(docs));
             Value::Object(out)
         } else if kind == "ocr" {
-            let raw_jawi = session_map
-                .get("raw_jawi_text")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string();
+            let raw_jawi = crate::jawi::strip_arabic_harakat(
+                session_map
+                    .get("raw_jawi_text")
+                    .and_then(Value::as_str)
+                    .unwrap_or(""),
+            );
             let decoded = if !raw_jawi.trim().is_empty() {
                 decode_jawi_text(raw_jawi.clone()).unwrap_or_else(|_| json!({}))
             } else {

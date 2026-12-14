@@ -1277,8 +1277,16 @@ pub fn decode_jawi_or_rough_rumi_line(line: String) -> Result<Value, String> {
     Ok(json!({ "jawi": jawi, "rumi": rumi }))
 }
 
+/// Strip Arabic diacritics / harakat (`َ ُ ِ ْ ّ ً ٌ ٍ`) so Jawi output is strictly unvocalized Jawi.
+pub fn strip_arabic_harakat(s: &str) -> String {
+    s.chars()
+        .filter(|&c| !matches!(c, '\u{064B}'..='\u{065F}' | '\u{0670}' | '\u{06D6}'..='\u{06ED}'))
+        .collect()
+}
+
 /// Port of `decode_jawi_text` (`src/utils/jawi_decoder.py:403`).
 pub fn decode_jawi_text(text: String) -> Result<Value, String> {
+    let text = strip_arabic_harakat(&text);
     let mut jawi_lines: Vec<String> = Vec::new();
     let mut rumi_lines: Vec<String> = Vec::new();
     let mut total_jawi = 0usize;

@@ -1630,7 +1630,10 @@ impl ArkibService {
                 }
             }
             let mut sess = Map::new();
-            sess.insert("raw_jawi_text".to_string(), Value::String(text.to_string()));
+            sess.insert(
+                "raw_jawi_text".to_string(),
+                Value::String(crate::jawi::strip_arabic_harakat(text)),
+            );
             if let Ok(cid) = save_canvas_session(&self.cfg, "ocr", sess)
                 && let Some(obj) = res.as_object_mut()
             {
