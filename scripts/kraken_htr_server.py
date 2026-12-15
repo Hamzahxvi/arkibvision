@@ -24,7 +24,7 @@ from kraken.models import load_models
 app = FastAPI(title="ArkibVision Kraken 7.3 Jawi HTR", version="1.0.0")
 
 REPO_MODELS = Path(__file__).resolve().parent.parent / "models"
-DEFAULT_MODEL = str(REPO_MODELS / "best_0.9974.safetensors")
+DEFAULT_MODEL = str(REPO_MODELS / "jawi_arkib_best.safetensors")
 MODEL_PATH = os.environ.get("KRAKEN_MODEL_PATH", DEFAULT_MODEL)
 _NET_CACHE: Dict[str, Any] = {}
 

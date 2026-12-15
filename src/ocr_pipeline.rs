@@ -925,8 +925,8 @@ fn resolve_kraken_service_and_model() -> Option<(String, String)> {
 
     let local_model = env_model.or_else(|| {
         for cand in [
-            "models/best_0.9974.safetensors",
             "models/jawi_arkib_best.safetensors",
+            "models/best_0.9974.safetensors",
             "models/jawi_arkib_best.mlmodel",
         ] {
             if Path::new(cand).is_file() {
@@ -1339,7 +1339,7 @@ pub async fn run_specialized_recognition_and_postcorrect(
                 )
                 .await
             {
-                engine_used = "ImageMagick Grayscale + Kraken blla & CRNN (best_0.9974.safetensors)";
+                engine_used = "ImageMagick Grayscale + Kraken blla & CRNN (jawi_arkib_best.safetensors)";
                 alto_xml = kresp.alto_xml;
                 raw_text = Some(kresp.joined_text);
             } else if let Ok(url) = std::env::var("ARKIB_PADDLEOCR_JAWI_URL")
