@@ -6658,3 +6658,25 @@ html:not(.dark) #root .agent-turn .markdown.prose.message-content:not(:empty) {
 .sh-trace-card {
   padding: 2px 0 !important;
 }
+
+
+/* Remove container border & divider on Trace / Flow card completely */
+.arkib-flow-card,
+.arkib-flow-card.sh-trace-card,
+html:not(.dark) .arkib-flow-card,
+html:not(.dark) .arkib-flow-card.sh-trace-card,
+[data-arkib-flow-card] {
+  background: transparent !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  padding: 2px 0 !important;
+  margin: 4px 0 !important;
+}
+.arkib-flow-crumbs,
+html:not(.dark) .arkib-flow-crumbs {
+  background: transparent !important;
+  border: 0 !important;
+  padding: 0 0 4px 0 !important;
+  margin: 0 !important;
+}
