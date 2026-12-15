@@ -10992,13 +10992,15 @@
       if (txt.length < 18) return;
       // Never show image-tool follow-ups on pure text translations or chats with no images
       var isPureTranslate = /Glossary Locks|Indonesian leakage|kebocoran Indonesia|terjemahan rasmi/i.test(txt);
-      var chatHasImage = !!document.querySelector('main img[src*="/images/"], main img[src*="/uploads/"], main img[src*="/media/"], main img[src^="blob:"], main img[src^="data:image/"]');
+      var chatHasImage = !!document.querySelector('main img[src*="/images/"], main img[src*="/uploads/"], main img[src*="/media/"], main img[src*="/api/files/"], main img[src^="blob:"], main img[src^="data:image/"]');
       if (isPureTranslate || !chatHasImage) return;
       var isSceneSignEnhanced = /Isolated Signboard ROI|Scene Photo Preserved|Original Quality Preserved|Cropped Signboard ROI|papan tanda/i.test(txt) || !!box.querySelector('[data-a2ui-signboard-card="1"]');
       var isGeneralEnhanced = /Before\s*·\s*Original|After\s*·\s*Enhanced|Conservation & Integrity/i.test(txt) || !!box.querySelector('[data-a2ui-ba-grid="1"]');
-      var isForensicReply = /Ketulenan|Authenticity|fraud_risk|Forensic/i.test(txt);
-      var hasOcrText = /\b(Teks Jawi|Transkripsi Rumi|OCR|transkripsi|manuskrip|papan tanda|teks yang dikesan)\b/i.test(txt);
-      var hasHumanOrObj = /\b(kucing|haiwan|orang|individu|wajah|potret|lelaki|wanita|motosikal|bangunan|objek|cat|person|man|woman|portrait|building|animal|object)\b/i.test(txt);
+      var isForensicReply = /fraud_risk|Forensic Verdict|Verdict:\s*(LOW|MEDIUM|HIGH)|Error Level Analysis|\bELA\b|Copy-Move|Double JPEG|Skor Ketulenan|C2PA Manifest/i.test(txt);
+      var hasOcrText = /\b(Teks Jawi|Transkripsi Rumi|OCR|transkripsi|manuskrip|papan tanda|teks yang dikesan|document|manuscript|signboard|letter|certificate)\b/i.test(txt);
+      var isAnimalOrObject = /\b(cat|kitten|dog|puppy|bird|animal|pet|car|motorcycle|building|house|tree|flower|food|object|toy|kucing|anjing|haiwan|kereta|motosikal|bangunan|objek)\b/i.test(txt);
+      var isHuman = /\b(person|people|man|woman|boy|girl|child|human|face|faces|selfie|group photo|individu|orang|lelaki|wanita|kanak-kanak|wajah|muka)\b/i.test(txt) && !isAnimalOrObject;
+      var hasHumanOrObj = isHuman || isAnimalOrObject || /\b(portrait|potret|photo|foto|image|gambar|blurry|kabur)\b/i.test(txt);
       if (!isForensicReply && (isSceneSignEnhanced || isGeneralEnhanced || hasOcrText || hasHumanOrObj)) {
         var qChoices = [];
         if (isSceneSignEnhanced) {
@@ -11023,19 +11025,28 @@
             { key: '4', label: 'Nilai Kualiti & Kerosakan Imej', sub: 'Semak resolusi, pencahayaan, dan tahap kerosakan imej', prompt: 'Nilai kualiti resolusi, pencahayaan, dan tahap kerosakan gambar ini.' }
           ];
         } else if (hasOcrText) {
-          // Text-only image (OCR/HTR already done) -> enhance text image, check originality/AI, image quality
+          // Text-only image (OCR/HTR already done) -> enhance text image, translate DBP, check originality/AI, image quality
           qChoices = [
             { key: '1', label: 'Pulihara Imej Teks / Manuskrip', sub: 'Ratakan pencahayaan & tajamkan tulisan untuk bacaan dan OCR', prompt: 'Enhance this Jawi manuscript for reading and OCR' },
-            { key: '2', label: 'Semak Ketulenan & Tanda AI', sub: 'Semak ketulenan dokumen, metadata, atau sebarang suntingan AI', prompt: 'Semak ketulenan dokumen/gambar ini dan analisis sebarang tanda suntingan atau AI.' },
-            { key: '3', label: 'Nilai Kualiti & Kerosakan Imej', sub: 'Nilai tahap pudar, koyak, kulat, penuaan, dan cadangan pemuliharaan', prompt: 'Nilai tahap kerosakan, kualiti imej, dan cadangan pemuliharaan bagi dokumen ini.' }
+            { key: '2', label: 'Terjemah / Semak Bahasa Melayu (DBP)', sub: 'Terjemahkan atau sahkan ejaan mengikut piawaian DBP Malaysia', prompt: 'Terjemahkan atau semak teks ini mengikut piawaian Bahasa Melayu DBP Malaysia.' },
+            { key: '3', label: 'Semak Ketulenan & Tanda AI', sub: 'Semak ketulenan dokumen, metadata, atau sebarang suntingan AI', prompt: 'Semak ketulenan dokumen/gambar ini dan analisis sebarang tanda suntingan atau AI.' },
+            { key: '4', label: 'Nilai Kualiti & Kerosakan Dokumen', sub: 'Nilai tahap pudar, koyak, kulat, penuaan, dan cadangan pemuliharaan', prompt: 'Nilai tahap kerosakan, kualiti imej, dan cadangan pemuliharaan bagi dokumen ini.' }
+          ];
+        } else if (isHuman) {
+          // Human portrait/photo -> identify person, face restore, authenticity, quality
+          qChoices = [
+            { key: '1', label: 'Cam Individu dalam Direktori Arkib', sub: 'Kenal pasti identiti wajah daripada pangkalan data arkib', prompt: 'Kenal pasti wajah individu dalam gambar ini daripada direktori arkib.' },
+            { key: '2', label: 'Pulihara Wajah (CodeFormer · Visual Sahaja)', sub: 'Pulihkan kejelasan wajah kabur sambil mengekalkan identiti asal', prompt: 'Pulihkan kejelasan wajah dalam gambar ini menggunakan mode face_restore dan paparkan perbandingan sebelum & selepas.' },
+            { key: '3', label: 'Semak Ketulenan & Tanda AI', sub: 'Analisis ketulenan gambar, metadata, atau tanda janaan AI', prompt: 'Semak ketulenan gambar ini dan analisis sebarang tanda suntingan atau AI.' },
+            { key: '4', label: 'Nilai Kualiti Imej', sub: 'Semak resolusi, pencahayaan, dan tahap kejelasan foto', prompt: 'Nilai kualiti resolusi, pencahayaan, dan kejelasan gambar ini.' }
           ];
         } else {
-          // Human or object only -> identify person/object, enhance face/object, check originality/AI, image quality
+          // Animal / object / blurry non-human photo -> AI enhance/sharpen first, authenticity, quality, object details
           qChoices = [
-            { key: '1', label: 'Cam Individu / Objek', sub: 'Kenal pasti individu atau objek dalam pangkalan data arkib', prompt: 'Kenal pasti wajah individu atau objek dalam gambar ini daripada direktori arkib.' },
-            { key: '2', label: 'Pulihara Wajah / Tajamkan Gambar', sub: 'Pulihkan kejelasan wajah atau objek dan bandingkan sebelum & selepas', prompt: 'Pulihkan dan tajamkan gambar ini serta paparkan perbandingan sebelum dan selepas.' },
-            { key: '3', label: 'Semak Ketulenan & Tanda AI', sub: 'Analisis ketulenan gambar, metadata, atau tanda janaan AI', prompt: 'Semak ketulenan gambar ini dan analisis sebarang tanda suntingan atau AI.' },
-            { key: '4', label: 'Nilai Kualiti Imej', sub: 'Semak resolusi, pencahayaan, dan tahap kejelasan gambar', prompt: 'Nilai kualiti resolusi, pencahayaan, dan kejelasan gambar ini.' }
+            { key: '1', label: 'Tajamkan & Pulihara Gambar (AI 2×)', sub: 'Pulihkan kejelasan imej kabur dan bandingkan sebelum & selepas', prompt: 'Enhance the last uploaded image using AI Super-Resolution (2x) and show before & after comparison.' },
+            { key: '2', label: 'Semak Ketulenan & Tanda AI', sub: 'Analisis ketulenan gambar, metadata, atau tanda janaan AI', prompt: 'Semak ketulenan gambar ini dan analisis sebarang tanda suntingan atau AI.' },
+            { key: '3', label: 'Nilai Kualiti Imej', sub: 'Semak resolusi, pencahayaan, dan tahap kejelasan gambar', prompt: 'Nilai kualiti resolusi, pencahayaan, dan kejelasan gambar ini.' },
+            { key: '4', label: 'Kenal Pasti Objek & Perincian', sub: 'Huraikan objek, latar belakang, dan konteks visual secara terperinci', prompt: 'Huraikan objek dan perincian visual dalam gambar ini dengan lebih mendalam.' }
           ];
         }
         var qBox = document.createElement('div');
