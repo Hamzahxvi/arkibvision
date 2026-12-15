@@ -9639,14 +9639,6 @@
         if (!latestSaved || latestSaved.status !== 'cancelled') {
           var durSec = Math.max(1, Math.round((Date.now() - (info.startedAt || Date.now())) / 1000));
           saveChatStatusEntry(cid, { status: 'done', title: info.title });
-          if (cid !== currentConvId) {
-            showProcessNotification(
-              'done',
-              'Selesai · ' + info.title,
-              'Jawapan arkib telah siap (' + durSec + 's). Klik untuk terus lihat.',
-              info.href
-            );
-          }
         }
       }
     });
@@ -9859,12 +9851,6 @@
           saveChatStatusEntry(endCid, { status: 'done', title: chatTitle });
         }
         renderEtaBar('done', totalSec);
-        showProcessNotification(
-          'done',
-          'Selesai · ' + chatTitle,
-          'Jawapan arkib anda telah siap dalam ' + totalSec.toFixed(1) + 's.',
-          ''
-        );
         etaState.hideTimer = setTimeout(function () {
           if (!etaState.generating) renderEtaBar('hidden', 0);
         }, 4000);
@@ -10609,26 +10595,97 @@
     }
   }
 
-  function enhanceReplyBoxesWithShadcn() {
-    // AffectUI Thinking Loader: show smoothly on any active streaming turn waiting for tokens
-    document.querySelectorAll('.agent-turn .markdown.prose.message-content.result-streaming, .agent-turn .markdown.prose.message-content.submitting').forEach(function (md) {
-      if (md.closest('#rf-admin-stage') || md.closest('#ac-drawer')) return;
-      var turn = md.closest('.agent-turn') || md.parentElement;
-      if (!turn || turn.querySelector('.affect-thinking-loader')) return;
-      var tl = document.createElement('div');
-      tl.className = 'affect-thinking-loader affect-thinking-live';
-      tl.setAttribute('role', 'status');
-      tl.innerHTML =
-        '<span class="affect-thinking-dots"><span class="affect-thinking-dot"></span><span class="affect-thinking-dot"></span><span class="affect-thinking-dot"></span></span>' +
-        '<span class="affect-thinking-text">Thinking…</span>';
-      md.parentNode.insertBefore(tl, md);
-    });
-    document.querySelectorAll('.affect-thinking-live').forEach(function (tl) {
-      var turn = tl.closest('.agent-turn') || tl.parentElement;
-      if (!turn || !turn.querySelector('.result-streaming, .submitting')) {
-        tl.remove();
+  var AFFECT_THINKING_STATES = [
+    'Analyzing request and visual context…',
+    'Running local archival pipeline…',
+    'Verifying accuracy and DBP standards…',
+    'Synthesizing structured response…'
+  ];
+  var affectThinkTimer = null;
+
+  function syncAffectThinkingState() {
+    var stopBtn = document.querySelector('form button[aria-label*="Stop"], form button[aria-label*="Henti"], button[data-testid*="stop"]');
+    var streamingMds = document.querySelectorAll('.agent-turn .markdown.prose.message-content.result-streaming, .agent-turn .markdown.prose.message-content.submitting');
+    var turns = document.querySelectorAll('.agent-turn');
+    var lastTurn = turns.length ? turns[turns.length - 1] : null;
+    var activeTurn = streamingMds.length
+      ? (streamingMds[streamingMds.length - 1].closest('.agent-turn') || lastTurn)
+      : (stopBtn ? lastTurn : null);
+
+    // Clean up any stale loaders on non-active turns
+    document.querySelectorAll('.affect-thinking-live').forEach(function (el) {
+      if (!activeTurn || !activeTurn.contains(el)) {
+        var oldTurn = el.closest('.agent-turn');
+        if (oldTurn) oldTurn.classList.remove('affect-is-thinking');
+        el.remove();
       }
     });
+
+    if (!activeTurn || activeTurn.closest('#rf-admin-stage') || activeTurn.closest('#ac-drawer')) {
+      if (affectThinkTimer) { clearInterval(affectThinkTimer); affectThinkTimer = null; }
+      return;
+    }
+
+    // Only show while waiting / streaming (hide once substantial answer text is rendered and stopBtn gone)
+    var mdEl = activeTurn.querySelector('.markdown.prose.message-content');
+    var hasFullText = mdEl && (mdEl.innerText || '').trim().length > 40 && !stopBtn;
+    if (hasFullText) {
+      activeTurn.classList.remove('affect-is-thinking');
+      var ex = activeTurn.querySelector('.affect-thinking-live');
+      if (ex) ex.remove();
+      return;
+    }
+
+    activeTurn.classList.add('affect-is-thinking');
+    var wrap = activeTurn.querySelector('.affect-thinking-live');
+    if (!wrap) {
+      wrap = document.createElement('div');
+      wrap.className = 'affect-thinking-state affect-thinking-live';
+      wrap.setAttribute('role', 'status');
+      wrap.setAttribute('aria-live', 'polite');
+      wrap.setAttribute('data-started-at', String(Date.now()));
+      wrap.setAttribute('data-step-idx', '0');
+      wrap.innerHTML =
+        '<div class="affect-thinking-loader">' +
+        '<span class="affect-thinking-dots"><span class="affect-thinking-dot"></span><span class="affect-thinking-dot"></span><span class="affect-thinking-dot"></span></span>' +
+        '<span class="affect-thinking-text">Thinking</span>' +
+        '<span class="affect-thinking-elapsed">0s</span>' +
+        '</div>' +
+        '<div class="affect-thinking-phase">' + AFFECT_THINKING_STATES[0] + '</div>';
+      if (mdEl && mdEl.parentNode) mdEl.parentNode.insertBefore(wrap, mdEl);
+      else activeTurn.appendChild(wrap);
+    }
+
+    if (!affectThinkTimer) {
+      affectThinkTimer = setInterval(function () {
+        var live = document.querySelector('.affect-thinking-live');
+        if (!live) {
+          clearInterval(affectThinkTimer);
+          affectThinkTimer = null;
+          return;
+        }
+        var started = parseInt(live.getAttribute('data-started-at') || String(Date.now()), 10);
+        var sec = Math.max(0, Math.floor((Date.now() - started) / 1000));
+        var elSpan = live.querySelector('.affect-thinking-elapsed');
+        if (elSpan) elSpan.textContent = sec + 's';
+        var phaseIdx = Math.min(AFFECT_THINKING_STATES.length - 1, Math.floor(sec / 6));
+        var prevIdx = parseInt(live.getAttribute('data-step-idx') || '0', 10);
+        if (phaseIdx !== prevIdx) {
+          live.setAttribute('data-step-idx', String(phaseIdx));
+          var ph = live.querySelector('.affect-thinking-phase');
+          if (ph) {
+            ph.classList.remove('is-enter');
+            void ph.offsetWidth;
+            ph.textContent = AFFECT_THINKING_STATES[phaseIdx];
+            ph.classList.add('is-enter');
+          }
+        }
+      }, 1000);
+    }
+  }
+
+  function enhanceReplyBoxesWithShadcn() {
+    syncAffectThinkingState();
 
     // Continuously strip Arabic harakat/baris marks even as tokens stream in live chat & Canvas drawer
     document.querySelectorAll('main p, main li, main td, main th, main blockquote, .arkib-reply-box, .markdown, [data-testid*="message"], #ac-drawer [dir="rtl"], #ac-drawer .ac-diff-box').forEach(function (el) {

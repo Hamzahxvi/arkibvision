@@ -6726,3 +6726,49 @@ html:not(.dark) .sh-slider::-moz-range-thumb {
   background: #0d0d0d;
   border-color: #ffffff;
 }
+
+
+/* AffectUI Thinking State (paired with Thinking Loader) + hide raw LibreChat white streaming dot */
+@keyframes affectPhaseFade {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.affect-thinking-state {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  margin: 6px 0 8px;
+}
+.affect-thinking-state .affect-thinking-loader {
+  margin: 0;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  padding: 2px 0;
+}
+.affect-thinking-elapsed {
+  font-size: 11.5px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  opacity: 0.6;
+  margin-left: 4px;
+}
+.affect-thinking-phase {
+  font-size: 12.5px;
+  color: #a1a1aa;
+  padding-left: 2px;
+  animation: affectPhaseFade 240ms ease;
+}
+html:not(.dark) .affect-thinking-phase {
+  color: #71717a;
+}
+.affect-thinking-phase.is-enter {
+  animation: affectPhaseFade 240ms ease;
+}
+/* Hide raw LibreChat white pulsing dot while AffectUI Thinking Loader + State is active */
+.agent-turn.affect-is-thinking .result-streaming:empty,
+.agent-turn.affect-is-thinking .result-streaming::after,
+.agent-turn.affect-is-thinking .animate-pulse {
+  display: none !important;
+  content: none !important;
+}
