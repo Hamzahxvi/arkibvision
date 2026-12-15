@@ -9741,6 +9741,12 @@
 
   function renderEtaBar(mode, elapsedSec) {
     var bar = ensureEtaBar(document.getElementById('root'));
+    if (bar) bar.style.display = 'none';
+    return;
+  }
+
+  function _unusedRenderEtaBar(mode, elapsedSec) {
+    var bar = ensureEtaBar(document.getElementById('root'));
     if (!bar) return;
     if (mode === 'hidden') {
       bar.style.display = 'none';
@@ -10628,10 +10634,17 @@
       var nodeHtml = isDone
         ? '<span class="affect-ts-node is-done" aria-hidden="true"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg></span>'
         : '<span class="affect-ts-node is-active" aria-hidden="true"><span class="affect-ts-pulse"></span></span>';
-      html += '<div class="' + cls + '">' + nodeHtml + '<span class="affect-ts-label">' + escHtml(AFFECT_THINKING_STATES[i]) + '</span></div>';
+      html += '<div class="' + cls + '">' + nodeHtml + '<span class="affect-ts-label">' + AFFECT_THINKING_STATES[i] + '</span></div>';
     }
     return html;
   }
+
+  var AFFECT_SKELETON_HTML =
+    '<div class="affect-skeleton-block" aria-hidden="true">' +
+      '<div class="affect-skeleton-line" style="width:92%"></div>' +
+      '<div class="affect-skeleton-line" style="width:76%"></div>' +
+      '<div class="affect-skeleton-line" style="width:54%"></div>' +
+    '</div>';
 
   function hideRedundantAgentChrome(turnEl, isThinking) {
     if (!turnEl) return;
@@ -10685,7 +10698,7 @@
   }
 
   function syncAffectThinkingState() {
-    var stopBtn = document.querySelector('form button[aria-label*="Stop"], form button[aria-label*="Henti"], button[data-testid*="stop"]');
+    var stopBtn = document.querySelector('button[data-testid="composer-stop-button"], button[aria-label*="Stop"], button[aria-label*="Henti"], button[data-testid*="stop"]');
     var streamingMds = document.querySelectorAll('.agent-turn .markdown.prose.message-content.result-streaming, .agent-turn .markdown.prose.message-content.submitting');
     var turns = document.querySelectorAll('.agent-turn');
     var lastTurn = turns.length ? turns[turns.length - 1] : null;
@@ -10746,7 +10759,8 @@
           '</div>' +
           '<span class="affect-thinking-elapsed">' + formatMinSec(0) + '</span>' +
         '</div>' +
-        '<div class="affect-ts-steps">' + renderAffectThinkingStepsHtml(0) + '</div>';
+        '<div class="affect-ts-steps">' + renderAffectThinkingStepsHtml(0) + '</div>' +
+        AFFECT_SKELETON_HTML;
       if (mdEl && mdEl.parentNode) mdEl.parentNode.insertBefore(wrap, mdEl);
       else activeTurn.appendChild(wrap);
     }
