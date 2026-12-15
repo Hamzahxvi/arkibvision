@@ -253,6 +253,13 @@ fn format_forensics_response(res: &Value) -> String {
     out
 }
 
+async fn call_tool(service: &Arc<ArkibService>, name: &str, args: Value) -> Value {
+    match dispatch_tool(service, name, args).await {
+        Ok(v) => v,
+        Err(e) => json!({ "error": e }),
+    }
+}
+
 async fn run_direct_pipeline(
     service: &Arc<ArkibService>,
     model: &str,
@@ -265,10 +272,10 @@ async fn run_direct_pipeline(
     match model {
         "arkib-jawi-htr" => {
             if !img_arg.is_empty() || user_text.trim().is_empty() {
-                let ocr = dispatch_tool(
+                let ocr = call_tool(
                     service,
                     "arkib_ocr_document",
-                    &json!({ "file_path": img_arg, "script_hint": "jawi" }),
+                    json!({ "file_path": img_arg, "script_hint": "jawi" }),
                 )
                 .await;
                 let jawi_txt = ocr
@@ -283,10 +290,10 @@ async fn run_direct_pipeline(
                     .chars()
                     .any(|c| ('\u{0600}'..='\u{077F}').contains(&c));
                 if has_jawi {
-                    let dec = dispatch_tool(
+                    let dec = call_tool(
                         service,
                         "arkib_decode_jawi",
-                        &json!({ "text": jawi_txt }),
+                        json!({ "text": jawi_txt }),
                     )
                     .await;
                     format_jawi_response(&ocr, Some(&dec))
@@ -294,20 +301,20 @@ async fn run_direct_pipeline(
                     format_jawi_response(&ocr, None)
                 }
             } else {
-                let dec = dispatch_tool(
+                let dec = call_tool(
                     service,
                     "arkib_decode_jawi",
-                    &json!({ "text": user_text }),
+                    json!({ "text": user_text }),
                 )
                 .await;
                 format_jawi_response(&dec, Some(&dec))
             }
         }
         "arkib-document-ocr" => {
-            let ocr = dispatch_tool(
+            let ocr = call_tool(
                 service,
                 "arkib_ocr_document",
-                &json!({ "file_path": img_arg }),
+                json!({ "file_path": img_arg }),
             )
             .await;
             format_jawi_response(&ocr, None)
@@ -339,10 +346,10 @@ async fn run_direct_pipeline(
             } else {
                 cleaned.trim()
             };
-            let res = dispatch_tool(
+            let res = call_tool(
                 service,
                 "arkib_translate_dbp",
-                &json!({ "text": payload_txt, "target_language": target }),
+                json!({ "text": payload_txt, "target_language": target }),
             )
             .await;
             res.get("translated_text")
@@ -363,20 +370,20 @@ async fn run_direct_pipeline(
             } else {
                 "auto"
             };
-            let res = dispatch_tool(
+            let res = call_tool(
                 service,
                 "arkib_enhance_image",
-                &json!({ "image_path": img_arg, "mode": mode }),
+                json!({ "image_path": img_arg, "mode": mode }),
             )
             .await;
             format_enhance_response(&res)
         }
         "arkib-face-biometrics" => {
             if !img_arg.is_empty() || user_text.trim().is_empty() {
-                let res = dispatch_tool(
+                let res = call_tool(
                     service,
                     "arkib_identify_faces",
-                    &json!({ "image_path": img_arg }),
+                    json!({ "image_path": img_arg }),
                 )
                 .await;
                 if let Some(md) = res.get("formatted_markdown").and_then(Value::as_str) {
@@ -397,10 +404,10 @@ async fn run_direct_pipeline(
                 }
                 out
             } else {
-                let res = dispatch_tool(
+                let res = call_tool(
                     service,
                     "arkib_search_identity",
-                    &json!({ "identity": user_text.trim(), "limit": 0 }),
+                    json!({ "identity": user_text.trim(), "limit": 0 }),
                 )
                 .await;
                 res.get("formatted_markdown")
@@ -411,15 +418,15 @@ async fn run_direct_pipeline(
         }
         "arkib-media-forensics" => {
             if lower.contains("integrit") || lower.contains("checksum") || (img_arg.is_empty() && !user_text.is_empty()) {
-                let res = dispatch_tool(service, "arkib_verify_integrity", &json!({})).await;
+                let res = call_tool(service, "arkib_verify_integrity", json!({})).await;
                 let status = res.get("status").and_then(Value::as_str).unwrap_or("unknown");
                 let verified = res.get("verified_files").and_then(Value::as_u64).unwrap_or(0);
                 format!("**Integriti Arkib (SHA-256):** `{status}` ({verified} fail disahkan).")
             } else {
-                let res = dispatch_tool(
+                let res = call_tool(
                     service,
                     "arkib_detect_authenticity",
-                    &json!({ "file_path": img_arg }),
+                    json!({ "file_path": img_arg }),
                 )
                 .await;
                 format_forensics_response(&res)
