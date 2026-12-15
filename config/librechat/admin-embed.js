@@ -9067,19 +9067,13 @@
       }
 
       var isCollapsed = !!(tInfo.flowState && tInfo.flowState.collapsed);
-      // While running, AffectUI Thinking State replaces the legacy "Preparing archival response... / Sedang diproses" bar
-      if (isRunning) {
-        meta.el.style.display = 'none';
-        return;
-      }
-      if (!isCancelled && !tInfo.flowState && meta.toolKey === '__chat_text__') {
+      // Replaced by collapsible AI Elements Chain of Thought — only show legacy bar if cancelled
+      if (!isCancelled) {
         meta.el.style.display = 'none';
         return;
       }
       meta.el.style.display = '';
-      var statusPillHtml = isCancelled
-        ? '<span class="a2ui-status-pill is-cancelled">Dibatalkan</span>'
-        : '';
+      var statusPillHtml = '<span class="a2ui-status-pill is-cancelled">Dibatalkan</span>';
       var sig = label + '|' + rightLabel + '|' + isRunning + '|' + isCancelled + '|' + isCollapsed + '|' + (!!tInfo.flowState);
       if (meta.lastSig !== sig) {
         meta.lastSig = sig;
@@ -10610,13 +10604,23 @@
     }
   }
 
-  var AFFECT_THINKING_STATES = [
-    'Analyzing request and visual context…',
-    'Inspecting image content & metadata…',
-    'Running local archival pipeline…',
-    'Verifying accuracy and DBP standards…',
-    'Synthesizing structured response…'
+  var COT_ICON_BRAIN = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5a3 3 0 1 0-5.997.125 4 4 0 0 0-2.526 5.77 4 4 0 0 0 .556 6.588A4 4 0 1 0 12 18Z"/><path d="M12 5a3 3 0 1 1 5.997.125 4 4 0 0 1 2.526 5.77 4 4 0 0 1-.556 6.588A4 4 0 1 1 12 18Z"/><path d="M15 13a4.5 4.5 0 0 1-3-4 4.5 4.5 0 0 1-3 4"/></svg>';
+  var COT_ICON_IMG = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>';
+  var COT_ICON_SCAN = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><line x1="7" x2="17" y1="12" y2="12"/></svg>';
+  var COT_ICON_CHECK = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>';
+  var COT_ICON_SPARK = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z"/></svg>';
+
+  var COT_STEPS_IMAGE = [
+    { icon: COT_ICON_IMG,   title: 'Looked at your image', desc: 'Checked visual subject, lighting, and clarity' },
+    { icon: COT_ICON_SCAN,  title: 'Checked for text or Jawi script', desc: 'Verified whether OCR or transcription is needed' },
+    { icon: COT_ICON_SPARK, title: 'Prepared summary & next steps', desc: 'Drafted description and matched helpful follow-up actions' }
   ];
+  var COT_STEPS_TEXT = [
+    { icon: COT_ICON_SCAN,  title: 'Understood your request', desc: 'Identified intent, language, and archival context' },
+    { icon: COT_ICON_SPARK, title: 'Checked archival & DBP rules', desc: 'Applied local processing and Bahasa Melayu DBP standards' },
+    { icon: COT_ICON_CHECK, title: 'Prepared final response', desc: 'Organized a clear, verified answer' }
+  ];
+  var cotStateMap = new WeakMap();
   var affectThinkTimer = null;
 
   function formatMinSec(totalSec) {
@@ -10627,39 +10631,97 @@
     return m + 'm ' + (rem < 10 ? '0' + rem : String(rem)) + 's';
   }
 
-  function renderAffectThinkingStepsHtml(activeIdx, allDone) {
+  function turnHasImageContext() {
+    var imgs = document.querySelectorAll('main img[src], [data-testid*="message"] img[src]');
+    for (var i = 0; i < imgs.length; i++) {
+      var s = imgs[i].getAttribute('src') || '';
+      if (s && !/favicon|avatar|icon|logo/i.test(s)) return true;
+    }
+    return false;
+  }
+
+  function renderCotStepsHtml(steps, activeIdx, allDone) {
     var html = '';
-    for (var i = 0; i <= activeIdx && i < AFFECT_THINKING_STATES.length; i++) {
+    var maxI = allDone ? (steps.length - 1) : Math.min(activeIdx, steps.length - 1);
+    for (var i = 0; i <= maxI; i++) {
+      var st = steps[i];
       var isDone = allDone || i < activeIdx;
-      var cls = 'affect-ts-step ' + (isDone ? 'is-done' : 'is-active');
-      var nodeHtml = isDone
-        ? '<span class="affect-ts-node is-done" aria-hidden="true"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg></span>'
-        : '<span class="affect-ts-node is-active" aria-hidden="true"><span class="affect-ts-pulse"></span></span>';
-      html += '<div class="' + cls + '">' + nodeHtml + '<span class="affect-ts-label">' + AFFECT_THINKING_STATES[i] + '</span></div>';
+      var cls = 'ai-cot-step ' + (isDone ? 'is-complete' : 'is-active');
+      var ico = isDone ? st.icon : '<span class="affect-ts-pulse"></span>';
+      html +=
+        '<div class="' + cls + '">' +
+          '<div class="ai-cot-rail">' +
+            '<span class="ai-cot-icon" aria-hidden="true">' + ico + '</span>' +
+            (i < maxI ? '<span class="ai-cot-line" aria-hidden="true"></span>' : '') +
+          '</div>' +
+          '<div class="ai-cot-text">' +
+            '<div class="ai-cot-title">' + st.title + '</div>' +
+            '<div class="ai-cot-desc">' + st.desc + '</div>' +
+          '</div>' +
+        '</div>';
     }
     return html;
   }
 
-  function finalizeAffectThinking(el) {
+  function finalizeAffectThinking(el, turnEl) {
     if (!el || el.getAttribute('data-cot-done') === '1') return;
     el.setAttribute('data-cot-done', '1');
     el.classList.remove('affect-thinking-live');
     el.classList.add('is-done', 'is-collapsed');
     var started = parseInt(el.getAttribute('data-started-at') || String(Date.now()), 10);
     var sec = Math.max(1, Math.floor((Date.now() - started) / 1000));
+    var durTxt = formatMinSec(sec);
+    var isImg = el.getAttribute('data-cot-kind') === 'image';
+    var steps = isImg ? COT_STEPS_IMAGE : COT_STEPS_TEXT;
+    if (turnEl) cotStateMap.set(turnEl, { done: true, durTxt: durTxt, isImg: isImg });
+
+    var icoSlot = el.querySelector('.ai-cot-head-icon');
+    if (icoSlot) icoSlot.innerHTML = COT_ICON_BRAIN;
     var lbl = el.querySelector('.affect-thinking-text');
-    if (lbl) lbl.textContent = 'Chain of thought';
+    if (lbl) lbl.textContent = 'Thought for ' + durTxt;
     var elSpan = el.querySelector('.affect-thinking-elapsed');
-    if (elSpan) elSpan.textContent = formatMinSec(sec);
-    var dots = el.querySelector('.affect-thinking-dots');
-    if (dots) dots.style.display = 'none';
+    if (elSpan) elSpan.textContent = '';
     var skel = el.querySelector('.affect-skeleton-block');
     if (skel) skel.remove();
-    var stepIdx = parseInt(el.getAttribute('data-step-idx') || '0', 10);
-    var stepsEl = el.querySelector('.affect-ts-steps');
-    if (stepsEl) stepsEl.innerHTML = renderAffectThinkingStepsHtml(Math.max(stepIdx, 1), true);
+    var stepsEl = el.querySelector('.ai-cot-steps');
+    if (stepsEl) stepsEl.innerHTML = renderCotStepsHtml(steps, steps.length - 1, true);
     var toggle = el.querySelector('.affect-cot-toggle');
     if (toggle) toggle.setAttribute('aria-expanded', 'false');
+  }
+
+  function buildCotElement(isImg, startedAt, doneDurTxt) {
+    var steps = isImg ? COT_STEPS_IMAGE : COT_STEPS_TEXT;
+    var isDone = !!doneDurTxt;
+    var wrap = document.createElement('div');
+    wrap.className = 'affect-thinking-state ai-cot-root' + (isDone ? ' is-done is-collapsed' : ' affect-thinking-live');
+    wrap.setAttribute('data-ai-cot', '1');
+    wrap.setAttribute('data-cot-kind', isImg ? 'image' : 'text');
+    wrap.setAttribute('data-started-at', String(startedAt || Date.now()));
+    wrap.setAttribute('data-step-idx', isDone ? String(steps.length - 1) : '0');
+    if (isDone) wrap.setAttribute('data-cot-done', '1');
+    wrap.innerHTML =
+      '<button type="button" class="affect-ts-header affect-cot-toggle" aria-expanded="' + (isDone ? 'false' : 'true') + '">' +
+        '<span class="affect-ts-left">' +
+          '<span class="ai-cot-head-icon">' +
+            (isDone ? COT_ICON_BRAIN : '<span class="affect-thinking-dots"><span class="affect-thinking-dot"></span><span class="affect-thinking-dot"></span><span class="affect-thinking-dot"></span></span>') +
+          '</span>' +
+          '<span class="affect-thinking-text">' + (isDone ? ('Thought for ' + doneDurTxt) : 'Thinking...') + '</span>' +
+          '<svg class="affect-cot-chev" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>' +
+        '</span>' +
+        '<span class="affect-thinking-elapsed">' + (isDone ? '' : formatMinSec(0)) + '</span>' +
+      '</button>' +
+      '<div class="affect-cot-body">' +
+        '<div class="ai-cot-steps">' + renderCotStepsHtml(steps, isDone ? (steps.length - 1) : 0, isDone) + '</div>' +
+      '</div>' +
+      (isDone ? '' : AFFECT_SKELETON_HTML);
+    var toggleBtn = wrap.querySelector('.affect-cot-toggle');
+    if (toggleBtn) {
+      toggleBtn.addEventListener('click', function () {
+        var collapsed = wrap.classList.toggle('is-collapsed');
+        toggleBtn.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+      });
+    }
+    return wrap;
   }
 
   var AFFECT_SKELETON_HTML =
@@ -10729,10 +10791,18 @@
       ? (streamingMds[streamingMds.length - 1].closest('.agent-turn') || lastTurn)
       : (stopBtn ? lastTurn : null);
 
-    // Hide "Enterprise Vision & Identity" header across all assistant turns
+    // Hide "Enterprise Vision & Identity" header & re-attach completed Chain of Thought if React re-rendered the turn
     turns.forEach(function (t) {
       if (t.closest('#rf-admin-stage') || t.closest('#ac-drawer')) return;
       hideRedundantAgentChrome(t, t === activeTurn);
+      if (t !== activeTurn) {
+        var saved = cotStateMap.get(t);
+        if (saved && saved.done && !t.querySelector('[data-ai-cot="1"]')) {
+          var tMd = t.querySelector('.markdown.prose.message-content');
+          var restored = buildCotElement(saved.isImg, Date.now(), saved.durTxt);
+          if (tMd && tMd.parentNode) tMd.parentNode.insertBefore(restored, tMd);
+        }
+      }
     });
 
     // Finalize any previously active thinking blocks on non-active turns into a collapsed Chain of Thought
@@ -10743,7 +10813,7 @@
           oldTurn.classList.remove('affect-is-thinking');
           hideRedundantAgentChrome(oldTurn, false);
         }
-        finalizeAffectThinking(el);
+        finalizeAffectThinking(el, oldTurn);
       }
     });
 
@@ -10759,7 +10829,7 @@
       activeTurn.classList.remove('affect-is-thinking');
       hideRedundantAgentChrome(activeTurn, false);
       var ex = activeTurn.querySelector('.affect-thinking-live');
-      if (ex) finalizeAffectThinking(ex);
+      if (ex) finalizeAffectThinking(ex, activeTurn);
       return;
     }
 
@@ -10768,37 +10838,13 @@
 
     var wrap = activeTurn.querySelector('.affect-thinking-live');
     if (!wrap) {
-      wrap = document.createElement('div');
-      wrap.className = 'affect-thinking-state affect-thinking-live';
-      wrap.setAttribute('role', 'status');
-      wrap.setAttribute('aria-live', 'polite');
-      wrap.setAttribute('data-started-at', String(Date.now()));
-      wrap.setAttribute('data-step-idx', '0');
-      wrap.innerHTML =
-        '<button type="button" class="affect-ts-header affect-cot-toggle" aria-expanded="true">' +
-          '<span class="affect-ts-left">' +
-            '<span class="affect-thinking-dots"><span class="affect-thinking-dot"></span><span class="affect-thinking-dot"></span><span class="affect-thinking-dot"></span></span>' +
-            '<span class="affect-thinking-text">Thinking...</span>' +
-            '<svg class="affect-cot-chev" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>' +
-          '</span>' +
-          '<span class="affect-thinking-elapsed">' + formatMinSec(0) + '</span>' +
-        '</button>' +
-        '<div class="affect-cot-body">' +
-          '<div class="affect-ts-steps">' + renderAffectThinkingStepsHtml(0, false) + '</div>' +
-        '</div>' +
-        AFFECT_SKELETON_HTML;
-      var toggleBtn = wrap.querySelector('.affect-cot-toggle');
-      if (toggleBtn) {
-        toggleBtn.addEventListener('click', function () {
-          var collapsed = wrap.classList.toggle('is-collapsed');
-          toggleBtn.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
-        });
-      }
+      var isImg = turnHasImageContext();
+      wrap = buildCotElement(isImg, Date.now(), '');
       if (mdEl && mdEl.parentNode) mdEl.parentNode.insertBefore(wrap, mdEl);
       else if (activeTurn.firstChild) activeTurn.insertBefore(wrap, activeTurn.firstChild);
       else activeTurn.appendChild(wrap);
     } else {
-      // Keep Thinking State ALWAYS ABOVE the streaming answer (React may mount mdEl before wrap)
+      // Keep Chain of Thought ALWAYS ABOVE the streaming answer (React may mount mdEl before wrap)
       if (mdEl && mdEl.parentNode) {
         if (wrap.parentNode !== mdEl.parentNode || wrap.nextSibling !== mdEl) {
           mdEl.parentNode.insertBefore(wrap, mdEl);
@@ -10829,13 +10875,15 @@
         var sec = Math.max(0, Math.floor((Date.now() - started) / 1000));
         var elSpan = live.querySelector('.affect-thinking-elapsed');
         if (elSpan) elSpan.textContent = formatMinSec(sec);
-        var phaseIdx = Math.min(AFFECT_THINKING_STATES.length - 1, Math.floor(sec / 5));
+        var isImg = live.getAttribute('data-cot-kind') === 'image';
+        var steps = isImg ? COT_STEPS_IMAGE : COT_STEPS_TEXT;
+        var phaseIdx = Math.min(steps.length - 1, Math.floor(sec / 4));
         var prevIdx = parseInt(live.getAttribute('data-step-idx') || '0', 10);
         if (phaseIdx !== prevIdx) {
           live.setAttribute('data-step-idx', String(phaseIdx));
-          var stepsEl = live.querySelector('.affect-ts-steps');
+          var stepsEl = live.querySelector('.ai-cot-steps');
           if (stepsEl) {
-            stepsEl.innerHTML = renderAffectThinkingStepsHtml(phaseIdx, false);
+            stepsEl.innerHTML = renderCotStepsHtml(steps, phaseIdx, false);
           }
         }
       }, 1000);
