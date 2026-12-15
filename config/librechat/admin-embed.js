@@ -10621,15 +10621,16 @@
 
   function formatMinSec(totalSec) {
     var s = Math.max(0, Math.floor(totalSec || 0));
+    if (s < 60) return s + 's';
     var m = Math.floor(s / 60);
     var rem = s % 60;
     return m + 'm ' + (rem < 10 ? '0' + rem : String(rem)) + 's';
   }
 
-  function renderAffectThinkingStepsHtml(activeIdx) {
+  function renderAffectThinkingStepsHtml(activeIdx, allDone) {
     var html = '';
     for (var i = 0; i <= activeIdx && i < AFFECT_THINKING_STATES.length; i++) {
-      var isDone = i < activeIdx;
+      var isDone = allDone || i < activeIdx;
       var cls = 'affect-ts-step ' + (isDone ? 'is-done' : 'is-active');
       var nodeHtml = isDone
         ? '<span class="affect-ts-node is-done" aria-hidden="true"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg></span>'
@@ -10637,6 +10638,28 @@
       html += '<div class="' + cls + '">' + nodeHtml + '<span class="affect-ts-label">' + AFFECT_THINKING_STATES[i] + '</span></div>';
     }
     return html;
+  }
+
+  function finalizeAffectThinking(el) {
+    if (!el || el.getAttribute('data-cot-done') === '1') return;
+    el.setAttribute('data-cot-done', '1');
+    el.classList.remove('affect-thinking-live');
+    el.classList.add('is-done', 'is-collapsed');
+    var started = parseInt(el.getAttribute('data-started-at') || String(Date.now()), 10);
+    var sec = Math.max(1, Math.floor((Date.now() - started) / 1000));
+    var lbl = el.querySelector('.affect-thinking-text');
+    if (lbl) lbl.textContent = 'Chain of thought';
+    var elSpan = el.querySelector('.affect-thinking-elapsed');
+    if (elSpan) elSpan.textContent = formatMinSec(sec);
+    var dots = el.querySelector('.affect-thinking-dots');
+    if (dots) dots.style.display = 'none';
+    var skel = el.querySelector('.affect-skeleton-block');
+    if (skel) skel.remove();
+    var stepIdx = parseInt(el.getAttribute('data-step-idx') || '0', 10);
+    var stepsEl = el.querySelector('.affect-ts-steps');
+    if (stepsEl) stepsEl.innerHTML = renderAffectThinkingStepsHtml(Math.max(stepIdx, 1), true);
+    var toggle = el.querySelector('.affect-cot-toggle');
+    if (toggle) toggle.setAttribute('aria-expanded', 'false');
   }
 
   var AFFECT_SKELETON_HTML =
@@ -10712,7 +10735,7 @@
       hideRedundantAgentChrome(t, t === activeTurn);
     });
 
-    // Clean up any stale loaders on non-active turns
+    // Finalize any previously active thinking blocks on non-active turns into a collapsed Chain of Thought
     document.querySelectorAll('.affect-thinking-live').forEach(function (el) {
       if (!activeTurn || !activeTurn.contains(el)) {
         var oldTurn = el.closest('.agent-turn');
@@ -10720,7 +10743,7 @@
           oldTurn.classList.remove('affect-is-thinking');
           hideRedundantAgentChrome(oldTurn, false);
         }
-        el.remove();
+        finalizeAffectThinking(el);
       }
     });
 
@@ -10729,14 +10752,14 @@
       return;
     }
 
-    // Only show while waiting / streaming (hide once substantial answer text is rendered and stopBtn gone)
+    // Once finished (substantial answer rendered and stopBtn gone), collapse into clickable Chain of Thought
     var mdEl = activeTurn.querySelector('.markdown.prose.message-content');
     var hasFullText = mdEl && (mdEl.innerText || '').trim().length > 40 && !stopBtn;
     if (hasFullText) {
       activeTurn.classList.remove('affect-is-thinking');
       hideRedundantAgentChrome(activeTurn, false);
       var ex = activeTurn.querySelector('.affect-thinking-live');
-      if (ex) ex.remove();
+      if (ex) finalizeAffectThinking(ex);
       return;
     }
 
@@ -10752,15 +10775,25 @@
       wrap.setAttribute('data-started-at', String(Date.now()));
       wrap.setAttribute('data-step-idx', '0');
       wrap.innerHTML =
-        '<div class="affect-ts-header">' +
-          '<div class="affect-ts-left">' +
+        '<button type="button" class="affect-ts-header affect-cot-toggle" aria-expanded="true">' +
+          '<span class="affect-ts-left">' +
             '<span class="affect-thinking-dots"><span class="affect-thinking-dot"></span><span class="affect-thinking-dot"></span><span class="affect-thinking-dot"></span></span>' +
             '<span class="affect-thinking-text">Thinking...</span>' +
-          '</div>' +
+            '<svg class="affect-cot-chev" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>' +
+          '</span>' +
           '<span class="affect-thinking-elapsed">' + formatMinSec(0) + '</span>' +
+        '</button>' +
+        '<div class="affect-cot-body">' +
+          '<div class="affect-ts-steps">' + renderAffectThinkingStepsHtml(0, false) + '</div>' +
         '</div>' +
-        '<div class="affect-ts-steps">' + renderAffectThinkingStepsHtml(0) + '</div>' +
         AFFECT_SKELETON_HTML;
+      var toggleBtn = wrap.querySelector('.affect-cot-toggle');
+      if (toggleBtn) {
+        toggleBtn.addEventListener('click', function () {
+          var collapsed = wrap.classList.toggle('is-collapsed');
+          toggleBtn.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+        });
+      }
       if (mdEl && mdEl.parentNode) mdEl.parentNode.insertBefore(wrap, mdEl);
       else if (activeTurn.firstChild) activeTurn.insertBefore(wrap, activeTurn.firstChild);
       else activeTurn.appendChild(wrap);
@@ -10802,7 +10835,7 @@
           live.setAttribute('data-step-idx', String(phaseIdx));
           var stepsEl = live.querySelector('.affect-ts-steps');
           if (stepsEl) {
-            stepsEl.innerHTML = renderAffectThinkingStepsHtml(phaseIdx);
+            stepsEl.innerHTML = renderAffectThinkingStepsHtml(phaseIdx, false);
           }
         }
       }, 1000);

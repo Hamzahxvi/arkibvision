@@ -6730,7 +6730,7 @@ html:not(.dark) .sh-slider::-moz-range-thumb {
 
 /* AffectUI Thinking State (https://www.affectui.com/components/thinking-state) + hide redundant LibreChat streaming chrome */
 @keyframes affectPhaseFade {
-  from { opacity: 0; transform: translateY(4px); }
+  from { opacity: 0.45; transform: translateY(2px); }
   to { opacity: 1; transform: translateY(0); }
 }
 @keyframes affectTsPulse {
@@ -6750,20 +6750,52 @@ html:not(.dark) .sh-slider::-moz-range-thumb {
   align-items: stretch;
   gap: 8px;
   width: 100%;
-  max-width: 460px;
+  max-width: 480px;
   margin: 4px 0 10px;
 }
-.affect-ts-header {
+.affect-ts-header.affect-cot-toggle {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
   width: 100%;
+  background: transparent;
+  border: 0;
+  padding: 2px 0;
+  cursor: pointer;
+  color: inherit;
+  text-align: left;
+}
+.affect-ts-header.affect-cot-toggle:hover .affect-cot-chev {
+  opacity: 1;
+}
+.affect-cot-chev {
+  opacity: 0.6;
+  color: #a1a1aa;
+  transition: transform 160ms ease, opacity 140ms ease;
+  flex-shrink: 0;
+}
+.affect-thinking-state.is-collapsed .affect-cot-chev {
+  transform: rotate(-90deg);
+}
+.affect-thinking-state.is-collapsed .affect-cot-body {
+  display: none;
+}
+.affect-thinking-state.is-done .affect-thinking-text {
+  background: none !important;
+  -webkit-background-clip: initial !important;
+  background-clip: initial !important;
+  color: #a1a1aa !important;
+  animation: none !important;
+  font-size: 12.5px;
+}
+html:not(.dark) .affect-thinking-state.is-done .affect-thinking-text {
+  color: #71717a !important;
 }
 .affect-ts-left {
   display: inline-flex;
   align-items: center;
-  gap: 9px;
+  gap: 8px;
   font-size: 13.5px;
   font-weight: 500;
 }
