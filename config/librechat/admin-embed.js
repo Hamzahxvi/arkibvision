@@ -10846,14 +10846,13 @@
     pop = document.createElement('div');
     pop.id = 'arkib-composer-jawi-pop';
     pop.className = 'a2ui-jawi-card';
-    pop.style.cssText = 'position:fixed;bottom:92px;left:50%;transform:translateX(-50%);width:min(680px,94vw);z-index:80;display:none;flex-direction:column;gap:8px;padding:10px 12px;border-radius:12px;border:1px solid;box-shadow:0 12px 32px rgba(0,0,0,0.28)';
+    pop.style.cssText = 'width:100%;max-width:768px;margin:8px auto 4px;display:none;flex-direction:column;gap:8px;padding:10px 12px;border-radius:12px;border:1px solid';
     pop.innerHTML =
       '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px">' +
       '<span style="font-size:12.5px;font-weight:600">Papan Kekunci Jawi (DBP)</span>' +
       '<button type="button" id="arkib-ck-close" class="a2ui-jawi-btn" style="padding:2px 8px;font-size:12px">×</button>' +
       '</div>' +
       '<div style="display:flex;flex-direction:column;gap:5px">' + rowsHtml + '</div>';
-    document.body.appendChild(pop);
 
     pop.querySelector('#arkib-ck-close').onclick = function () {
       pop.style.display = 'none';
@@ -10923,13 +10922,14 @@
     btn.onmouseleave = function () { btn.style.background = 'transparent'; };
     btn.onclick = function () {
       var pop = ensureComposerJawiPopover();
+      // Dock directly under the chat text box (form) so it never covers messages above
+      if (form.parentNode && pop.parentNode !== form.parentNode) {
+        if (form.nextSibling) form.parentNode.insertBefore(pop, form.nextSibling);
+        else form.parentNode.appendChild(pop);
+      }
       var open = pop.style.display === 'none' || !pop.style.display;
       pop.style.display = open ? 'flex' : 'none';
       btn.setAttribute('aria-pressed', open ? 'true' : 'false');
-      if (open) {
-        var rect = form.getBoundingClientRect();
-        pop.style.bottom = Math.max(76, Math.round(window.innerHeight - rect.top + 10)) + 'px';
-      }
     };
 
     // Place right between Voice (mic) and Send button
