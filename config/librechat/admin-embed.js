@@ -10858,10 +10858,10 @@
     pop.innerHTML =
       '<div style="display:flex;align-items:center;justify-content:space-between;gap:10px">' +
       '<span style="font-size:13px;font-weight:600">Papan Kekunci Jawi</span>' +
-      '<div style="display:inline-flex;align-items:center;gap:8px">' +
-      '<span style="font-size:11.5px;opacity:0.7">Saiz</span>' +
-      '<input type="range" id="arkib-ck-slider" class="sh-slider" min="85" max="155" step="5" value="' + Math.round(savedScale * 100) + '" aria-label="Saiz Papan Kekunci Jawi"/>' +
-      '<span id="arkib-ck-scale-lbl" style="font-size:11.5px;opacity:0.75;min-width:36px;text-align:right;font-variant-numeric:tabular-nums"></span>' +
+      '<div style="display:inline-flex;align-items:center;gap:6px">' +
+      '<button type="button" id="arkib-ck-dec" class="a2ui-jawi-btn" title="Kecilkan papan kekunci" style="padding:2px 9px;font-size:13px;font-weight:600">−</button>' +
+      '<span id="arkib-ck-scale-lbl" style="font-size:11.5px;opacity:0.75;min-width:36px;text-align:center;font-variant-numeric:tabular-nums"></span>' +
+      '<button type="button" id="arkib-ck-inc" class="a2ui-jawi-btn" title="Besarkan papan kekunci" style="padding:2px 9px;font-size:13px;font-weight:600">+</button>' +
       '<button type="button" id="arkib-ck-close" class="a2ui-jawi-btn" title="Tutup" style="padding:2px 8px;font-size:12px">×</button>' +
       '</div>' +
       '</div>' +
@@ -10901,12 +10901,8 @@
     }
     applyKbdScale(savedScale);
 
-    var slider = pop.querySelector('#arkib-ck-slider');
-    if (slider) {
-      slider.oninput = function () {
-        applyKbdScale(parseInt(slider.value, 10) / 100);
-      };
-    }
+    pop.querySelector('#arkib-ck-dec').onclick = function () { applyKbdScale(savedScale - 0.10); };
+    pop.querySelector('#arkib-ck-inc').onclick = function () { applyKbdScale(savedScale + 0.10); };
     pop.querySelector('#arkib-ck-close').onclick = function () {
       pop.style.display = 'none';
       var b = document.getElementById('arkib-composer-jawi-btn');
