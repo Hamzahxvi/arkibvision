@@ -10688,6 +10688,20 @@
   function enhanceReplyBoxesWithShadcn() {
     syncAffectThinkingState();
 
+    // Hide internal translation debug notes ("Glossary Locks & Filters", "No Indonesian leakage detected")
+    document.querySelectorAll('.agent-turn .markdown.prose.message-content p, .agent-turn .markdown.prose.message-content li').forEach(function (el) {
+      if (el.closest('#rf-admin-stage') || el.closest('#ac-drawer')) return;
+      var t = (el.textContent || '').trim();
+      if (/^Glossary Locks\s*(&|and)?\s*Filters:?$/i.test(t)) {
+        el.style.display = 'none';
+        if (el.nextElementSibling && (el.nextElementSibling.tagName === 'UL' || el.nextElementSibling.tagName === 'OL')) {
+          el.nextElementSibling.style.display = 'none';
+        }
+      } else if (/^No Indonesian leakage detected\.?$/i.test(t)) {
+        el.style.display = 'none';
+      }
+    });
+
     // Continuously strip Arabic harakat/baris marks even as tokens stream in live chat & Canvas drawer
     document.querySelectorAll('main p, main li, main td, main th, main blockquote, .arkib-reply-box, .markdown, [data-testid*="message"], #ac-drawer [dir="rtl"], #ac-drawer .ac-diff-box').forEach(function (el) {
       if (el.closest('#rf-admin-stage')) return;
