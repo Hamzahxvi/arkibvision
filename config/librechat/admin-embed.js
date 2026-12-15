@@ -9067,11 +9067,19 @@
       }
 
       var isCollapsed = !!(tInfo.flowState && tInfo.flowState.collapsed);
+      // While running, AffectUI Thinking State replaces the legacy "Preparing archival response... / Sedang diproses" bar
+      if (isRunning) {
+        meta.el.style.display = 'none';
+        return;
+      }
+      if (!isCancelled && !tInfo.flowState && meta.toolKey === '__chat_text__') {
+        meta.el.style.display = 'none';
+        return;
+      }
+      meta.el.style.display = '';
       var statusPillHtml = isCancelled
         ? '<span class="a2ui-status-pill is-cancelled">Dibatalkan</span>'
-        : (isRunning
-          ? '<span class="a2ui-status-pill is-running"><span class="a2ui-status-dot"></span><span>Sedang diproses</span></span>'
-          : '');
+        : '';
       var sig = label + '|' + rightLabel + '|' + isRunning + '|' + isCancelled + '|' + isCollapsed + '|' + (!!tInfo.flowState);
       if (meta.lastSig !== sig) {
         meta.lastSig = sig;
@@ -10598,11 +10606,83 @@
 
   var AFFECT_THINKING_STATES = [
     'Analyzing request and visual context…',
+    'Inspecting image content & metadata…',
     'Running local archival pipeline…',
     'Verifying accuracy and DBP standards…',
     'Synthesizing structured response…'
   ];
   var affectThinkTimer = null;
+
+  function formatMinSec(totalSec) {
+    var s = Math.max(0, Math.floor(totalSec || 0));
+    var m = Math.floor(s / 60);
+    var rem = s % 60;
+    return m + 'm ' + (rem < 10 ? '0' + rem : String(rem)) + 's';
+  }
+
+  function renderAffectThinkingStepsHtml(activeIdx) {
+    var html = '';
+    for (var i = 0; i <= activeIdx && i < AFFECT_THINKING_STATES.length; i++) {
+      var isDone = i < activeIdx;
+      var cls = 'affect-ts-step ' + (isDone ? 'is-done' : 'is-active');
+      var nodeHtml = isDone
+        ? '<span class="affect-ts-node is-done" aria-hidden="true"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg></span>'
+        : '<span class="affect-ts-node is-active" aria-hidden="true"><span class="affect-ts-pulse"></span></span>';
+      html += '<div class="' + cls + '">' + nodeHtml + '<span class="affect-ts-label">' + escHtml(AFFECT_THINKING_STATES[i]) + '</span></div>';
+    }
+    return html;
+  }
+
+  function hideRedundantAgentChrome(turnEl, isThinking) {
+    if (!turnEl) return;
+    // 1. Always hide "Enterprise Vision & Identity" sender header on assistant turns
+    var candidates = turnEl.querySelectorAll('h2, header, div, span');
+    for (var i = 0; i < candidates.length; i++) {
+      var el = candidates[i];
+      if (el.closest('.affect-thinking-live') || el.closest('.markdown') || el.closest('[data-arkib-flow-card]')) continue;
+      var txt = (el.textContent || '').trim();
+      if (txt === 'Enterprise Vision & Identity') {
+        var row = el.closest('h2') || el.parentElement;
+        if (row && turnEl.contains(row) && !row.querySelector('.markdown') && !row.querySelector('.affect-thinking-live')) {
+          row.setAttribute('data-arkib-hide-sender', '1');
+        } else {
+          el.setAttribute('data-arkib-hide-sender', '1');
+        }
+      }
+    }
+
+    // 2. While thinking, hide LibreChat's raw white pulsing dot & standalone elapsed timer (e.g. "5s" / "1m 15s")
+    if (!isThinking) {
+      turnEl.querySelectorAll('[data-arkib-hide-raw-think="1"]').forEach(function (n) {
+        n.removeAttribute('data-arkib-hide-raw-think');
+      });
+      return;
+    }
+
+    var els = turnEl.querySelectorAll('div, span, p');
+    for (var j = 0; j < els.length; j++) {
+      var node = els[j];
+      if (node.closest('.affect-thinking-live') || node.closest('[data-arkib-flow-card]')) continue;
+      var t = (node.textContent || '').trim();
+      // Hide standalone LibreChat elapsed time under the white dot (e.g. "5s", "1m 15s")
+      if (/^\d+s$|^\d+m\s*\d+s$/i.test(t) && node.children.length === 0) {
+        node.setAttribute('data-arkib-hide-raw-think', '1');
+        continue;
+      }
+      // Hide LibreChat's raw white pulsing circle dot (rounded-full / small empty circle before text streams)
+      if (!t && !node.querySelector('img, svg, table, button, input')) {
+        var cls = String(node.className || '');
+        if (/rounded-full|animate-pulse|result-streaming|streaming|dot/i.test(cls)) {
+          node.setAttribute('data-arkib-hide-raw-think', '1');
+        } else {
+          var rect = node.getBoundingClientRect ? node.getBoundingClientRect() : null;
+          if (rect && rect.width >= 6 && rect.width <= 20 && rect.height >= 6 && rect.height <= 20 && Math.abs(rect.width - rect.height) <= 2) {
+            node.setAttribute('data-arkib-hide-raw-think', '1');
+          }
+        }
+      }
+    }
+  }
 
   function syncAffectThinkingState() {
     var stopBtn = document.querySelector('form button[aria-label*="Stop"], form button[aria-label*="Henti"], button[data-testid*="stop"]');
@@ -10613,11 +10693,20 @@
       ? (streamingMds[streamingMds.length - 1].closest('.agent-turn') || lastTurn)
       : (stopBtn ? lastTurn : null);
 
+    // Hide "Enterprise Vision & Identity" header across all assistant turns
+    turns.forEach(function (t) {
+      if (t.closest('#rf-admin-stage') || t.closest('#ac-drawer')) return;
+      hideRedundantAgentChrome(t, t === activeTurn);
+    });
+
     // Clean up any stale loaders on non-active turns
     document.querySelectorAll('.affect-thinking-live').forEach(function (el) {
       if (!activeTurn || !activeTurn.contains(el)) {
         var oldTurn = el.closest('.agent-turn');
-        if (oldTurn) oldTurn.classList.remove('affect-is-thinking');
+        if (oldTurn) {
+          oldTurn.classList.remove('affect-is-thinking');
+          hideRedundantAgentChrome(oldTurn, false);
+        }
         el.remove();
       }
     });
@@ -10632,12 +10721,15 @@
     var hasFullText = mdEl && (mdEl.innerText || '').trim().length > 40 && !stopBtn;
     if (hasFullText) {
       activeTurn.classList.remove('affect-is-thinking');
+      hideRedundantAgentChrome(activeTurn, false);
       var ex = activeTurn.querySelector('.affect-thinking-live');
       if (ex) ex.remove();
       return;
     }
 
     activeTurn.classList.add('affect-is-thinking');
+    hideRedundantAgentChrome(activeTurn, true);
+
     var wrap = activeTurn.querySelector('.affect-thinking-live');
     if (!wrap) {
       wrap = document.createElement('div');
@@ -10647,12 +10739,14 @@
       wrap.setAttribute('data-started-at', String(Date.now()));
       wrap.setAttribute('data-step-idx', '0');
       wrap.innerHTML =
-        '<div class="affect-thinking-loader">' +
-        '<span class="affect-thinking-dots"><span class="affect-thinking-dot"></span><span class="affect-thinking-dot"></span><span class="affect-thinking-dot"></span></span>' +
-        '<span class="affect-thinking-text">Thinking</span>' +
-        '<span class="affect-thinking-elapsed">0s</span>' +
+        '<div class="affect-ts-header">' +
+          '<div class="affect-ts-left">' +
+            '<span class="affect-thinking-dots"><span class="affect-thinking-dot"></span><span class="affect-thinking-dot"></span><span class="affect-thinking-dot"></span></span>' +
+            '<span class="affect-thinking-text">Thinking...</span>' +
+          '</div>' +
+          '<span class="affect-thinking-elapsed">' + formatMinSec(0) + '</span>' +
         '</div>' +
-        '<div class="affect-thinking-phase">' + AFFECT_THINKING_STATES[0] + '</div>';
+        '<div class="affect-ts-steps">' + renderAffectThinkingStepsHtml(0) + '</div>';
       if (mdEl && mdEl.parentNode) mdEl.parentNode.insertBefore(wrap, mdEl);
       else activeTurn.appendChild(wrap);
     }
@@ -10665,20 +10759,19 @@
           affectThinkTimer = null;
           return;
         }
+        var turn = live.closest('.agent-turn');
+        if (turn) hideRedundantAgentChrome(turn, true);
         var started = parseInt(live.getAttribute('data-started-at') || String(Date.now()), 10);
         var sec = Math.max(0, Math.floor((Date.now() - started) / 1000));
         var elSpan = live.querySelector('.affect-thinking-elapsed');
-        if (elSpan) elSpan.textContent = sec + 's';
-        var phaseIdx = Math.min(AFFECT_THINKING_STATES.length - 1, Math.floor(sec / 6));
+        if (elSpan) elSpan.textContent = formatMinSec(sec);
+        var phaseIdx = Math.min(AFFECT_THINKING_STATES.length - 1, Math.floor(sec / 5));
         var prevIdx = parseInt(live.getAttribute('data-step-idx') || '0', 10);
         if (phaseIdx !== prevIdx) {
           live.setAttribute('data-step-idx', String(phaseIdx));
-          var ph = live.querySelector('.affect-thinking-phase');
-          if (ph) {
-            ph.classList.remove('is-enter');
-            void ph.offsetWidth;
-            ph.textContent = AFFECT_THINKING_STATES[phaseIdx];
-            ph.classList.add('is-enter');
+          var stepsEl = live.querySelector('.affect-ts-steps');
+          if (stepsEl) {
+            stepsEl.innerHTML = renderAffectThinkingStepsHtml(phaseIdx);
           }
         }
       }, 1000);
