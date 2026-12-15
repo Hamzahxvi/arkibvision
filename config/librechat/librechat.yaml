@@ -36,7 +36,7 @@ endpoints:
           prompt: 0
           completion: 0
           context: 16384
-      titleConvo: true
+      titleConvo: false
       titleModel: "qwen3-vl:4b-instruct-16k"
       titleMethod: "completion"
       titlePrompt: "Reply with ONLY a 2-5 word title in the user's language (use person/place/document name if present):\n{convo}"

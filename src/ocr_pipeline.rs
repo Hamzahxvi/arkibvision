@@ -822,6 +822,7 @@ async fn call_kraken_htr_service(
     .await
     .ok()??;
     let client = reqwest::Client::builder()
+        .no_proxy()
         .timeout(std::time::Duration::from_secs(120))
         .build()
         .ok()?;
@@ -985,6 +986,7 @@ async fn call_dedicated_jawi_vlm_b64(
     single_line: bool,
 ) -> Option<String> {
     let client = reqwest::Client::builder()
+        .no_proxy()
         .timeout(std::time::Duration::from_secs(120))
         .build()
         .ok()?;
