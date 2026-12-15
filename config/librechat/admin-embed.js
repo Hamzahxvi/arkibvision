@@ -7975,7 +7975,7 @@
   function renderA2UISurface(container, spec) {
     if (!container || !spec) return;
     if (spec.kind === 'jawi_editor') {
-      renderA2UIJawiEditor(container, spec);
+      container.style.display = 'none';
       return;
     }
     if (!spec.choicePicker) return;
