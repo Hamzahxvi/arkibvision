@@ -7974,7 +7974,8 @@
   }
   function renderA2UISurface(container, spec) {
     if (!container || !spec) return;
-    if (spec.kind === 'jawi_editor') {
+    // Keep only name-disambiguation picker; all follow-up questionnaires use the unified shadcn Questionnaire (sh-q-inline)
+    if (spec.kind === 'jawi_editor' || (spec.surfaceId && spec.surfaceId.indexOf('disambig') === -1 && spec.surfaceId.indexOf('ambig') === -1)) {
       container.style.display = 'none';
       return;
     }
