@@ -46,6 +46,20 @@ endpoints:
       titleMethod: "completion"
       titlePrompt: "Reply with ONLY a 2-5 word title in the user's language (use person/place/document name if present):\n{convo}"
       modelDisplayLabel: "Enterprise Local AI"
+    - name: "ArkibDirect"
+      apiKey: "arkib-local"
+      baseURL: "http://host.docker.internal:8005/v1/"
+      models:
+        default:
+          - "arkib-jawi-htr"
+          - "arkib-document-ocr"
+          - "arkib-dbp-translator"
+          - "arkib-image-restoration"
+          - "arkib-face-biometrics"
+          - "arkib-media-forensics"
+        fetch: false
+      titleConvo: false
+      modelDisplayLabel: "ArkibVision Direct"
 
 modelSpecs:
   enforce: true
@@ -53,107 +67,59 @@ modelSpecs:
   list:
     - name: "arkib-jawi-htr"
       label: "Jawi HTR (Kraken 7.3)"
-      description: "Fast dedicated Jawi manuscript & signboard reader using Kraken 7.3 + DBP Jawi-Rumi morphology (zero harakat)."
+      description: "Instant (~1-3s) dedicated Jawi reader powered directly by Kraken 7.3 + DBP Jawi-Rumi morphology (zero harakat, zero LLM delay)."
       default: true
       softDefault: true
       hideBadgeRow: true
-      mcpServers:
-        - "arkib-jawi-htr"
       preset:
-        endpoint: "Ollama"
-        model: "qwen3-vl:4b-instruct-16k"
-        maxContextTokens: 6144
-        imageDetail: "low"
+        endpoint: "ArkibDirect"
+        model: "arkib-jawi-htr"
         resendFiles: false
-        promptPrefix: |
-          You are ArkibVision Jawi HTR (Standard BM DBP, unvocalized Jawi, English only — zero Indonesian).
-          When an image is uploaded: IMMEDIATELY call `arkib_ocr_document` (`file_path=""`) and/or `arkib_decode_jawi`.
-          ALWAYS output `formatted_markdown_table` VERBATIM (`| Teks Jawi | Rumi (DBP) |` + `**Bacaan Penuh (Rumi DBP):**`) and append `canvas_markdown_link` verbatim.
-          NEVER add Arabic harakat/baris (`َ ُ ِ ْ ّ`), never invent phonetic guesses, and never expose tool names or raw JSON.
 
     - name: "arkib-document-ocr"
       label: "Document OCR (Printed)"
-      description: "Fast printed Rumi, English, PDF & form OCR with PyMuPDF + ImageMagick + PaddleOCR."
+      description: "Instant (~1-3s) printed Rumi, English & PDF OCR with PyMuPDF + ImageMagick + PaddleOCR."
       hideBadgeRow: true
-      mcpServers:
-        - "arkib-document-ocr"
       preset:
-        endpoint: "Ollama"
-        model: "qwen3-vl:4b-instruct-16k"
-        maxContextTokens: 6144
-        imageDetail: "low"
+        endpoint: "ArkibDirect"
+        model: "arkib-document-ocr"
         resendFiles: false
-        promptPrefix: |
-          You are ArkibVision Document OCR (Standard BM DBP & English only — zero Indonesian).
-          When a document or image is uploaded: IMMEDIATELY call `arkib_ocr_document` (`file_path=""`).
-          Present extracted text cleanly and append `canvas_markdown_link` verbatim if returned. Never expose tool names or raw paths.
 
     - name: "arkib-dbp-translator"
       label: "DBP Malay Translator"
-      description: "Ultra-fast English ↔ Standard Bahasa Melayu Malaysia (DBP) translator with Anti-Indonesian Gate."
+      description: "Instant English ↔ Standard Bahasa Melayu Malaysia (DBP) translator with Anti-Indonesian Gate."
       hideBadgeRow: true
-      mcpServers:
-        - "arkib-dbp-translator"
       preset:
-        endpoint: "Ollama"
-        model: "qwen2.5:3b"
-        maxContextTokens: 4096
+        endpoint: "ArkibDirect"
+        model: "arkib-dbp-translator"
         resendFiles: false
-        promptPrefix: |
-          You are ArkibVision DBP Malay Translator (Standard Bahasa Melayu Malaysia DBP `ms-MY` & English only — strictly ZERO Bahasa Indonesia).
-          For ANY translation request, ALWAYS call `arkib_translate_dbp` first and output ONLY its returned `translated_text` verbatim.
-          NEVER print "Glossary Locks & Filters", "No Indonesian leakage detected", or extra debug notes. For document summaries, call `arkib_summarize_document`.
 
     - name: "arkib-image-restoration"
       label: "Image Restoration & Upscale"
-      description: "Dedicated manuscript cleaning, tight signboard ROI, AI 2x/4x Super-Resolution, and CodeFormer face restoration."
+      description: "Direct manuscript cleaning, tight signboard ROI, AI 2x/4x Super-Resolution, and CodeFormer face restoration."
       hideBadgeRow: true
-      mcpServers:
-        - "arkib-image-restoration"
       preset:
-        endpoint: "Ollama"
-        model: "qwen3-vl:4b-instruct-16k"
-        maxContextTokens: 6144
-        imageDetail: "low"
+        endpoint: "ArkibDirect"
+        model: "arkib-image-restoration"
         resendFiles: false
-        promptPrefix: |
-          You are ArkibVision Image Conservation & Restoration (Standard BM DBP & English).
-          For enhance/upscale/restore requests, ALWAYS call `arkib_enhance_image` (`image_path=""`, `mode="jawi_manuscript"` for manuscripts, `mode="face_restore"` for human faces, `mode="auto"` otherwise).
-          For quality checks, call `arkib_assess_conservation`. Always render BOTH `![Before · Original](original_image_url)` and `![After · Enhanced](enhanced_image_url)` + a Markdown metrics table + `canvas_markdown_link`.
 
     - name: "arkib-face-biometrics"
       label: "Face Biometrics & ID"
-      description: "Dedicated YuNet + MobileFaceNet archival face identification, identity search, and enrollment."
+      description: "Instant (~1s) YuNet + MobileFaceNet archival face identification and identity directory search."
       hideBadgeRow: true
-      mcpServers:
-        - "arkib-face-biometrics"
       preset:
-        endpoint: "Ollama"
-        model: "qwen3-vl:4b-instruct-16k"
-        maxContextTokens: 6144
-        imageDetail: "low"
+        endpoint: "ArkibDirect"
+        model: "arkib-face-biometrics"
         resendFiles: false
-        promptPrefix: |
-          You are ArkibVision Face Biometrics & Identity Directory (Standard BM DBP & English).
-          For face identification in uploaded images, call `arkib_identify_faces` (`image_path=""`).
-          For searching a person or their photos, call `arkib_search_identity` (`limit=0`). Output `formatted_markdown` verbatim (PUBLIC ONLY) and append `canvas_markdown_link`.
 
     - name: "arkib-media-forensics"
       label: "Media Forensics & Authenticity"
-      description: "4-layer AI/tamper detection (C2PA, EXIF/DQT, ELA, Copy-Move) and SHA-256 archive integrity."
+      description: "Instant 4-layer AI/tamper forensics (C2PA, EXIF/DQT, ELA, Copy-Move) and SHA-256 archive integrity."
       hideBadgeRow: true
-      mcpServers:
-        - "arkib-media-forensics"
       preset:
-        endpoint: "Ollama"
-        model: "qwen3-vl:4b-instruct-16k"
-        maxContextTokens: 6144
-        imageDetail: "low"
+        endpoint: "ArkibDirect"
+        model: "arkib-media-forensics"
         resendFiles: false
-        promptPrefix: |
-          You are ArkibVision Media Forensics & Integrity (Standard BM DBP & English).
-          For authenticity/AI/tamper checks, call `arkib_detect_authenticity` (`file_path=""`). Never downgrade HIGH/MEDIUM risk and never claim "100% Authentic".
-          For checksum integrity checks, call `arkib_verify_integrity`.
 
     - name: "arkib-scene-vision"
       label: "Scene & Object Vision"

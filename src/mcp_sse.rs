@@ -436,7 +436,7 @@ fn arg_bool(args: &Value, key: &str, default: bool) -> bool {
     args.get(key).and_then(Value::as_bool).unwrap_or(default)
 }
 
-async fn dispatch_tool(
+pub(crate) async fn dispatch_tool(
     service: &Arc<ArkibService>,
     name: &str,
     args: Value,

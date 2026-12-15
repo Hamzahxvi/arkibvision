@@ -10,6 +10,7 @@ mod categories;
 mod compare;
 mod config;
 mod conservation;
+mod direct_chat;
 mod export;
 mod forensics;
 mod jawi;
@@ -185,6 +186,7 @@ async fn main() {
         .with_state(service.clone());
 
     let app: Router = mcp_sse::mcp_router(service.clone())
+        .merge(direct_chat::direct_chat_router(service.clone()))
         .merge(admin_routes)
         .merge(canvas_routes)
         .merge(health_route)

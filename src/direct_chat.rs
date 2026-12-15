@@ -1,0 +1,502 @@
+//! OpenAI-Compatible Direct Instant Router (`/v1/models`, `/v1/chat/completions`)
+//!
+//! Bypasses Ollama VLM latency completely for dedicated task-specific models in LibreChat:
+//! - `arkib-jawi-htr`          -> Kraken 7.3 (`jawi_arkib_best.safetensors`) + DBP Jawi-Rumi table (~1-3s)
+//! - `arkib-document-ocr`      -> PyMuPDF + ImageMagick + PaddleOCR / Kraken (~1-3s)
+//! - `arkib-dbp-translator`    -> DBP Malay Translator + Anti-Indonesian Gate (~1-4s)
+//! - `arkib-image-restoration` -> Manuscript / Signboard ROI / AI 2x/4x / CodeFormer (~2-8s)
+//! - `arkib-face-biometrics`   -> YuNet + MobileFaceNet Face ID & Directory Search (~0.5-2s)
+//! - `arkib-media-forensics`   -> 4-Layer Authenticity Forensics + SHA-256 Integrity (~1-2s)
+
+use crate::mcp_sse::dispatch_tool;
+use crate::service::ArkibService;
+use axum::extract::State;
+use axum::http::StatusCode;
+use axum::response::sse::{Event, KeepAlive, Sse};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use base64::Engine as _;
+use serde_json::{Value, json};
+use std::convert::Infallible;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+const DIRECT_MODELS: &[&str] = &[
+    "arkib-jawi-htr",
+    "arkib-document-ocr",
+    "arkib-dbp-translator",
+    "arkib-image-restoration",
+    "arkib-face-biometrics",
+    "arkib-media-forensics",
+];
+
+pub fn direct_chat_router(service: Arc<ArkibService>) -> Router {
+    Router::new()
+        .route("/v1/models", get(list_models_handler))
+        .route("/v1/chat/completions", post(chat_completions_handler))
+        .with_state(service)
+}
+
+async fn list_models_handler() -> Json<Value> {
+    let now = unix_now();
+    let data: Vec<Value> = DIRECT_MODELS
+        .iter()
+        .map(|id| {
+            json!({
+                "id": id,
+                "object": "model",
+                "created": now,
+                "owned_by": "arkibvision-direct"
+            })
+        })
+        .collect();
+    Json(json!({ "object": "list", "data": data }))
+}
+
+fn unix_now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// Extract latest user text and optional attached image (decoded from data URI to temp file).
+fn extract_latest_user_input(messages: &[Value]) -> (String, Option<String>) {
+    let mut user_text = String::new();
+    let mut image_path: Option<String> = None;
+
+    for msg in messages.iter().rev() {
+        if msg.get("role").and_then(Value::as_str) != Some("user") {
+            continue;
+        }
+        match msg.get("content") {
+            Some(Value::String(s)) => {
+                user_text = s.trim().to_string();
+            }
+            Some(Value::Array(parts)) => {
+                let mut texts = Vec::new();
+                for part in parts {
+                    let ptype = part.get("type").and_then(Value::as_str).unwrap_or("");
+                    if ptype == "text" {
+                        if let Some(t) = part.get("text").and_then(Value::as_str) {
+                            let tr = t.trim();
+                            if !tr.is_empty() {
+                                texts.push(tr.to_string());
+                            }
+                        }
+                    } else if ptype == "image_url" && image_path.is_none() {
+                        let url_opt = part
+                            .get("image_url")
+                            .and_then(|v| v.as_str().or_else(|| v.get("url").and_then(Value::as_str)));
+                        if let Some(url) = url_opt {
+                            image_path = decode_data_uri_to_temp_file(url);
+                        }
+                    }
+                }
+                user_text = texts.join("\n");
+            }
+            _ => {}
+        }
+        break;
+    }
+
+    (user_text, image_path)
+}
+
+fn decode_data_uri_to_temp_file(uri: &str) -> Option<String> {
+    let trimmed = uri.trim();
+    if !trimmed.starts_with("data:image/") {
+        return None;
+    }
+    let (header, b64) = trimmed.split_once(',')?;
+    let ext = if header.contains("png") {
+        "png"
+    } else if header.contains("webp") {
+        "webp"
+    } else {
+        "jpg"
+    };
+    let clean_b64: String = b64.chars().filter(|c| !c.is_whitespace()).collect();
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(clean_b64.as_bytes())
+        .ok()?;
+    let dir = PathBuf::from("data").join("temp_chat_uploads");
+    let _ = std::fs::create_dir_all(&dir);
+    let fname = format!("direct_{}_{}.{}", unix_now(), bytes.len(), ext);
+    let path = dir.join(fname);
+    std::fs::write(&path, bytes).ok()?;
+    Some(path.to_string_lossy().to_string())
+}
+
+fn format_jawi_response(ocr_res: &Value, decode_res: Option<&Value>) -> String {
+    let mut out = String::new();
+    if let Some(dec) = decode_res {
+        if let Some(tbl) = dec.get("formatted_markdown_table").and_then(Value::as_str)
+            && !tbl.trim().is_empty()
+        {
+            out.push_str(tbl.trim());
+        } else if let Some(rumi) = dec.get("rumi_translation").and_then(Value::as_str) {
+            out.push_str(rumi.trim());
+        }
+        if let Some(link) = dec.get("canvas_markdown_link").and_then(Value::as_str)
+            && !link.trim().is_empty()
+        {
+            out.push_str("\n\n");
+            out.push_str(link.trim());
+        }
+        return out;
+    }
+
+    if let Some(tbl) = ocr_res.get("formatted_markdown_table").and_then(Value::as_str)
+        && !tbl.trim().is_empty()
+    {
+        out.push_str(tbl.trim());
+    } else if let Some(txt) = ocr_res
+        .get("extracted_text")
+        .or_else(|| ocr_res.get("raw_text"))
+        .and_then(Value::as_str)
+        && !txt.trim().is_empty()
+    {
+        out.push_str(txt.trim());
+    } else if let Some(err) = ocr_res.get("error").and_then(Value::as_str) {
+        out.push_str(&format!("Tidak dapat membaca imej: {err}"));
+    } else {
+        out.push_str("Tiada teks Jawi atau Rumi dikesan dalam imej ini.");
+    }
+
+    if let Some(link) = ocr_res.get("canvas_markdown_link").and_then(Value::as_str)
+        && !link.trim().is_empty()
+    {
+        out.push_str("\n\n");
+        out.push_str(link.trim());
+    }
+    out
+}
+
+fn format_enhance_response(res: &Value) -> String {
+    if let Some(err) = res.get("error").and_then(Value::as_str) {
+        return format!("Pemulihan imej tidak dapat diteruskan: {err}");
+    }
+    let mut out = String::new();
+    let mode_lbl = res
+        .get("mode_applied")
+        .or_else(|| res.get("mode"))
+        .and_then(Value::as_str)
+        .unwrap_or("Pemulihan Arkib");
+    out.push_str(&format!("Pemulihan imej selesai (**{mode_lbl}**).\n\n"));
+
+    if let Some(orig) = res.get("original_image_url").and_then(Value::as_str) {
+        out.push_str(&format!("![Before · Original]({orig})\n"));
+    }
+    if let Some(enh) = res.get("enhanced_image_url").and_then(Value::as_str) {
+        out.push_str(&format!("![After · Enhanced]({enh})\n"));
+    }
+    if let Some(roi) = res.get("signboard_roi_url").and_then(Value::as_str)
+        && !roi.is_empty()
+    {
+        out.push_str(&format!("![Cropped Signboard ROI]({roi})\n"));
+    }
+
+    if let Some(m) = res.get("metrics").and_then(Value::as_object) {
+        out.push_str("\n| Metric | Before | After |\n|---|---|---|\n");
+        let rows = [
+            ("Sharpness", "sharpness_before", "sharpness_after"),
+            ("Contrast", "contrast_before", "contrast_after"),
+            ("Brightness", "brightness_before", "brightness_after"),
+        ];
+        for (lbl, kb, ka) in rows {
+            if let (Some(vb), Some(va)) = (m.get(kb), m.get(ka)) {
+                out.push_str(&format!("| {lbl} | {vb} | {va} |\n"));
+            }
+        }
+    }
+
+    if let Some(link) = res.get("canvas_markdown_link").and_then(Value::as_str)
+        && !link.trim().is_empty()
+    {
+        out.push_str("\n");
+        out.push_str(link.trim());
+    }
+    out
+}
+
+fn format_forensics_response(res: &Value) -> String {
+    if let Some(err) = res.get("error").and_then(Value::as_str) {
+        return format!("Analisis forensik gagal: {err}");
+    }
+    let verdict = res
+        .get("verdict")
+        .or_else(|| res.get("risk_level"))
+        .and_then(Value::as_str)
+        .unwrap_or("LOW");
+    let summary = res
+        .get("summary")
+        .or_else(|| res.get("explanation"))
+        .and_then(Value::as_str)
+        .unwrap_or("Analisis ketulenan 4-lapisan selesai.");
+    let mut out = format!("**Tahap Risiko Forensik:** `{verdict}`\n\n{summary}\n");
+    if let Some(signals) = res.get("signals").and_then(Value::as_array)
+        && !signals.is_empty()
+    {
+        out.push_str("\n| Isyarat | Butiran |\n|---|---|\n");
+        for s in signals {
+            let name = s.get("name").and_then(Value::as_str).unwrap_or("Isyarat");
+            let detail = s.get("detail").and_then(Value::as_str).unwrap_or("-");
+            out.push_str(&format!("| {name} | {detail} |\n"));
+        }
+    }
+    if let Some(disc) = res.get("disclaimer").and_then(Value::as_str) {
+        out.push_str(&format!("\n> {disc}"));
+    }
+    out
+}
+
+async fn run_direct_pipeline(
+    service: &Arc<ArkibService>,
+    model: &str,
+    user_text: &str,
+    image_path: Option<String>,
+) -> String {
+    let img_arg = image_path.unwrap_or_default();
+    let lower = user_text.to_ascii_lowercase();
+
+    match model {
+        "arkib-jawi-htr" => {
+            if !img_arg.is_empty() || user_text.trim().is_empty() {
+                let ocr = dispatch_tool(
+                    service,
+                    "arkib_ocr_document",
+                    &json!({ "file_path": img_arg, "script_hint": "jawi" }),
+                )
+                .await;
+                let jawi_txt = ocr
+                    .get("jawi_original")
+                    .or_else(|| ocr.get("extracted_text"))
+                    .or_else(|| ocr.get("raw_text"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                let has_jawi = jawi_txt
+                    .chars()
+                    .any(|c| ('\u{0600}'..='\u{077F}').contains(&c));
+                if has_jawi {
+                    let dec = dispatch_tool(
+                        service,
+                        "arkib_decode_jawi",
+                        &json!({ "text": jawi_txt }),
+                    )
+                    .await;
+                    format_jawi_response(&ocr, Some(&dec))
+                } else {
+                    format_jawi_response(&ocr, None)
+                }
+            } else {
+                let dec = dispatch_tool(
+                    service,
+                    "arkib_decode_jawi",
+                    &json!({ "text": user_text }),
+                )
+                .await;
+                format_jawi_response(&dec, Some(&dec))
+            }
+        }
+        "arkib-document-ocr" => {
+            let ocr = dispatch_tool(
+                service,
+                "arkib_ocr_document",
+                &json!({ "file_path": img_arg }),
+            )
+            .await;
+            format_jawi_response(&ocr, None)
+        }
+        "arkib-dbp-translator" => {
+            if user_text.trim().is_empty() {
+                return "Sila tampal teks bahasa Inggeris atau Melayu yang ingin diterjemah ke Bahasa Melayu (DBP).".to_string();
+            }
+            let target = if lower.contains("to english") || lower.contains("ke bahasa inggeris") {
+                "en"
+            } else {
+                "ms"
+            };
+            // Strip common command prefixes like "Translate to Bahasa Melayu:"
+            let cleaned = user_text
+                .lines()
+                .enumerate()
+                .filter(|(i, l)| {
+                    !(*i == 0
+                        && (l.to_ascii_lowercase().starts_with("translate")
+                            || l.to_ascii_lowercase().starts_with("terjemah"))
+                        && l.trim().ends_with(':'))
+                })
+                .map(|(_, l)| l)
+                .collect::<Vec<_>>()
+                .join("\n");
+            let payload_txt = if cleaned.trim().is_empty() {
+                user_text.trim()
+            } else {
+                cleaned.trim()
+            };
+            let res = dispatch_tool(
+                service,
+                "arkib_translate_dbp",
+                &json!({ "text": payload_txt, "target_language": target }),
+            )
+            .await;
+            res.get("translated_text")
+                .and_then(Value::as_str)
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| "Terjemahan tidak tersedia.".to_string())
+        }
+        "arkib-image-restoration" => {
+            let mode = if lower.contains("face") || lower.contains("wajah") {
+                "face_restore"
+            } else if lower.contains("jawi") || lower.contains("manuskrip") || lower.contains("manuscript") {
+                "jawi_manuscript"
+            } else if lower.contains("4x") {
+                "ai_upscale_4x"
+            } else if lower.contains("2x") || lower.contains("tajam") || lower.contains("upscale") {
+                "ai_upscale_2x"
+            } else {
+                "auto"
+            };
+            let res = dispatch_tool(
+                service,
+                "arkib_enhance_image",
+                &json!({ "image_path": img_arg, "mode": mode }),
+            )
+            .await;
+            format_enhance_response(&res)
+        }
+        "arkib-face-biometrics" => {
+            if !img_arg.is_empty() || user_text.trim().is_empty() {
+                let res = dispatch_tool(
+                    service,
+                    "arkib_identify_faces",
+                    &json!({ "image_path": img_arg }),
+                )
+                .await;
+                if let Some(md) = res.get("formatted_markdown").and_then(Value::as_str) {
+                    return md.to_string();
+                }
+                let count = res.get("faces_detected").and_then(Value::as_u64).unwrap_or(0);
+                let mut out = format!("**Wajah dikesan:** {count}\n");
+                if let Some(matches) = res.get("matches").and_then(Value::as_array) {
+                    for m in matches {
+                        let name = m.get("identity").and_then(Value::as_str).unwrap_or("Belum berdaftar");
+                        let score = m.get("similarity").and_then(Value::as_f64).unwrap_or(0.0);
+                        out.push_str(&format!("- **{name}** (keyakinan {:.1}%)\n", score * 100.0));
+                    }
+                }
+                if let Some(link) = res.get("canvas_markdown_link").and_then(Value::as_str) {
+                    out.push_str("\n");
+                    out.push_str(link);
+                }
+                out
+            } else {
+                let res = dispatch_tool(
+                    service,
+                    "arkib_search_identity",
+                    &json!({ "identity": user_text.trim(), "limit": 0 }),
+                )
+                .await;
+                res.get("formatted_markdown")
+                    .and_then(Value::as_str)
+                    .map(|s| s.to_string())
+                    .unwrap_or_else(|| serde_json::to_string_pretty(&res).unwrap_or_default())
+            }
+        }
+        "arkib-media-forensics" => {
+            if lower.contains("integrit") || lower.contains("checksum") || (img_arg.is_empty() && !user_text.is_empty()) {
+                let res = dispatch_tool(service, "arkib_verify_integrity", &json!({})).await;
+                let status = res.get("status").and_then(Value::as_str).unwrap_or("unknown");
+                let verified = res.get("verified_files").and_then(Value::as_u64).unwrap_or(0);
+                format!("**Integriti Arkib (SHA-256):** `{status}` ({verified} fail disahkan).")
+            } else {
+                let res = dispatch_tool(
+                    service,
+                    "arkib_detect_authenticity",
+                    &json!({ "file_path": img_arg }),
+                )
+                .await;
+                format_forensics_response(&res)
+            }
+        }
+        _ => "Model langsung tidak dikenali.".to_string(),
+    }
+}
+
+async fn chat_completions_handler(
+    State(service): State<Arc<ArkibService>>,
+    Json(body): Json<Value>,
+) -> Response {
+    let model = body
+        .get("model")
+        .and_then(Value::as_str)
+        .unwrap_or("arkib-jawi-htr")
+        .to_string();
+    let stream = body.get("stream").and_then(Value::as_bool).unwrap_or(false);
+    let messages = body
+        .get("messages")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+
+    let (user_text, image_path) = extract_latest_user_input(&messages);
+    let content = run_direct_pipeline(&service, &model, &user_text, image_path).await;
+    let id = format!("chatcmpl-arkib-{}", unix_now());
+    let created = unix_now();
+
+    if stream {
+        let chunk_role = json!({
+            "id": id,
+            "object": "chat.completion.chunk",
+            "created": created,
+            "model": model,
+            "choices": [{ "index": 0, "delta": { "role": "assistant", "content": "" }, "finish_reason": null }]
+        });
+        let chunk_content = json!({
+            "id": id,
+            "object": "chat.completion.chunk",
+            "created": created,
+            "model": model,
+            "choices": [{ "index": 0, "delta": { "content": content }, "finish_reason": null }]
+        });
+        let chunk_done = json!({
+            "id": id,
+            "object": "chat.completion.chunk",
+            "created": created,
+            "model": model,
+            "choices": [{ "index": 0, "delta": {}, "finish_reason": "stop" }]
+        });
+        let events: Vec<Result<Event, Infallible>> = vec![
+            Ok(Event::default().data(chunk_role.to_string())),
+            Ok(Event::default().data(chunk_content.to_string())),
+            Ok(Event::default().data(chunk_done.to_string())),
+            Ok(Event::default().data("[DONE]")),
+        ];
+        Sse::new(tokio_stream::iter(events))
+            .keep_alive(KeepAlive::default())
+            .into_response()
+    } else {
+        (
+            StatusCode::OK,
+            Json(json!({
+                "id": id,
+                "object": "chat.completion",
+                "created": created,
+                "model": model,
+                "choices": [{
+                    "index": 0,
+                    "message": { "role": "assistant", "content": content },
+                    "finish_reason": "stop"
+                }],
+                "usage": { "prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0 }
+            })),
+        )
+            .into_response()
+    }
+}
