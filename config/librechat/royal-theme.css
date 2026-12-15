@@ -6675,10 +6675,7 @@ html:not(.dark) .arkib-flow-card.sh-trace-card,
 }
 .arkib-flow-crumbs,
 html:not(.dark) .arkib-flow-crumbs {
-  background: transparent !important;
-  border: 0 !important;
-  padding: 0 0 4px 0 !important;
-  margin: 0 !important;
+  display: none !important;
 }
 
 

@@ -10871,7 +10871,12 @@
         if (skel) skel.classList.add('affect-skeleton-standalone');
       }
       if (skel) {
-        if (mdEl && mdEl.parentNode) {
+        if (flowCard && flowCard.parentNode) {
+          // Always place Skeleton strictly AFTER Trace so order is: Thinking -> Trace -> Skeleton
+          if (skel.parentNode !== flowCard.parentNode || flowCard.nextElementSibling !== skel) {
+            flowCard.parentNode.insertBefore(skel, flowCard.nextSibling);
+          }
+        } else if (mdEl && mdEl.parentNode) {
           if (skel.parentNode !== mdEl.parentNode || skel.nextElementSibling !== mdEl) {
             mdEl.parentNode.insertBefore(skel, mdEl);
           }
