@@ -10771,11 +10771,15 @@
       if (msgWrap.querySelector('.sh-q-inline')) return;
       var txt = (box.innerText || '').trim();
       if (txt.length < 18) return;
+      // Never show image-tool follow-ups on pure text translations or chats with no images
+      var isPureTranslate = /Glossary Locks|Indonesian leakage|kebocoran Indonesia|terjemahan rasmi/i.test(txt);
+      var chatHasImage = !!document.querySelector('main img[src*="/images/"], main img[src*="/uploads/"], main img[src*="/media/"], main img[src^="blob:"], main img[src^="data:image/"]');
+      if (isPureTranslate || !chatHasImage) return;
       var isSceneSignEnhanced = /Isolated Signboard ROI|Scene Photo Preserved|Original Quality Preserved|Cropped Signboard ROI|papan tanda/i.test(txt) || !!box.querySelector('[data-a2ui-signboard-card="1"]');
       var isGeneralEnhanced = /Before\s*·\s*Original|After\s*·\s*Enhanced|Conservation & Integrity/i.test(txt) || !!box.querySelector('[data-a2ui-ba-grid="1"]');
       var isForensicReply = /Ketulenan|Authenticity|fraud_risk|Forensic/i.test(txt);
-      var hasOcrText = /Teks Jawi|Transkripsi Rumi|OCR|transkripsi|manuskrip|papan tanda|teks yang dikesan/i.test(txt);
-      var hasHumanOrObj = /kucing|haiwan|orang|individu|wajah|potret|lelaki|wanita|motosikal|bangunan|objek|cat|person|man|woman|portrait|building|animal|object/i.test(txt);
+      var hasOcrText = /\b(Teks Jawi|Transkripsi Rumi|OCR|transkripsi|manuskrip|papan tanda|teks yang dikesan)\b/i.test(txt);
+      var hasHumanOrObj = /\b(kucing|haiwan|orang|individu|wajah|potret|lelaki|wanita|motosikal|bangunan|objek|cat|person|man|woman|portrait|building|animal|object)\b/i.test(txt);
       if (!isForensicReply && (isSceneSignEnhanced || isGeneralEnhanced || hasOcrText || hasHumanOrObj)) {
         var qChoices = [];
         if (isSceneSignEnhanced) {
