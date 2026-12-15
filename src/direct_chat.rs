@@ -260,6 +260,36 @@ async fn call_tool(service: &Arc<ArkibService>, name: &str, args: Value) -> Valu
     }
 }
 
+async fn call_local_kraken_direct(image_path: &str) -> Option<String> {
+    let bytes = tokio::fs::read(image_path).await.ok()?;
+    let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
+    let url = std::env::var("ARKIB_KRAKEN_URL")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "http://127.0.0.1:8011/htr".to_string());
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(std::time::Duration::from_secs(30))
+        .build()
+        .ok()?;
+    let resp = client
+        .post(&url)
+        .json(&json!({
+            "image_base64": b64,
+            "text_direction": "horizontal-rl",
+            "bidi_reordering": "R"
+        }))
+        .send()
+        .await
+        .ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let body: Value = resp.json().await.ok()?;
+    let txt = body.get("text").and_then(Value::as_str)?.trim().to_string();
+    if txt.is_empty() { None } else { Some(txt) }
+}
+
 async fn run_direct_pipeline(
     service: &Arc<ArkibService>,
     model: &str,
@@ -271,7 +301,18 @@ async fn run_direct_pipeline(
 
     match model {
         "arkib-jawi-htr" => {
-            if !img_arg.is_empty() || user_text.trim().is_empty() {
+            if !img_arg.is_empty() {
+                // Ultra-fast (~0.4s) direct Kraken 7.3 -> DBP Jawi-Rumi table path!
+                if let Some(jawi_txt) = call_local_kraken_direct(&img_arg).await {
+                    let dec = call_tool(
+                        service,
+                        "arkib_decode_jawi",
+                        json!({ "text": jawi_txt }),
+                    )
+                    .await;
+                    return format_jawi_response(&dec, Some(&dec));
+                }
+                // Fallback to full OCR pipeline if Kraken :8011 is offline
                 let ocr = call_tool(
                     service,
                     "arkib_ocr_document",
@@ -300,7 +341,7 @@ async fn run_direct_pipeline(
                 } else {
                     format_jawi_response(&ocr, None)
                 }
-            } else {
+            } else if !user_text.trim().is_empty() {
                 let dec = call_tool(
                     service,
                     "arkib_decode_jawi",
@@ -308,6 +349,8 @@ async fn run_direct_pipeline(
                 )
                 .await;
                 format_jawi_response(&dec, Some(&dec))
+            } else {
+                "Sila muat naik gambar tulisan Jawi atau taip teks Jawi untuk dibaca.".to_string()
             }
         }
         "arkib-document-ocr" => {

@@ -1,8 +1,9 @@
 """
 ArkibVision Local Kraken 7.3 HTR Microservice (:8011)
-- Serves `POST /htr` for `src/ocr_pipeline.rs::call_kraken_htr_service`
-- Uses Kraken 7.3 `TorchSeqRecognizer` + `blla` segmentation (converted to `BBoxLine`)
-- Zero hallucination: pure optical CTC character recognition (`چ ڠ ڤ ݢ ۏ ڽ`)
+- Serves `POST /htr` for `src/ocr_pipeline.rs` & `src/direct_chat.rs`
+- Uses fast horizontal ink-projection line splitting + `blla` fallback
+- Uses Kraken 7.3 `TorchSeqRecognizer` with `bidi_reordering='R'` for RTL Jawi (`چ ڠ ڤ ݢ ۏ ڽ`)
+- Zero hallucination: pure optical CTC character recognition (~0.3s on CPU)
 """
 import base64
 import io
@@ -10,18 +11,18 @@ import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+import numpy as np
 from fastapi import FastAPI, HTTPException
 from PIL import Image
 from pydantic import BaseModel
 
-import kraken
 from kraken import blla, rpred
 from kraken.containers import BBoxLine, Segmentation
 from kraken.lib import vgsl
 from kraken.lib.models import TorchSeqRecognizer
 from kraken.models import load_models
 
-app = FastAPI(title="ArkibVision Kraken 7.3 Jawi HTR", version="1.0.0")
+app = FastAPI(title="ArkibVision Kraken 7.3 Jawi HTR", version="1.1.0")
 
 REPO_MODELS = Path(__file__).resolve().parent.parent / "models"
 DEFAULT_MODEL = str(REPO_MODELS / "jawi_arkib_best.safetensors")
@@ -61,7 +62,7 @@ class HtrRequest(BaseModel):
     branch_b_segmentation_b64: Optional[str] = None
     model: Optional[str] = None
     text_direction: str = "horizontal-rl"
-    bidi_reordering: bool = False
+    bidi_reordering: Optional[Any] = None
     return_alto_xml: bool = True
 
 
@@ -72,28 +73,63 @@ def decode_b64_image(b64_str: str) -> Image.Image:
     return Image.open(io.BytesIO(raw)).convert("L")
 
 
+def _horizontal_projection_lines(im: Image.Image) -> List[BBoxLine]:
+    """Fast (~5ms) horizontal ink-projection splitter for clean multi-line Jawi pages/cards."""
+    arr = np.array(im)
+    h, w = arr.shape
+    # Adaptive dark-ink threshold (ignores light paper & blue notebook rules)
+    p20 = float(np.percentile(arr, 15))
+    p85 = float(np.percentile(arr, 85))
+    thresh = min(155.0, p20 + (p85 - p20) * 0.45)
+    ink = (arr < thresh).sum(axis=1)
+    min_px = max(3, int(w * 0.012))
+
+    bands = []
+    in_band = False
+    start = 0
+    for y in range(h):
+        if ink[y] >= min_px and not in_band:
+            in_band = True
+            start = y
+        elif ink[y] < min_px and in_band:
+            in_band = False
+            if y - start >= 8:
+                bands.append((max(0, start - 10), min(h, y + 10)))
+    if in_band and h - start >= 8:
+        bands.append((max(0, start - 10), h))
+
+    return [BBoxLine(id=f"line_{i}", bbox=(0, y0, w, y1)) for i, (y0, y1) in enumerate(bands)]
+
+
 def _to_bbox_segmentation(im_rec: Image.Image, im_seg: Image.Image, text_dir: str) -> Segmentation:
     w, h = im_rec.size
     bbox_lines: List[BBoxLine] = []
 
-    # Fast path: already a single cropped line strip
-    if h > 110:
-        try:
-            seg = blla.segment(im_seg, text_direction=text_dir)
-            for idx, ln in enumerate(getattr(seg, "lines", []) or []):
-                pts = getattr(ln, "boundary", None) or getattr(ln, "baseline", None) or []
-                if not pts:
-                    continue
-                xs = [int(pt[0]) for pt in pts]
-                ys = [int(pt[1]) for pt in pts]
-                x0 = max(0, min(xs) - 4)
-                y0 = max(0, min(ys) - 8)
-                x1 = min(w, max(xs) + 4)
-                y1 = min(h, max(ys) + 8)
-                if x1 - x0 >= 8 and y1 - y0 >= 8:
-                    bbox_lines.append(BBoxLine(id=f"line_{idx}", bbox=(x0, y0, x1, y1)))
-        except Exception:
-            bbox_lines = []
+    if h > 96:
+        # 1. Fast horizontal ink-projection splitter first (~5ms)
+        proj_lines = _horizontal_projection_lines(im_rec)
+        if len(proj_lines) >= 2:
+            bbox_lines = proj_lines
+        elif h >= 600:
+            # 2. Full-page manuscript scans: fall back to Kraken neural `blla`
+            try:
+                seg = blla.segment(im_seg, text_direction=text_dir)
+                for idx, ln in enumerate(getattr(seg, "lines", []) or []):
+                    pts = getattr(ln, "boundary", None) or getattr(ln, "baseline", None) or []
+                    if not pts:
+                        continue
+                    xs = [int(pt[0]) for pt in pts]
+                    ys = [int(pt[1]) for pt in pts]
+                    x0 = max(0, min(xs) - 4)
+                    y0 = max(0, min(ys) - 8)
+                    x1 = min(w, max(xs) + 4)
+                    y1 = min(h, max(ys) + 8)
+                    if x1 - x0 >= 8 and y1 - y0 >= 8:
+                        bbox_lines.append(BBoxLine(id=f"line_{idx}", bbox=(x0, y0, x1, y1)))
+            except Exception:
+                bbox_lines = []
+        elif len(proj_lines) == 1:
+            bbox_lines = proj_lines
 
     if not bbox_lines:
         bbox_lines = [BBoxLine(id="line_0", bbox=(0, 0, w, h))]
@@ -129,18 +165,27 @@ def run_htr(req: HtrRequest):
         raise HTTPException(status_code=400, detail="Missing image_base64")
 
     im_rec = decode_b64_image(b64_rec)
+    # Upscale small low-res images 2x so each Jawi line strip is ~64px tall for crisp titik
+    if im_rec.height < 420 and im_rec.height > 96:
+        im_rec = im_rec.resize((im_rec.width * 2, im_rec.height * 2), Image.BICUBIC)
     im_seg = decode_b64_image(req.branch_b_segmentation_b64) if req.branch_b_segmentation_b64 else im_rec
-    net, loaded_path = get_network(req.model)
+    if im_seg.size != im_rec.size:
+        im_seg = im_seg.resize(im_rec.size, Image.BICUBIC)
 
+    net, loaded_path = get_network(req.model)
     text_dir = req.text_direction or "horizontal-rl"
     seg = _to_bbox_segmentation(im_rec, im_seg, text_dir)
+
+    # Kraken 7 models trained with --reorder & --base-dir R need bidi_reordering='R'
+    # to convert visual LTR CTC output back into logical RTL Jawi (preserving Hijri digits).
+    bidi_arg = "R" if text_dir == "horizontal-rl" else False
 
     out_lines: List[Dict[str, Any]] = []
     for rec in rpred.rpred(
         net,
         im_rec,
         seg,
-        bidi_reordering=req.bidi_reordering,
+        bidi_reordering=bidi_arg,
     ):
         txt = (rec.prediction or "").strip()
         confs = list(rec.confidences) if getattr(rec, "confidences", None) else []
