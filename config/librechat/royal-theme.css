@@ -6642,3 +6642,19 @@ html:not(.dark) [data-a2ui-metrics-card="1"] table tbody tr:hover {
 .arkib-chat-jawi-tbl table td[dir="rtl"] {
   text-align: right !important;
 }
+
+
+/* Remove outer boxes behind Trace and AI answer turns so content sits directly on default LibreChat canvas */
+.sh-trace-card,
+html:not(.dark) .sh-trace-card,
+#root .agent-turn .markdown.prose.message-content:not(:empty),
+html:not(.dark) #root .agent-turn .markdown.prose.message-content:not(:empty) {
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  padding-left: 0 !important;
+  padding-right: 0 !important;
+}
+.sh-trace-card {
+  padding: 2px 0 !important;
+}

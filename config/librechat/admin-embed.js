@@ -8602,8 +8602,6 @@
       '<span class="sh-trace-head-left">' +
       '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>' +
       '<span>Trace</span>' +
-      '<span class="sh-trace-badge">' + allLines.length + ' spans</span>' +
-      traceStatusBadge +
       '<span class="arkib-flow-chev">' + CHEV_SVG + '</span>' +
       '</span>' +
       durHtml +
@@ -9072,7 +9070,7 @@
         ? '<span class="a2ui-status-pill is-cancelled">Dibatalkan</span>'
         : (isRunning
           ? '<span class="a2ui-status-pill is-running"><span class="a2ui-status-dot"></span><span>Sedang diproses</span></span>'
-          : '<span class="a2ui-status-pill is-done">Selesai</span>');
+          : '');
       var sig = label + '|' + rightLabel + '|' + isRunning + '|' + isCancelled + '|' + isCollapsed + '|' + (!!tInfo.flowState);
       if (meta.lastSig !== sig) {
         meta.lastSig = sig;
