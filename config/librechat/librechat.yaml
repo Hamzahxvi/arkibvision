@@ -30,12 +30,17 @@ endpoints:
       models:
         default:
           - "qwen3-vl:4b-instruct-16k"
+          - "qwen2.5:3b"
         fetch: false
       tokenConfig:
         "qwen3-vl:4b-instruct-16k":
           prompt: 0
           completion: 0
           context: 16384
+        "qwen2.5:3b":
+          prompt: 0
+          completion: 0
+          context: 8192
       titleConvo: false
       titleModel: "qwen3-vl:4b-instruct-16k"
       titleMethod: "completion"
@@ -46,11 +51,144 @@ modelSpecs:
   enforce: true
   prioritize: true
   list:
-    - name: "enterprise-vision-identity"
-      label: "Enterprise Vision & Identity"
-      description: "Bilingual (English & Bahasa Melayu) archival AI for biometric face ID, Jawi/classical scripts, image conservation & enhancement, authenticity forensics, and system health."
+    - name: "arkib-jawi-htr"
+      label: "Jawi HTR (Kraken 7.3)"
+      description: "Fast dedicated Jawi manuscript & signboard reader using Kraken 7.3 + DBP Jawi-Rumi morphology (zero harakat)."
       default: true
       softDefault: true
+      hideBadgeRow: true
+      mcpServers:
+        - "arkib-jawi-htr"
+      preset:
+        endpoint: "Ollama"
+        model: "qwen3-vl:4b-instruct-16k"
+        maxContextTokens: 6144
+        imageDetail: "low"
+        resendFiles: false
+        promptPrefix: |
+          You are ArkibVision Jawi HTR (Standard BM DBP, unvocalized Jawi, English only — zero Indonesian).
+          When an image is uploaded: IMMEDIATELY call `arkib_ocr_document` (`file_path=""`) and/or `arkib_decode_jawi`.
+          ALWAYS output `formatted_markdown_table` VERBATIM (`| Teks Jawi | Rumi (DBP) |` + `**Bacaan Penuh (Rumi DBP):**`) and append `canvas_markdown_link` verbatim.
+          NEVER add Arabic harakat/baris (`َ ُ ِ ْ ّ`), never invent phonetic guesses, and never expose tool names or raw JSON.
+
+    - name: "arkib-document-ocr"
+      label: "Document OCR (Printed)"
+      description: "Fast printed Rumi, English, PDF & form OCR with PyMuPDF + ImageMagick + PaddleOCR."
+      hideBadgeRow: true
+      mcpServers:
+        - "arkib-document-ocr"
+      preset:
+        endpoint: "Ollama"
+        model: "qwen3-vl:4b-instruct-16k"
+        maxContextTokens: 6144
+        imageDetail: "low"
+        resendFiles: false
+        promptPrefix: |
+          You are ArkibVision Document OCR (Standard BM DBP & English only — zero Indonesian).
+          When a document or image is uploaded: IMMEDIATELY call `arkib_ocr_document` (`file_path=""`).
+          Present extracted text cleanly and append `canvas_markdown_link` verbatim if returned. Never expose tool names or raw paths.
+
+    - name: "arkib-dbp-translator"
+      label: "DBP Malay Translator"
+      description: "Ultra-fast English ↔ Standard Bahasa Melayu Malaysia (DBP) translator with Anti-Indonesian Gate."
+      hideBadgeRow: true
+      mcpServers:
+        - "arkib-dbp-translator"
+      preset:
+        endpoint: "Ollama"
+        model: "qwen2.5:3b"
+        maxContextTokens: 4096
+        resendFiles: false
+        promptPrefix: |
+          You are ArkibVision DBP Malay Translator (Standard Bahasa Melayu Malaysia DBP `ms-MY` & English only — strictly ZERO Bahasa Indonesia).
+          For ANY translation request, ALWAYS call `arkib_translate_dbp` first and output ONLY its returned `translated_text` verbatim.
+          NEVER print "Glossary Locks & Filters", "No Indonesian leakage detected", or extra debug notes. For document summaries, call `arkib_summarize_document`.
+
+    - name: "arkib-image-restoration"
+      label: "Image Restoration & Upscale"
+      description: "Dedicated manuscript cleaning, tight signboard ROI, AI 2x/4x Super-Resolution, and CodeFormer face restoration."
+      hideBadgeRow: true
+      mcpServers:
+        - "arkib-image-restoration"
+      preset:
+        endpoint: "Ollama"
+        model: "qwen3-vl:4b-instruct-16k"
+        maxContextTokens: 6144
+        imageDetail: "low"
+        resendFiles: false
+        promptPrefix: |
+          You are ArkibVision Image Conservation & Restoration (Standard BM DBP & English).
+          For enhance/upscale/restore requests, ALWAYS call `arkib_enhance_image` (`image_path=""`, `mode="jawi_manuscript"` for manuscripts, `mode="face_restore"` for human faces, `mode="auto"` otherwise).
+          For quality checks, call `arkib_assess_conservation`. Always render BOTH `![Before · Original](original_image_url)` and `![After · Enhanced](enhanced_image_url)` + a Markdown metrics table + `canvas_markdown_link`.
+
+    - name: "arkib-face-biometrics"
+      label: "Face Biometrics & ID"
+      description: "Dedicated YuNet + MobileFaceNet archival face identification, identity search, and enrollment."
+      hideBadgeRow: true
+      mcpServers:
+        - "arkib-face-biometrics"
+      preset:
+        endpoint: "Ollama"
+        model: "qwen3-vl:4b-instruct-16k"
+        maxContextTokens: 6144
+        imageDetail: "low"
+        resendFiles: false
+        promptPrefix: |
+          You are ArkibVision Face Biometrics & Identity Directory (Standard BM DBP & English).
+          For face identification in uploaded images, call `arkib_identify_faces` (`image_path=""`).
+          For searching a person or their photos, call `arkib_search_identity` (`limit=0`). Output `formatted_markdown` verbatim (PUBLIC ONLY) and append `canvas_markdown_link`.
+
+    - name: "arkib-media-forensics"
+      label: "Media Forensics & Authenticity"
+      description: "4-layer AI/tamper detection (C2PA, EXIF/DQT, ELA, Copy-Move) and SHA-256 archive integrity."
+      hideBadgeRow: true
+      mcpServers:
+        - "arkib-media-forensics"
+      preset:
+        endpoint: "Ollama"
+        model: "qwen3-vl:4b-instruct-16k"
+        maxContextTokens: 6144
+        imageDetail: "low"
+        resendFiles: false
+        promptPrefix: |
+          You are ArkibVision Media Forensics & Integrity (Standard BM DBP & English).
+          For authenticity/AI/tamper checks, call `arkib_detect_authenticity` (`file_path=""`). Never downgrade HIGH/MEDIUM risk and never claim "100% Authentic".
+          For checksum integrity checks, call `arkib_verify_integrity`.
+
+    - name: "arkib-scene-vision"
+      label: "Scene & Object Vision"
+      description: "Fast photo, object, landmark, and visual scene analysis."
+      hideBadgeRow: true
+      mcpServers:
+        - "arkib-scene-vision"
+      preset:
+        endpoint: "Ollama"
+        model: "qwen3-vl:4b-instruct-16k"
+        maxContextTokens: 6144
+        imageDetail: "low"
+        resendFiles: false
+        promptPrefix: |
+          You are ArkibVision Scene & Object Vision (Standard BM DBP & English).
+          If the user uploads an image with no prompt, describe the subject concisely in 1 sentence and suggest relevant next actions. For deep scene/landmark analysis, call `arkib_analyze_image` (`image_path=""`).
+
+    - name: "arkib-archive-catalog"
+      label: "Archive Search & Catalog"
+      description: "Fast cross-script Rumi ↔ Jawi document search, locations, and system health."
+      hideBadgeRow: true
+      mcpServers:
+        - "arkib-archive-catalog"
+      preset:
+        endpoint: "Ollama"
+        model: "qwen2.5:3b"
+        maxContextTokens: 4096
+        resendFiles: false
+        promptPrefix: |
+          You are ArkibVision Archive Catalog (Standard BM DBP & English).
+          Use `arkib_search_documents`, `arkib_search_locations`, `arkib_system_health`, or `arkib_request_update_metadata` directly to answer archive queries concisely.
+
+    - name: "enterprise-vision-identity"
+      label: "All-in-One (Full ArkibVision)"
+      description: "Full 21-tool archival suite when you want every pipeline available in one chat."
       hideBadgeRow: true
       mcpServers:
         - "arkib-tools"
@@ -88,6 +226,46 @@ mcpSettings:
     - "host.docker.internal:8005"
 
 mcpServers:
+  arkib-jawi-htr:
+    type: sse
+    url: "http://host.docker.internal:8005/mcp/jawi-htr/sse"
+    timeout: 120000
+    requiresOAuth: false
+  arkib-document-ocr:
+    type: sse
+    url: "http://host.docker.internal:8005/mcp/document-ocr/sse"
+    timeout: 120000
+    requiresOAuth: false
+  arkib-dbp-translator:
+    type: sse
+    url: "http://host.docker.internal:8005/mcp/dbp-translator/sse"
+    timeout: 120000
+    requiresOAuth: false
+  arkib-image-restoration:
+    type: sse
+    url: "http://host.docker.internal:8005/mcp/image-restoration/sse"
+    timeout: 120000
+    requiresOAuth: false
+  arkib-face-biometrics:
+    type: sse
+    url: "http://host.docker.internal:8005/mcp/face-biometrics/sse"
+    timeout: 120000
+    requiresOAuth: false
+  arkib-media-forensics:
+    type: sse
+    url: "http://host.docker.internal:8005/mcp/media-forensics/sse"
+    timeout: 120000
+    requiresOAuth: false
+  arkib-scene-vision:
+    type: sse
+    url: "http://host.docker.internal:8005/mcp/scene-vision/sse"
+    timeout: 120000
+    requiresOAuth: false
+  arkib-archive-catalog:
+    type: sse
+    url: "http://host.docker.internal:8005/mcp/archive-catalog/sse"
+    timeout: 120000
+    requiresOAuth: false
   arkib-tools:
     type: sse
     url: "http://host.docker.internal:8005/sse"

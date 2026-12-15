@@ -10824,7 +10824,10 @@
       var el = candidates[i];
       if (el.closest('.affect-thinking-live') || el.closest('.affect-thinking-state') || el.closest('.markdown') || el.closest('[data-arkib-flow-card]')) continue;
       var txt = (el.textContent || '').trim();
-      if (txt === 'Enterprise Vision & Identity' || /^(Ran|Running)\s+arkib-tools\b/i.test(txt)) {
+      if (
+        /^(Enterprise Vision & Identity|Jawi HTR \(Kraken 7\.3\)|Document OCR \(Printed\)|DBP Malay Translator|Image Restoration & Upscale|Face Biometrics & ID|Media Forensics & Authenticity|Scene & Object Vision|Archive Search & Catalog|All-in-One \(Full ArkibVision\))$/.test(txt) ||
+        /^(Ran|Running)\s+arkib-[a-z0-9-]+\b/i.test(txt)
+      ) {
         var row = el.closest('h2') || (el.tagName === 'BUTTON' ? el : el.parentElement);
         if (row && turnEl.contains(row) && !row.querySelector('.markdown') && !row.querySelector('.affect-thinking-state') && !row.querySelector('[data-arkib-flow-card]')) {
           row.setAttribute('data-arkib-hide-sender', '1');

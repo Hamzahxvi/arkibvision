@@ -489,31 +489,20 @@
       })();
     </script>
     <link rel="stylesheet" href="/images/royal-theme.css?v=67" />
-    <script src="/images/admin-embed.js?v=107" defer></script>
+    <script src="/images/admin-embed.js?v=108" defer></script>
     <script>
       (function () {
         try {
-          var required = 'arkib-tools';
-          var legacy = 'rojakface-tools';
-          var ensureMcp = function (key) {
-            var raw = localStorage.getItem(key);
-            var arr = [];
-            try { arr = JSON.parse(raw || '[]'); } catch (e) { arr = []; }
-            if (!Array.isArray(arr)) arr = [];
-            var filtered = arr.filter(function (item) { return item !== legacy; });
-            var changed = filtered.length !== arr.length;
-            if (filtered.indexOf(required) === -1) {
-              filtered.push(required);
-              changed = true;
-            }
-            if (changed) {
-              localStorage.setItem(key, JSON.stringify(filtered));
-            }
-          };
-          ensureMcp('LAST_MCP_new');
+          // Clean up legacy monolithic rojakface-tools / forced arkib-tools so each task-specific model uses ONLY its own fast scoped MCP
           for (var i = 0; i < localStorage.length; i++) {
             var k = localStorage.key(i);
-            if (k && k.indexOf('LAST_MCP_') === 0) ensureMcp(k);
+            if (k && k.indexOf('LAST_MCP_') === 0) {
+              var arr = [];
+              try { arr = JSON.parse(localStorage.getItem(k) || '[]'); } catch (e) { arr = []; }
+              if (Array.isArray(arr) && (arr.indexOf('rojakface-tools') !== -1 || arr.indexOf('arkib-tools') !== -1)) {
+                localStorage.setItem(k, JSON.stringify(arr.filter(function (x) { return x !== 'rojakface-tools' && x !== 'arkib-tools'; })));
+              }
+            }
           }
         } catch (e) {}
       })();
