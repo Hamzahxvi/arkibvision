@@ -8558,25 +8558,60 @@
 
     var stepsHtml = allLines.map(function (line, idx) {
       var isLast = idx === activeIdx;
-      var cls = 'arkib-flow-step';
-      if (isLast) cls += (phase === 'failed' ? ' is-failed' : ' is-active');
-      return '<div class="' + cls + '">' + escHtml(line) + '</div>';
+      var cls = 'sh-trace-span';
+      var nodeChar = '✓';
+      var metaLbl = 'ok';
+      if (isLast && phase === 'running') {
+        cls += ' is-active is-running';
+        nodeChar = '';
+        metaLbl = 'running';
+      } else if (isLast && phase === 'failed') {
+        cls += ' is-active is-failed';
+        nodeChar = '×';
+        metaLbl = 'error';
+      } else if (isLast) {
+        cls += ' is-active';
+        metaLbl = 'done';
+      }
+      return '<div class="' + cls + '">' +
+        '<span class="sh-trace-node">' + nodeChar + '</span>' +
+        '<span>' + escHtml(line) + '</span>' +
+        '<span class="sh-trace-span-meta">' + metaLbl + '</span>' +
+        '</div>';
     }).join('');
 
+    var traceStatusBadge = phase === 'running'
+      ? '<span class="sh-trace-badge is-run">Running</span>'
+      : phase === 'failed'
+        ? '<span class="sh-trace-badge is-err">Failed</span>'
+        : '<span class="sh-trace-badge is-ok">Completed</span>';
+
+    var thinkingLoaderHtml = phase === 'running'
+      ? '<div class="affect-thinking-loader" role="status" aria-live="polite">' +
+        '<span class="affect-thinking-dots"><span class="affect-thinking-dot"></span><span class="affect-thinking-dot"></span><span class="affect-thinking-dot"></span></span>' +
+        '<span class="affect-thinking-text">Thinking…</span>' +
+        '</div>'
+      : '';
+
+    card.classList.add('sh-trace-card');
+    card.classList.toggle('is-collapsed', !!collapsed);
     card.innerHTML =
       renderBreadcrumbHtml(flow.breadcrumb) +
-      '<button type="button" class="arkib-flow-head" aria-expanded="' + (!collapsed) + '">' +
-      '<span class="arkib-flow-head-left">' +
-      '<span class="arkib-flow-spark">' + SPARK_SVG + '</span>' +
-      '<span>Processing steps</span>' +
+      thinkingLoaderHtml +
+      '<button type="button" class="sh-trace-head" aria-expanded="' + (!collapsed) + '">' +
+      '<span class="sh-trace-head-left">' +
+      '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>' +
+      '<span>Trace</span>' +
+      '<span class="sh-trace-badge">' + allLines.length + ' spans</span>' +
+      traceStatusBadge +
       '<span class="arkib-flow-chev">' + CHEV_SVG + '</span>' +
       '</span>' +
       durHtml +
       '</button>' +
-      '<div class="arkib-flow-steps">' + stepsHtml + '</div>' +
+      '<div class="sh-trace-spans">' + stepsHtml + '</div>' +
       progHtml;
 
-    var headBtn = card.querySelector('.arkib-flow-head');
+    var headBtn = card.querySelector('.sh-trace-head');
     if (headBtn) {
       headBtn.onclick = function (e) {
         e.preventDefault();
@@ -10577,6 +10612,26 @@
   }
 
   function enhanceReplyBoxesWithShadcn() {
+    // AffectUI Thinking Loader: show smoothly on any active streaming turn waiting for tokens
+    document.querySelectorAll('.agent-turn .markdown.prose.message-content.result-streaming, .agent-turn .markdown.prose.message-content.submitting').forEach(function (md) {
+      if (md.closest('#rf-admin-stage') || md.closest('#ac-drawer')) return;
+      var turn = md.closest('.agent-turn') || md.parentElement;
+      if (!turn || turn.querySelector('.affect-thinking-loader')) return;
+      var tl = document.createElement('div');
+      tl.className = 'affect-thinking-loader affect-thinking-live';
+      tl.setAttribute('role', 'status');
+      tl.innerHTML =
+        '<span class="affect-thinking-dots"><span class="affect-thinking-dot"></span><span class="affect-thinking-dot"></span><span class="affect-thinking-dot"></span></span>' +
+        '<span class="affect-thinking-text">Thinking…</span>';
+      md.parentNode.insertBefore(tl, md);
+    });
+    document.querySelectorAll('.affect-thinking-live').forEach(function (tl) {
+      var turn = tl.closest('.agent-turn') || tl.parentElement;
+      if (!turn || !turn.querySelector('.result-streaming, .submitting')) {
+        tl.remove();
+      }
+    });
+
     // Continuously strip Arabic harakat/baris marks even as tokens stream in live chat & Canvas drawer
     document.querySelectorAll('main p, main li, main td, main th, main blockquote, .arkib-reply-box, .markdown, [data-testid*="message"], #ac-drawer [dir="rtl"], #ac-drawer .ac-diff-box').forEach(function (el) {
       if (el.closest('#rf-admin-stage')) return;

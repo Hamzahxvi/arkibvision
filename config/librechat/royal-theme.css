@@ -108,25 +108,25 @@ html.dark .rf-rail-tooltip::before {
 .rf-modal-backdrop,
 .rf-menu-pop,
 .rf-viewer {
-  --ap-page: #0b1120;
-  --ap-card: #0f172a;
-  --ap-surface: #131c31;
-  --ap-hover: #19243d;
-  --ap-well: #090e1a;
-  --ap-border: rgba(148, 163, 184, 0.14);
-  --ap-input-border: rgba(148, 163, 184, 0.22);
-  --ap-border-hover: rgba(148, 163, 184, 0.36);
-  --ap-dashed: rgba(148, 163, 184, 0.28);
-  --ap-text: #f1f5f9;
-  --ap-text-secondary: #94a3b8;
-  --ap-text-muted: #64748b;
-  --ap-accent: #2563eb;
-  --ap-accent-hover: #1d4ed8;
+  --ap-page: #171717;
+  --ap-card: #212121;
+  --ap-surface: #2a2a2a;
+  --ap-hover: #333333;
+  --ap-well: #141414;
+  --ap-border: rgba(255, 255, 255, 0.10);
+  --ap-input-border: rgba(255, 255, 255, 0.16);
+  --ap-border-hover: rgba(255, 255, 255, 0.28);
+  --ap-dashed: rgba(255, 255, 255, 0.22);
+  --ap-text: #ececec;
+  --ap-text-secondary: #b4b4b4;
+  --ap-text-muted: #8e8e8e;
+  --ap-accent: #10a37f;
+  --ap-accent-hover: #0d8c6d;
   --ap-danger: #ef4444;
   --ap-danger-solid: #c81010;
-  --ap-pill-bg: rgba(148, 163, 184, 0.12);
-  --ap-pill-fg: #cbd5e1;
-  --ap-subtle-bg: rgba(148, 163, 184, 0.06);
+  --ap-pill-bg: rgba(255, 255, 255, 0.08);
+  --ap-pill-fg: #d4d4d4;
+  --ap-subtle-bg: rgba(255, 255, 255, 0.04);
   --ap-ok-bg: rgba(16, 185, 129, 0.14);
   --ap-ok-fg: #34d399;
   --ap-warn-bg: rgba(245, 158, 11, 0.14);
@@ -152,25 +152,25 @@ html:not(.dark) .arkib-portal,
 html:not(.dark) .rf-modal-backdrop,
 html:not(.dark) .rf-menu-pop,
 html:not(.dark) .rf-viewer {
-  --ap-page: #f8fafc;
+  --ap-page: #ffffff;
   --ap-card: #ffffff;
-  --ap-surface: #f1f5f9;
-  --ap-hover: #e2e8f0;
-  --ap-well: #f1f5f9;
-  --ap-border: rgba(15, 23, 42, 0.12);
-  --ap-input-border: rgba(15, 23, 42, 0.20);
-  --ap-border-hover: rgba(15, 23, 42, 0.34);
-  --ap-dashed: rgba(15, 23, 42, 0.24);
-  --ap-text: #0f172a;
-  --ap-text-secondary: #475569;
-  --ap-text-muted: #64748b;
-  --ap-accent: #2563eb;
-  --ap-accent-hover: #1d4ed8;
+  --ap-surface: #f9f9f9;
+  --ap-hover: #ececec;
+  --ap-well: #f4f4f4;
+  --ap-border: rgba(0, 0, 0, 0.10);
+  --ap-input-border: rgba(0, 0, 0, 0.16);
+  --ap-border-hover: rgba(0, 0, 0, 0.28);
+  --ap-dashed: rgba(0, 0, 0, 0.20);
+  --ap-text: #0d0d0d;
+  --ap-text-secondary: #5d5d5d;
+  --ap-text-muted: #8e8e8e;
+  --ap-accent: #171717;
+  --ap-accent-hover: #2f2f2f;
   --ap-danger: #dc2626;
   --ap-danger-solid: #c81010;
-  --ap-pill-bg: rgba(15, 23, 42, 0.06);
-  --ap-pill-fg: #334155;
-  --ap-subtle-bg: rgba(15, 23, 42, 0.03);
+  --ap-pill-bg: rgba(0, 0, 0, 0.06);
+  --ap-pill-fg: #374151;
+  --ap-subtle-bg: rgba(0, 0, 0, 0.03);
   --ap-ok-bg: rgba(16, 185, 129, 0.12);
   --ap-ok-fg: #047857;
   --ap-warn-bg: rgba(217, 119, 6, 0.12);
@@ -179,12 +179,12 @@ html:not(.dark) .rf-viewer {
   --ap-crit-fg: #b91c1c;
 
   --arkib-surface: #ffffff;
-  --arkib-surface-alt: #f8fafc;
+  --arkib-surface-alt: #f9f9f9;
   --arkib-surface-focus: #ffffff;
-  --arkib-text: #0f172a;
-  --arkib-text-muted: #475569;
-  --arkib-border: rgba(15, 23, 42, 0.20);
-  --arkib-accent: #2563eb;
+  --arkib-text: #0d0d0d;
+  --arkib-text-muted: #5d5d5d;
+  --arkib-border: rgba(0, 0, 0, 0.16);
+  --arkib-accent: #171717;
   --arkib-danger: #c81010;
   --arkib-danger-text: #ffffff;
 }
@@ -1776,29 +1776,29 @@ body.ac-canvas-resizing .arkib-canvas {
   user-select: none !important;
 }
 
-/* Scoped Design Tokens — Dark Mode (Matches Royal Blue & Midnight Navy LibreChat) */
+/* Scoped Design Tokens — Dark Mode (Follows Default LibreChat Charcoal Theme) */
 #ac-drawer,
 #arkib-canvas,
 .arkib-canvas {
-  --ac-bg: #0d1424;
-  --ac-surface: #131c31;
-  --ac-surface-hover: #19243d;
-  --ac-dropzone: #090e1a;
-  --ac-border: rgba(148, 163, 184, 0.15);
-  --ac-input-border: rgba(148, 163, 184, 0.22);
-  --ac-border-hover: rgba(148, 163, 184, 0.36);
-  --ac-dashed: rgba(148, 163, 184, 0.28);
-  --ac-text: #f1f5f9;
-  --ac-text-secondary: #94a3b8;
-  --ac-text-muted: #64748b;
-  --ac-accent: #2563eb;
-  --ac-accent-hover: #1d4ed8;
+  --ac-bg: #171717;
+  --ac-surface: #212121;
+  --ac-surface-hover: #2f2f2f;
+  --ac-dropzone: #141414;
+  --ac-border: rgba(255, 255, 255, 0.10);
+  --ac-input-border: rgba(255, 255, 255, 0.16);
+  --ac-border-hover: rgba(255, 255, 255, 0.28);
+  --ac-dashed: rgba(255, 255, 255, 0.22);
+  --ac-text: #ececec;
+  --ac-text-secondary: #b4b4b4;
+  --ac-text-muted: #8e8e8e;
+  --ac-accent: #10a37f;
+  --ac-accent-hover: #0d8c6d;
   --ac-danger: #c81010;
   --ac-danger-fg: #ffffff;
   --ac-emerald-bg: rgba(16, 185, 129, 0.12);
   --ac-emerald-fg: #34d399;
-  --ac-slate-pill-bg: rgba(148, 163, 184, 0.12);
-  --ac-slate-pill-fg: #cbd5e1;
+  --ac-slate-pill-bg: rgba(255, 255, 255, 0.08);
+  --ac-slate-pill-fg: #d4d4d4;
   --ac-amber-bg: rgba(245, 158, 11, 0.12);
   --ac-amber-fg: #fbbf24;
   --ac-crit-bg: rgba(239, 68, 68, 0.14);
@@ -1807,9 +1807,9 @@ body.ac-canvas-resizing .arkib-canvas {
   --ac-add-fg: #6ee7b7;
   --ac-del-bg: rgba(239, 68, 68, 0.16);
   --ac-del-fg: #fca5a5;
-  --ac-track: rgba(148, 163, 184, 0.25);
-  --ac-stage-tag-bg: rgba(11, 17, 32, 0.84);
-  --ac-stage-tag-fg: #f1f5f9;
+  --ac-track: rgba(255, 255, 255, 0.20);
+  --ac-stage-tag-bg: rgba(23, 23, 23, 0.88);
+  --ac-stage-tag-fg: #ececec;
   --ac-font-jawi: "Amiri", "Scheherazade New", "Traditional Arabic", "Tahoma", serif;
   --ac-font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Monaco, Consolas, monospace;
   --ac-ease: 150ms cubic-bezier(0.2, 0.8, 0.2, 1);
@@ -1826,29 +1826,29 @@ body.ac-canvas-resizing .arkib-canvas {
   --arkib-danger-text: var(--ac-danger-fg);
 }
 
-/* Scoped Design Tokens — Light Mode */
+/* Scoped Design Tokens — Light Mode (Follows Default LibreChat Light Theme) */
 html:not(.dark) #ac-drawer,
 html:not(.dark) #arkib-canvas,
 html:not(.dark) .arkib-canvas {
   --ac-bg: #ffffff;
-  --ac-surface: #f8fafc;
-  --ac-surface-hover: #f1f5f9;
-  --ac-dropzone: #f1f5f9;
-  --ac-border: rgba(15, 23, 42, 0.12);
-  --ac-input-border: rgba(15, 23, 42, 0.20);
-  --ac-border-hover: rgba(15, 23, 42, 0.34);
-  --ac-dashed: rgba(15, 23, 42, 0.24);
-  --ac-text: #0f172a;
-  --ac-text-secondary: #475569;
-  --ac-text-muted: #64748b;
-  --ac-accent: #2563eb;
-  --ac-accent-hover: #1d4ed8;
+  --ac-surface: #f9f9f9;
+  --ac-surface-hover: #ececec;
+  --ac-dropzone: #f4f4f4;
+  --ac-border: rgba(0, 0, 0, 0.10);
+  --ac-input-border: rgba(0, 0, 0, 0.16);
+  --ac-border-hover: rgba(0, 0, 0, 0.28);
+  --ac-dashed: rgba(0, 0, 0, 0.20);
+  --ac-text: #0d0d0d;
+  --ac-text-secondary: #5d5d5d;
+  --ac-text-muted: #8e8e8e;
+  --ac-accent: #171717;
+  --ac-accent-hover: #2f2f2f;
   --ac-danger: #c81010;
   --ac-danger-fg: #ffffff;
   --ac-emerald-bg: rgba(16, 185, 129, 0.12);
   --ac-emerald-fg: #047857;
-  --ac-slate-pill-bg: rgba(15, 23, 42, 0.06);
-  --ac-slate-pill-fg: #334155;
+  --ac-slate-pill-bg: rgba(0, 0, 0, 0.06);
+  --ac-slate-pill-fg: #374151;
   --ac-amber-bg: rgba(217, 119, 6, 0.12);
   --ac-amber-fg: #b45309;
   --ac-crit-bg: rgba(220, 38, 38, 0.10);
@@ -1857,9 +1857,9 @@ html:not(.dark) .arkib-canvas {
   --ac-add-fg: #047857;
   --ac-del-bg: rgba(239, 68, 68, 0.14);
   --ac-del-fg: #b91c1c;
-  --ac-track: rgba(15, 23, 42, 0.18);
-  --ac-stage-tag-bg: rgba(255, 255, 255, 0.90);
-  --ac-stage-tag-fg: #0f172a;
+  --ac-track: rgba(0, 0, 0, 0.16);
+  --ac-stage-tag-bg: rgba(255, 255, 255, 0.92);
+  --ac-stage-tag-fg: #0d0d0d;
 
   --arkib-surface: var(--ac-surface);
   --arkib-surface-alt: var(--ac-dropzone);
@@ -2709,7 +2709,7 @@ html.dark .ac-rail-btn {
 }
 
 
-/* ─── Clickable Arkib Canvas Chat Cards (Quiet Slate Hairline + Royal Blue CTA) ─ */
+/* ─── Clickable Arkib Canvas Chat Cards (Follows Default LibreChat Light & Dark Theme) ─ */
 a[href*="#arkib-canvas:"] {
   display: flex !important;
   align-items: center;
@@ -2719,18 +2719,18 @@ a[href*="#arkib-canvas:"] {
   margin: 10px 0 4px;
   padding: 11px 14px;
   border-radius: 12px;
-  border: 1px solid rgba(148, 163, 184, 0.16);
-  background: #131c31;
-  color: #f1f5f9 !important;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: #212121;
+  color: #ececec !important;
   text-decoration: none !important;
   box-shadow: none;
   cursor: pointer;
   transition: border-color 150ms ease, background 150ms ease;
 }
 html:not(.dark) a[href*="#arkib-canvas:"] {
-  border-color: rgba(15, 23, 42, 0.12);
-  background: #f8fafc;
-  color: #0f172a !important;
+  border-color: rgba(0, 0, 0, 0.10);
+  background: #f9f9f9;
+  color: #0d0d0d !important;
 }
 a[href*="#arkib-canvas:"]:hover {
   border-color: rgba(148, 163, 184, 0.34);
@@ -6264,4 +6264,207 @@ html:not(.dark) .a2ui-jawi-pkg-item {
 }
 .a2ui-jawi-pkg-item input {
   accent-color: #2563eb;
+}
+
+
+/* ═════════════════════════════════════════════════════════════════════════════
+   AffectUI Thinking Loader + shadcn Trace (Default LibreChat Light & Dark Mode)
+   ═════════════════════════════════════════════════════════════════════════════ */
+@keyframes affectThinkingOrbit {
+  0%, 80%, 100% { transform: scale(0.55); opacity: 0.35; }
+  40% { transform: scale(1.1); opacity: 1; }
+}
+@keyframes affectThinkingShimmer {
+  0% { background-position: 100% 50%; }
+  100% { background-position: -100% 50%; }
+}
+.affect-thinking-loader {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: #212121;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.22);
+  margin: 6px 0;
+  font-size: 13px;
+  font-weight: 500;
+}
+html:not(.dark) .affect-thinking-loader {
+  border-color: rgba(0, 0, 0, 0.10);
+  background: #f9f9f9;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
+}
+.affect-thinking-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.affect-thinking-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #10a37f;
+  animation: affectThinkingOrbit 1.35s infinite ease-in-out both;
+}
+.affect-thinking-dot:nth-child(2) { animation-delay: 0.18s; }
+.affect-thinking-dot:nth-child(3) { animation-delay: 0.36s; }
+.affect-thinking-text {
+  background: linear-gradient(90deg, #9ca3af 0%, #f3f4f6 45%, #9ca3af 100%);
+  background-size: 220% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: affectThinkingShimmer 2s linear infinite;
+}
+html:not(.dark) .affect-thinking-text {
+  background: linear-gradient(90deg, #6b7280 0%, #111827 45%, #6b7280 100%);
+  background-size: 220% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+/* shadcn Trace Timeline (Replaces Processing steps) */
+.sh-trace-card {
+  border: 1px solid rgba(255, 255, 255, 0.10) !important;
+  background: #1e1e1e !important;
+  border-radius: 12px !important;
+  padding: 10px 14px !important;
+  margin: 8px 0 !important;
+}
+html:not(.dark) .sh-trace-card {
+  border-color: rgba(0, 0, 0, 0.10) !important;
+  background: #f9f9f9 !important;
+}
+.sh-trace-head {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  background: transparent;
+  border: 0;
+  padding: 4px 0;
+  cursor: pointer;
+  color: #ececec;
+  font-size: 13px;
+  font-weight: 600;
+}
+html:not(.dark) .sh-trace-head {
+  color: #0d0d0d;
+}
+.sh-trace-head-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.sh-trace-badge {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #b4b4b4;
+}
+html:not(.dark) .sh-trace-badge {
+  background: rgba(0, 0, 0, 0.06);
+  color: #52525b;
+}
+.sh-trace-badge.is-ok {
+  background: rgba(16, 185, 129, 0.14);
+  color: #34d399;
+}
+html:not(.dark) .sh-trace-badge.is-ok {
+  background: rgba(16, 185, 129, 0.12);
+  color: #047857;
+}
+.sh-trace-badge.is-run {
+  background: rgba(16, 163, 127, 0.16);
+  color: #34d399;
+}
+.sh-trace-badge.is-err {
+  background: rgba(239, 68, 68, 0.15);
+  color: #f87171;
+}
+.sh-trace-spans {
+  position: relative;
+  margin-top: 8px;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.sh-trace-spans::before {
+  content: "";
+  position: absolute;
+  left: 6px;
+  top: 6px;
+  bottom: 6px;
+  width: 1.5px;
+  background: rgba(255, 255, 255, 0.12);
+}
+html:not(.dark) .sh-trace-spans::before {
+  background: rgba(0, 0, 0, 0.12);
+}
+.sh-trace-card.is-collapsed .sh-trace-spans {
+  display: none;
+}
+.sh-trace-span {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: #b4b4b4;
+  padding: 3px 6px;
+  border-radius: 6px;
+}
+html:not(.dark) .sh-trace-span {
+  color: #52525b;
+}
+.sh-trace-span.is-active {
+  color: #ececec;
+  font-weight: 500;
+  background: rgba(255, 255, 255, 0.04);
+}
+html:not(.dark) .sh-trace-span.is-active {
+  color: #0d0d0d;
+  background: rgba(0, 0, 0, 0.04);
+}
+.sh-trace-node {
+  position: absolute;
+  left: -17px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 8px;
+  font-weight: 700;
+  background: rgba(16, 185, 129, 0.18);
+  color: #34d399;
+  border: 1px solid rgba(16, 185, 129, 0.45);
+}
+.sh-trace-span.is-running .sh-trace-node {
+  background: #10a37f;
+  color: transparent;
+  animation: affectThinkingOrbit 1.2s infinite ease-in-out;
+}
+.sh-trace-span.is-failed .sh-trace-node {
+  background: rgba(239, 68, 68, 0.20);
+  color: #f87171;
+  border-color: rgba(239, 68, 68, 0.5);
+}
+.sh-trace-span-meta {
+  font-size: 11px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  opacity: 0.72;
+  white-space: nowrap;
 }
