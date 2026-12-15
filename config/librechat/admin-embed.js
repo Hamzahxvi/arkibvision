@@ -10800,6 +10800,147 @@
     });
   }
 
+  // ─── Chat Composer Jawi Virtual Keyboard (between Voice & Send button) ─────
+  function setComposerTextareaValue(ta, val, cursorPos) {
+    if (!ta) return;
+    if (ta.tagName === 'TEXTAREA' || ta.tagName === 'INPUT') {
+      var proto = ta.tagName === 'TEXTAREA' ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype;
+      var desc = Object.getOwnPropertyDescriptor(proto, 'value');
+      if (desc && desc.set) desc.set.call(ta, val);
+      else ta.value = val;
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+      ta.focus();
+      if (typeof cursorPos === 'number' && typeof ta.setSelectionRange === 'function') {
+        try { ta.setSelectionRange(cursorPos, cursorPos); } catch (e) {}
+      }
+    } else if (ta.isContentEditable) {
+      ta.textContent = val;
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+      ta.focus();
+    }
+  }
+
+  function ensureComposerJawiPopover() {
+    var pop = document.getElementById('arkib-composer-jawi-pop');
+    if (pop) return pop;
+    var jawiSpecial = { 'چ': 1, 'ڠ': 1, 'ڤ': 1, 'ݢ': 1, 'ۏ': 1, 'ڽ': 1 };
+    var jawiRows = [
+      ['ا', 'ب', 'ت', 'ة', 'ث', 'ج', 'چ', 'ح', 'خ', 'د', 'ذ', 'ر', 'ز'],
+      ['س', 'ش', 'ص', 'ض', 'ط', 'ظ', 'ع', 'غ', 'ڠ', 'ف', 'ڤ', 'ق', 'ک', 'ݢ'],
+      ['ل', 'م', 'ن', 'و', 'ۏ', 'ه', 'ء', 'ي', 'ى', 'ڽ']
+    ];
+    var rowsHtml = jawiRows.map(function (row, idx) {
+      var btns = row.map(function (ch) {
+        var sp = jawiSpecial[ch] ? ' data-sp="1"' : '';
+        return '<button type="button" class="a2ui-jawi-key arkib-ck-key" data-ck-ch="' + ch + '"' + sp + ' title="Sisip ' + ch + '">' + ch + '</button>';
+      }).join('');
+      if (idx === 2) {
+        btns +=
+          '<button type="button" class="a2ui-jawi-key arkib-ck-key" data-ck-ch=" " style="min-width:56px;font-size:11.5px;font-family:inherit">Ruang</button>' +
+          '<button type="button" class="a2ui-jawi-key arkib-ck-key" data-ck-act="bksp" style="min-width:60px;font-size:11.5px;font-family:inherit">⌫ Padam</button>' +
+          '<button type="button" class="a2ui-jawi-key arkib-ck-key" data-ck-act="clear" style="min-width:70px;font-size:11.5px;font-family:inherit">Kosongkan</button>';
+      }
+      return '<div style="display:flex;flex-wrap:wrap;gap:4px;justify-content:center;direction:rtl">' + btns + '</div>';
+    }).join('');
+
+    pop = document.createElement('div');
+    pop.id = 'arkib-composer-jawi-pop';
+    pop.className = 'a2ui-jawi-card';
+    pop.style.cssText = 'position:fixed;bottom:92px;left:50%;transform:translateX(-50%);width:min(680px,94vw);z-index:80;display:none;flex-direction:column;gap:8px;padding:10px 12px;border-radius:12px;border:1px solid;box-shadow:0 12px 32px rgba(0,0,0,0.28)';
+    pop.innerHTML =
+      '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px">' +
+      '<span style="font-size:12.5px;font-weight:600">Papan Kekunci Jawi (DBP)</span>' +
+      '<button type="button" id="arkib-ck-close" class="a2ui-jawi-btn" style="padding:2px 8px;font-size:12px">×</button>' +
+      '</div>' +
+      '<div style="display:flex;flex-direction:column;gap:5px">' + rowsHtml + '</div>';
+    document.body.appendChild(pop);
+
+    pop.querySelector('#arkib-ck-close').onclick = function () {
+      pop.style.display = 'none';
+      var b = document.getElementById('arkib-composer-jawi-btn');
+      if (b) b.setAttribute('aria-pressed', 'false');
+    };
+
+    function getPromptTa() {
+      return document.querySelector('#prompt-textarea, form textarea[data-testid="text-input"], form textarea');
+    }
+
+    pop.querySelectorAll('[data-ck-ch]').forEach(function (btn) {
+      btn.onmousedown = function (e) { e.preventDefault(); };
+      btn.onclick = function () {
+        var ta = getPromptTa();
+        if (!ta) return;
+        var ch = btn.getAttribute('data-ck-ch') || '';
+        var cur = ta.value != null ? String(ta.value) : (ta.textContent || '');
+        var s = typeof ta.selectionStart === 'number' ? ta.selectionStart : cur.length;
+        var en = typeof ta.selectionEnd === 'number' ? ta.selectionEnd : cur.length;
+        setComposerTextareaValue(ta, cur.slice(0, s) + ch + cur.slice(en), s + ch.length);
+      };
+    });
+    pop.querySelectorAll('[data-ck-act]').forEach(function (btn) {
+      btn.onmousedown = function (e) { e.preventDefault(); };
+      btn.onclick = function () {
+        var ta = getPromptTa();
+        if (!ta) return;
+        var act = btn.getAttribute('data-ck-act');
+        var cur = ta.value != null ? String(ta.value) : (ta.textContent || '');
+        if (act === 'clear') {
+          setComposerTextareaValue(ta, '', 0);
+          return;
+        }
+        if (act === 'bksp') {
+          var s = typeof ta.selectionStart === 'number' ? ta.selectionStart : cur.length;
+          var en = typeof ta.selectionEnd === 'number' ? ta.selectionEnd : cur.length;
+          if (s !== en) setComposerTextareaValue(ta, cur.slice(0, s) + cur.slice(en), s);
+          else if (s > 0) setComposerTextareaValue(ta, cur.slice(0, s - 1) + cur.slice(en), s - 1);
+        }
+      };
+    });
+    return pop;
+  }
+
+  function mountComposerJawiKeyboard() {
+    var form = document.querySelector('main form') || document.querySelector('form');
+    if (!form || form.closest('#rf-admin-stage') || form.closest('#ac-drawer')) return;
+    var sendBtn = form.querySelector('button[data-testid="send-button"], button[aria-label*="Send"], button[type="submit"]');
+    if (!sendBtn || !sendBtn.parentNode) return;
+    if (document.getElementById('arkib-composer-jawi-btn')) return;
+
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.id = 'arkib-composer-jawi-btn';
+    btn.setAttribute('aria-label', 'Papan Kekunci Jawi');
+    btn.setAttribute('aria-pressed', 'false');
+    btn.title = 'Papan Kekunci Jawi (DBP)';
+    btn.className = 'flex h-9 w-9 items-center justify-center rounded-full transition-colors';
+    btn.style.cssText = 'background:transparent;border:0;cursor:pointer;color:inherit;flex-shrink:0;margin-right:2px';
+    btn.innerHTML =
+      '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+      '<rect x="2" y="4" width="20" height="16" rx="2"/>' +
+      '<path d="M6 8h.01M10 8h.01M14 8h.01M18 8h.01M8 12h.01M12 12h.01M16 12h.01M7 16h10"/>' +
+      '</svg>';
+    btn.onmouseenter = function () { btn.style.background = 'rgba(128,128,128,0.16)'; };
+    btn.onmouseleave = function () { btn.style.background = 'transparent'; };
+    btn.onclick = function () {
+      var pop = ensureComposerJawiPopover();
+      var open = pop.style.display === 'none' || !pop.style.display;
+      pop.style.display = open ? 'flex' : 'none';
+      btn.setAttribute('aria-pressed', open ? 'true' : 'false');
+      if (open) {
+        var rect = form.getBoundingClientRect();
+        pop.style.bottom = Math.max(76, Math.round(window.innerHeight - rect.top + 10)) + 'px';
+      }
+    };
+
+    // Place right between Voice (mic) and Send button
+    var sendWrap = sendBtn.parentNode;
+    if (sendWrap && sendWrap.childElementCount === 1 && sendWrap.parentNode && sendWrap.parentNode.tagName === 'DIV') {
+      sendWrap.parentNode.insertBefore(btn, sendWrap);
+    } else {
+      sendBtn.parentNode.insertBefore(btn, sendBtn);
+    }
+  }
+
   var shRaf = false;
   var shObs = new MutationObserver(function () {
     if (shRaf) return;
@@ -10807,8 +10948,9 @@
     requestAnimationFrame(function () {
       shRaf = false;
       enhanceReplyBoxesWithShadcn();
+      mountComposerJawiKeyboard();
     });
   });
   shObs.observe(document.documentElement, { childList: true, subtree: true });
-  setTimeout(enhanceReplyBoxesWithShadcn, 500);
+  setTimeout(function () { enhanceReplyBoxesWithShadcn(); mountComposerJawiKeyboard(); }, 500);
 })();
