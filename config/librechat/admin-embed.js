@@ -8587,12 +8587,13 @@
         ? '<span class="sh-trace-badge is-err">Failed</span>'
         : '<span class="sh-trace-badge is-ok">Completed</span>';
 
-    var thinkingLoaderHtml = phase === 'running'
-      ? '<div class="affect-thinking-loader" role="status" aria-live="polite">' +
-        '<span class="affect-thinking-dots"><span class="affect-thinking-dot"></span><span class="affect-thinking-dot"></span><span class="affect-thinking-dot"></span></span>' +
-        '<span class="affect-thinking-text">Thinking…</span>' +
-        '</div>'
-      : '';
+    var collapsed = !!stateObj.collapsed;
+    if (card.hasAttribute('data-user-collapsed')) {
+      collapsed = card.getAttribute('data-user-collapsed') === '1';
+      stateObj.collapsed = collapsed;
+      stateObj.userToggled = true;
+    }
+    var thinkingLoaderHtml = '';
 
     card.classList.add('sh-trace-card');
     card.classList.toggle('is-collapsed', !!collapsed);
@@ -8607,19 +8608,10 @@
       '</span>' +
       durHtml +
       '</button>' +
-      '<div class="sh-trace-spans">' + stepsHtml + '</div>' +
+      '<div class="sh-trace-spans"' + (collapsed ? ' style="display:none"' : '') + '>' + stepsHtml + '</div>' +
       progHtml;
 
-    var headBtn = card.querySelector('.sh-trace-head');
-    if (headBtn) {
-      headBtn.onclick = function (e) {
-        e.preventDefault();
-        e.stopPropagation();
-        stateObj.userToggled = true;
-        stateObj.collapsed = !stateObj.collapsed;
-        renderFlowCard(card, info, stateObj);
-      };
-    }
+    // Toggle is handled instantaneously via capture-phase pointerdown in __arkibCotClickBound
   }
 
   function syncTargetElement(targetEl, toolKeys, rawText) {
@@ -10721,17 +10713,40 @@
 
   if (!window.__arkibCotClickBound) {
     window.__arkibCotClickBound = true;
-    document.addEventListener('click', function (e) {
-      var btn = e.target && e.target.closest ? e.target.closest('.affect-cot-toggle') : null;
-      if (!btn) return;
-      var wrap = btn.closest('.affect-thinking-state');
-      if (!wrap) return;
-      e.preventDefault();
-      e.stopPropagation();
-      var collapsed = wrap.classList.toggle('is-collapsed');
-      btn.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
-      var body = wrap.querySelector('.affect-cot-body');
-      if (body) body.style.display = collapsed ? 'none' : '';
+    document.addEventListener('pointerdown', function (e) {
+      var target = e.target && e.target.nodeType === 3 ? e.target.parentElement : e.target;
+      if (!target || !target.closest) return;
+
+      // 1. Toggle Thinking / Chain of Thought
+      var cotBtn = target.closest('.affect-cot-toggle');
+      if (cotBtn) {
+        var wrap = cotBtn.closest('.affect-thinking-state');
+        if (wrap) {
+          e.preventDefault();
+          e.stopPropagation();
+          var collapsed = wrap.classList.toggle('is-collapsed');
+          wrap.setAttribute('data-user-collapsed', collapsed ? '1' : '0');
+          cotBtn.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+          var body = wrap.querySelector('.affect-cot-body');
+          if (body) body.style.display = collapsed ? 'none' : '';
+        }
+        return;
+      }
+
+      // 2. Toggle Trace
+      var traceBtn = target.closest('.sh-trace-head');
+      if (traceBtn) {
+        var card = traceBtn.closest('.sh-trace-card');
+        if (card) {
+          e.preventDefault();
+          e.stopPropagation();
+          var tCollapsed = card.classList.toggle('is-collapsed');
+          card.setAttribute('data-user-collapsed', tCollapsed ? '1' : '0');
+          traceBtn.setAttribute('aria-expanded', tCollapsed ? 'false' : 'true');
+          var spans = card.querySelector('.sh-trace-spans');
+          if (spans) spans.style.display = tCollapsed ? 'none' : '';
+        }
+      }
     }, true);
   }
 
@@ -10744,15 +10759,15 @@
 
   function hideRedundantAgentChrome(turnEl, isThinking) {
     if (!turnEl) return;
-    // 1. Always hide "Enterprise Vision & Identity" sender header on assistant turns
-    var candidates = turnEl.querySelectorAll('h2, header, div, span');
+    // 1. Always hide "Enterprise Vision & Identity" sender header and raw "Ran/Running arkib-tools" pills on assistant turns
+    var candidates = turnEl.querySelectorAll('h2, header, div, span, button');
     for (var i = 0; i < candidates.length; i++) {
       var el = candidates[i];
-      if (el.closest('.affect-thinking-live') || el.closest('.markdown') || el.closest('[data-arkib-flow-card]')) continue;
+      if (el.closest('.affect-thinking-live') || el.closest('.affect-thinking-state') || el.closest('.markdown') || el.closest('[data-arkib-flow-card]')) continue;
       var txt = (el.textContent || '').trim();
-      if (txt === 'Enterprise Vision & Identity') {
-        var row = el.closest('h2') || el.parentElement;
-        if (row && turnEl.contains(row) && !row.querySelector('.markdown') && !row.querySelector('.affect-thinking-live')) {
+      if (txt === 'Enterprise Vision & Identity' || /^(Ran|Running)\s+arkib-tools\b/i.test(txt)) {
+        var row = el.closest('h2') || (el.tagName === 'BUTTON' ? el : el.parentElement);
+        if (row && turnEl.contains(row) && !row.querySelector('.markdown') && !row.querySelector('.affect-thinking-state') && !row.querySelector('[data-arkib-flow-card]')) {
           row.setAttribute('data-arkib-hide-sender', '1');
         } else {
           el.setAttribute('data-arkib-hide-sender', '1');
