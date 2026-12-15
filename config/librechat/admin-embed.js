@@ -10602,18 +10602,76 @@
   var COT_ICON_CHECK = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>';
   var COT_ICON_SPARK = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z"/></svg>';
 
-  var COT_STEPS_IMAGE = [
-    { icon: COT_ICON_IMG,   title: 'Looked at your image', desc: 'Checked visual subject, lighting, and clarity' },
-    { icon: COT_ICON_SCAN,  title: 'Checked for text or Jawi script', desc: 'Verified whether OCR or transcription is needed' },
-    { icon: COT_ICON_SPARK, title: 'Prepared summary & next steps', desc: 'Drafted description and matched helpful follow-up actions' }
-  ];
-  var COT_STEPS_TEXT = [
-    { icon: COT_ICON_SCAN,  title: 'Understood your request', desc: 'Identified intent, language, and archival context' },
-    { icon: COT_ICON_SPARK, title: 'Checked archival & DBP rules', desc: 'Applied local processing and Bahasa Melayu DBP standards' },
-    { icon: COT_ICON_CHECK, title: 'Prepared final response', desc: 'Organized a clear, verified answer' }
-  ];
   var cotStateMap = new WeakMap();
   var affectThinkTimer = null;
+
+  function getConvoThinkKey() {
+    return 'arkib_think_start_' + (window.location.pathname || '/');
+  }
+  function getOrSetConvoThinkStart() {
+    var key = getConvoThinkKey();
+    try {
+      var raw = parseInt(sessionStorage.getItem(key) || '0', 10);
+      if (raw > 0 && (Date.now() - raw) < 15 * 60 * 1000) return raw;
+      var now = Date.now();
+      sessionStorage.setItem(key, String(now));
+      return now;
+    } catch (_) {
+      return Date.now();
+    }
+  }
+  function clearConvoThinkStart() {
+    try { sessionStorage.removeItem(getConvoThinkKey()); } catch (_) {}
+  }
+
+  function detectRealTurnSteps(turnEl, isImg, isDoneAll) {
+    var steps = [];
+    var flowCard = turnEl ? turnEl.querySelector('[data-arkib-flow-card]') : null;
+    var mdEl = turnEl ? turnEl.querySelector('.markdown.prose.message-content') : null;
+    var hasText = !!(mdEl && (mdEl.innerText || '').trim().length > 0);
+    var toolLabel = '';
+    var toolRunning = false;
+    if (flowCard) {
+      toolRunning = flowCard.classList.contains('is-running');
+      var crumbs = flowCard.querySelector('.arkib-flow-crumbs');
+      if (crumbs) {
+        var parts = (crumbs.textContent || '').split(/[>›]/).map(function (s) { return s.trim(); }).filter(Boolean);
+        if (parts.length) toolLabel = parts[parts.length - 1];
+      }
+      if (!toolLabel) toolLabel = 'Archival pipeline';
+    }
+
+    // Step 1: Real model analysis / image inspection
+    var step1Done = isDoneAll || !!flowCard || hasText;
+    steps.push({
+      icon: isImg ? COT_ICON_IMG : COT_ICON_SCAN,
+      title: isImg ? (step1Done ? 'Inspected uploaded image' : 'Inspecting uploaded image') : (step1Done ? 'Analyzed request' : 'Analyzing request'),
+      desc: isImg ? 'Reading visual input with local model' : 'Understanding prompt and language context',
+      done: step1Done
+    });
+
+    // Step 2: ONLY shown when a real backend MCP tool actually runs
+    if (flowCard) {
+      var step2Done = isDoneAll || !toolRunning || hasText;
+      steps.push({
+        icon: COT_ICON_SPARK,
+        title: (step2Done ? 'Ran ' : 'Running ') + toolLabel,
+        desc: step2Done ? 'Backend tool finished (see Trace below)' : 'Executing local ArkibVision tool',
+        done: step2Done
+      });
+    }
+
+    // Step 3: ONLY shown when text actually starts streaming or finishes
+    if (hasText || isDoneAll) {
+      steps.push({
+        icon: COT_ICON_CHECK,
+        title: isDoneAll ? 'Generated response' : 'Writing response',
+        desc: isDoneAll ? 'Answer ready' : 'Streaming output',
+        done: isDoneAll
+      });
+    }
+    return steps;
+  }
 
   function formatMinSec(totalSec) {
     var s = Math.max(0, Math.floor(totalSec || 0));
@@ -10632,19 +10690,17 @@
     return false;
   }
 
-  function renderCotStepsHtml(steps, activeIdx, allDone) {
+  function renderRealCotStepsHtml(steps) {
     var html = '';
-    var maxI = allDone ? (steps.length - 1) : Math.min(activeIdx, steps.length - 1);
-    for (var i = 0; i <= maxI; i++) {
+    for (var i = 0; i < steps.length; i++) {
       var st = steps[i];
-      var isDone = allDone || i < activeIdx;
-      var cls = 'ai-cot-step ' + (isDone ? 'is-complete' : 'is-active');
-      var ico = isDone ? st.icon : '<span class="affect-ts-pulse"></span>';
+      var cls = 'ai-cot-step ' + (st.done ? 'is-complete' : 'is-active');
+      var ico = st.done ? st.icon : '<span class="affect-ts-pulse"></span>';
       html +=
         '<div class="' + cls + '">' +
           '<div class="ai-cot-rail">' +
             '<span class="ai-cot-icon" aria-hidden="true">' + ico + '</span>' +
-            (i < maxI ? '<span class="ai-cot-line" aria-hidden="true"></span>' : '') +
+            (i < steps.length - 1 ? '<span class="ai-cot-line" aria-hidden="true"></span>' : '') +
           '</div>' +
           '<div class="ai-cot-text">' +
             '<div class="ai-cot-title">' + st.title + '</div>' +
@@ -10660,12 +10716,13 @@
     el.setAttribute('data-cot-done', '1');
     el.classList.remove('affect-thinking-live');
     el.classList.add('is-done', 'is-collapsed');
+    clearConvoThinkStart();
     var started = parseInt(el.getAttribute('data-started-at') || String(Date.now()), 10);
     var sec = Math.max(1, Math.floor((Date.now() - started) / 1000));
     var durTxt = formatMinSec(sec);
     var isImg = el.getAttribute('data-cot-kind') === 'image';
-    var steps = isImg ? COT_STEPS_IMAGE : COT_STEPS_TEXT;
-    if (turnEl) cotStateMap.set(turnEl, { done: true, durTxt: durTxt, isImg: isImg });
+    var steps = detectRealTurnSteps(turnEl, isImg, true);
+    if (turnEl) cotStateMap.set(turnEl, { done: true, durTxt: durTxt, isImg: isImg, steps: steps });
 
     var icoSlot = el.querySelector('.ai-cot-head-icon');
     if (icoSlot) icoSlot.innerHTML = COT_ICON_BRAIN;
@@ -10679,20 +10736,22 @@
       turnEl.querySelectorAll('.affect-skeleton-standalone').forEach(function (s) { s.remove(); });
     }
     var stepsEl = el.querySelector('.ai-cot-steps');
-    if (stepsEl) stepsEl.innerHTML = renderCotStepsHtml(steps, steps.length - 1, true);
+    if (stepsEl) stepsEl.innerHTML = renderRealCotStepsHtml(steps);
     var toggle = el.querySelector('.affect-cot-toggle');
     if (toggle) toggle.setAttribute('aria-expanded', 'false');
+    var body = el.querySelector('.affect-cot-body');
+    if (body) body.style.display = 'none';
   }
 
-  function buildCotElement(isImg, startedAt, doneDurTxt) {
-    var steps = isImg ? COT_STEPS_IMAGE : COT_STEPS_TEXT;
+  function buildCotElement(isImg, startedAt, doneDurTxt, turnEl, savedSteps) {
     var isDone = !!doneDurTxt;
+    var steps = savedSteps || detectRealTurnSteps(turnEl, isImg, isDone);
+    var elapsed0 = Math.max(0, Math.floor((Date.now() - (startedAt || Date.now())) / 1000));
     var wrap = document.createElement('div');
     wrap.className = 'affect-thinking-state ai-cot-root' + (isDone ? ' is-done is-collapsed' : ' affect-thinking-live');
     wrap.setAttribute('data-ai-cot', '1');
     wrap.setAttribute('data-cot-kind', isImg ? 'image' : 'text');
     wrap.setAttribute('data-started-at', String(startedAt || Date.now()));
-    wrap.setAttribute('data-step-idx', isDone ? String(steps.length - 1) : '0');
     if (isDone) wrap.setAttribute('data-cot-done', '1');
     wrap.innerHTML =
       '<button type="button" class="affect-ts-header affect-cot-toggle" aria-expanded="' + (isDone ? 'false' : 'true') + '">' +
@@ -10703,10 +10762,10 @@
           '<span class="affect-thinking-text">' + (isDone ? ('Thought for ' + doneDurTxt) : 'Thinking...') + '</span>' +
           '<svg class="affect-cot-chev" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>' +
         '</span>' +
-        '<span class="affect-thinking-elapsed">' + (isDone ? '' : formatMinSec(0)) + '</span>' +
+        '<span class="affect-thinking-elapsed">' + (isDone ? '' : formatMinSec(elapsed0)) + '</span>' +
       '</button>' +
-      '<div class="affect-cot-body">' +
-        '<div class="ai-cot-steps">' + renderCotStepsHtml(steps, isDone ? (steps.length - 1) : 0, isDone) + '</div>' +
+      '<div class="affect-cot-body"' + (isDone ? ' style="display:none"' : '') + '>' +
+        '<div class="ai-cot-steps">' + renderRealCotStepsHtml(steps) + '</div>' +
       '</div>';
     return wrap;
   }
@@ -10831,7 +10890,7 @@
         var saved = cotStateMap.get(t);
         if (saved && saved.done && !t.querySelector('[data-ai-cot="1"]')) {
           var tMd = t.querySelector('.markdown.prose.message-content');
-          var restored = buildCotElement(saved.isImg, Date.now(), saved.durTxt);
+          var restored = buildCotElement(saved.isImg, Date.now(), saved.durTxt, t, saved.steps);
           if (tMd && tMd.parentNode) tMd.parentNode.insertBefore(restored, tMd);
         }
       }
@@ -10873,7 +10932,8 @@
     var topAnchor = flowCard || mdEl;
     if (!wrap) {
       var isImg = turnHasImageContext();
-      wrap = buildCotElement(isImg, Date.now(), '');
+      var persistedStart = getOrSetConvoThinkStart();
+      wrap = buildCotElement(isImg, persistedStart, '', activeTurn, null);
       if (topAnchor && topAnchor.parentNode) topAnchor.parentNode.insertBefore(wrap, topAnchor);
       else if (activeTurn.firstChild) activeTurn.insertBefore(wrap, activeTurn.firstChild);
       else activeTurn.appendChild(wrap);
@@ -10885,6 +10945,15 @@
         }
       } else if (activeTurn.firstElementChild && activeTurn.firstElementChild !== wrap) {
         activeTurn.insertBefore(wrap, activeTurn.firstElementChild);
+      }
+      // Refresh real event-driven steps whenever tool/streaming state changes
+      var liveIsImg = wrap.getAttribute('data-cot-kind') === 'image';
+      var liveSteps = detectRealTurnSteps(activeTurn, liveIsImg, false);
+      var liveSig = liveSteps.map(function (s) { return s.title + ':' + (s.done ? 1 : 0); }).join('|');
+      if (wrap.getAttribute('data-real-sig') !== liveSig) {
+        wrap.setAttribute('data-real-sig', liveSig);
+        var stBox = wrap.querySelector('.ai-cot-steps');
+        if (stBox) stBox.innerHTML = renderRealCotStepsHtml(liveSteps);
       }
     }
 
@@ -10930,15 +10999,14 @@
         var sec = Math.max(0, Math.floor((Date.now() - started) / 1000));
         var elSpan = live.querySelector('.affect-thinking-elapsed');
         if (elSpan) elSpan.textContent = formatMinSec(sec);
-        var isImg = live.getAttribute('data-cot-kind') === 'image';
-        var steps = isImg ? COT_STEPS_IMAGE : COT_STEPS_TEXT;
-        var phaseIdx = Math.min(steps.length - 1, Math.floor(sec / 4));
-        var prevIdx = parseInt(live.getAttribute('data-step-idx') || '0', 10);
-        if (phaseIdx !== prevIdx) {
-          live.setAttribute('data-step-idx', String(phaseIdx));
-          var stepsEl = live.querySelector('.ai-cot-steps');
-          if (stepsEl) {
-            stepsEl.innerHTML = renderCotStepsHtml(steps, phaseIdx, false);
+        if (turn) {
+          var isImg = live.getAttribute('data-cot-kind') === 'image';
+          var steps = detectRealTurnSteps(turn, isImg, false);
+          var sig = steps.map(function (s) { return s.title + ':' + (s.done ? 1 : 0); }).join('|');
+          if (live.getAttribute('data-real-sig') !== sig) {
+            live.setAttribute('data-real-sig', sig);
+            var stepsEl = live.querySelector('.ai-cot-steps');
+            if (stepsEl) stepsEl.innerHTML = renderRealCotStepsHtml(steps);
           }
         }
       }, 1000);
