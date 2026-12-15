@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 
 use crate::service::ArkibService;
-use axum::extract::{Query, Request, State};
+use axum::extract::{Path as AxumPath, Query, Request, State};
 use axum::http::{StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::sse::{Event, KeepAlive, Sse};
@@ -83,6 +83,89 @@ async fn dns_rebinding_guard(req: Request, next: Next) -> Response {
     next.run(req).await
 }
 
+#[derive(Clone, Copy)]
+pub struct McpScopeSpec {
+    pub slug: &'static str,
+    pub server_name: &'static str,
+    pub description: &'static str,
+    pub tools: &'static [&'static str],
+}
+
+pub const MCP_SCOPES: &[McpScopeSpec] = &[
+    McpScopeSpec {
+        slug: "document-ocr",
+        server_name: "ArkibVision Document OCR",
+        description: "Printed document OCR (PyMuPDF + ImageMagick + PaddleOCR + DocLayout-YOLO) and archival summarization.",
+        tools: &["arkib_ocr_document", "arkib_summarize_document"],
+    },
+    McpScopeSpec {
+        slug: "jawi-htr",
+        server_name: "ArkibVision Jawi & Malay HTR",
+        description: "Handwritten & printed Jawi HTR (ImageMagick + Kraken + Jawi-OCR-Qwen-v2 + Malay Morphology & DBP Lexicon).",
+        tools: &["arkib_decode_jawi", "arkib_ocr_document"],
+    },
+    McpScopeSpec {
+        slug: "face-biometrics",
+        server_name: "ArkibVision Face Biometrics",
+        description: "Human face detection, biometric identification (YuNet + MobileFaceNet), gallery search, and enrollment.",
+        tools: &[
+            "arkib_identify_faces",
+            "arkib_search_identity",
+            "arkib_list_identities",
+            "arkib_request_enrollment",
+        ],
+    },
+    McpScopeSpec {
+        slug: "scene-vision",
+        server_name: "ArkibVision Scene & Object Vision",
+        description: "Image description, object & landmark visual search (YOLOv8n + CLIP), and deterministic action routing.",
+        tools: &[
+            "arkib_analyze_image",
+            "arkib_search_locations",
+            "arkib_choose_image_action",
+        ],
+    },
+    McpScopeSpec {
+        slug: "image-restoration",
+        server_name: "ArkibVision Image Restoration",
+        description: "Photo upscaling (Real-ESRGAN), face restoration (CodeFormer), Jawi manuscript cleaning, conservation & before/after diff.",
+        tools: &[
+            "arkib_enhance_image",
+            "arkib_assess_conservation",
+            "arkib_compare_before_after",
+        ],
+    },
+    McpScopeSpec {
+        slug: "dbp-translator",
+        server_name: "ArkibVision DBP Malay Translator",
+        description: "Standard Bahasa Melayu Malaysia (DBP ms-MY) translation with glossary locking, -itas->-iti spelling gate & false-friends anti-Indonesian filter.",
+        tools: &["arkib_translate_dbp"],
+    },
+    McpScopeSpec {
+        slug: "media-forensics",
+        server_name: "ArkibVision Media Forensics",
+        description: "4-layer AI/manipulation authenticity detection (C2PA, EXIF/DQT, ELA/LSB) and SHA-256 archival integrity audits.",
+        tools: &["arkib_detect_authenticity", "arkib_verify_integrity"],
+    },
+    McpScopeSpec {
+        slug: "archive-catalog",
+        server_name: "ArkibVision Archive Catalog",
+        description: "Cross-script Rumi/Jawi archive document search, pending approval queue, metadata updates, and system health.",
+        tools: &[
+            "arkib_search_documents",
+            "arkib_list_pending_requests",
+            "arkib_request_update_metadata",
+            "arkib_system_health",
+        ],
+    },
+];
+
+pub fn find_mcp_scope(slug: &str) -> Option<&'static McpScopeSpec> {
+    MCP_SCOPES
+        .iter()
+        .find(|s| s.slug.eq_ignore_ascii_case(slug.trim()))
+}
+
 pub fn mcp_router(service: Arc<ArkibService>) -> Router {
     let state = McpState {
         service,
@@ -92,12 +175,66 @@ pub fn mcp_router(service: Arc<ArkibService>) -> Router {
         .route("/sse", get(sse_handler))
         .route("/messages", post(messages_handler))
         .route("/messages/", post(messages_handler))
+        .route("/mcp", get(mcp_directory_handler))
+        .route("/mcp/{scope}/sse", get(scoped_sse_handler))
+        .route("/mcp/{scope}/messages", post(scoped_messages_handler))
+        .route("/mcp/{scope}/messages/", post(scoped_messages_handler))
         .layer(middleware::from_fn(dns_rebinding_guard))
         .with_state(state)
 }
 
+async fn mcp_directory_handler() -> Json<Value> {
+    let servers: Vec<Value> = MCP_SCOPES
+        .iter()
+        .map(|s| {
+            json!({
+                "name": s.server_name,
+                "slug": s.slug,
+                "description": s.description,
+                "transport": "SSE",
+                "sse_url_docker": format!("http://host.docker.internal:8005/mcp/{}/sse", s.slug),
+                "sse_url_local": format!("http://127.0.0.1:8005/mcp/{}/sse", s.slug),
+                "tools": s.tools,
+            })
+        })
+        .collect();
+    Json(json!({
+        "all_in_one": {
+            "name": "ArkibVision Archival AI",
+            "sse_url_docker": "http://host.docker.internal:8005/sse",
+            "sse_url_local": "http://127.0.0.1:8005/sse",
+            "tools_count": tool_definitions().len(),
+        },
+        "standalone_mcp_servers": servers,
+    }))
+}
+
 async fn sse_handler(
     State(state): State<McpState>,
+) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
+    build_sse_stream(state, None)
+}
+
+async fn scoped_sse_handler(
+    State(state): State<McpState>,
+    AxumPath(scope): AxumPath<String>,
+) -> Response {
+    let Some(spec) = find_mcp_scope(&scope) else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({
+                "error": format!("Unknown MCP scope: {scope}"),
+                "available_scopes": MCP_SCOPES.iter().map(|s| s.slug).collect::<Vec<_>>(),
+            })),
+        )
+            .into_response();
+    };
+    build_sse_stream(state, Some(spec.slug)).into_response()
+}
+
+fn build_sse_stream(
+    state: McpState,
+    scope_slug: Option<&'static str>,
 ) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
     let session_id = Uuid::new_v4().simple().to_string();
     let (tx, rx) = mpsc::unbounded_channel::<String>();
@@ -107,9 +244,11 @@ async fn sse_handler(
         .expect("sessions lock")
         .insert(session_id.clone(), tx);
 
-    let endpoint_event = Event::default()
-        .event("endpoint")
-        .data(format!("/messages/?session_id={session_id}"));
+    let msg_path = match scope_slug {
+        Some(slug) => format!("/mcp/{slug}/messages/?session_id={session_id}"),
+        None => format!("/messages/?session_id={session_id}"),
+    };
+    let endpoint_event = Event::default().event("endpoint").data(msg_path);
 
     let initial =
         futures_util::stream::once(async move { Ok::<Event, Infallible>(endpoint_event) });
@@ -134,9 +273,30 @@ async fn messages_handler(
     Query(query): Query<SessionQuery>,
     Json(body): Json<Value>,
 ) -> StatusCode {
+    dispatch_sse_message(state, query.session_id, body, None)
+}
+
+async fn scoped_messages_handler(
+    State(state): State<McpState>,
+    AxumPath(scope): AxumPath<String>,
+    Query(query): Query<SessionQuery>,
+    Json(body): Json<Value>,
+) -> StatusCode {
+    let Some(spec) = find_mcp_scope(&scope) else {
+        return StatusCode::NOT_FOUND;
+    };
+    dispatch_sse_message(state, query.session_id, body, Some(spec))
+}
+
+fn dispatch_sse_message(
+    state: McpState,
+    session_id: String,
+    body: Value,
+    scope: Option<&'static McpScopeSpec>,
+) -> StatusCode {
     let tx = {
         let guard = state.sessions.lock().expect("sessions lock");
-        guard.get(&query.session_id).cloned()
+        guard.get(&session_id).cloned()
     };
     let Some(tx) = tx else {
         return StatusCode::NOT_FOUND;
@@ -144,7 +304,7 @@ async fn messages_handler(
 
     let service = state.service.clone();
     tokio::spawn(async move {
-        if let Some(reply) = handle_jsonrpc(&service, body).await
+        if let Some(reply) = handle_jsonrpc(&service, body, scope).await
             && let Ok(text) = serde_json::to_string(&reply)
         {
             let _ = tx.send(text);
@@ -154,7 +314,11 @@ async fn messages_handler(
     StatusCode::ACCEPTED
 }
 
-async fn handle_jsonrpc(service: &Arc<ArkibService>, req: Value) -> Option<Value> {
+async fn handle_jsonrpc(
+    service: &Arc<ArkibService>,
+    req: Value,
+    scope: Option<&'static McpScopeSpec>,
+) -> Option<Value> {
     let id = req.get("id").cloned();
     let method = req.get("method").and_then(Value::as_str).unwrap_or("");
     let params = req.get("params").cloned().unwrap_or_else(|| json!({}));
@@ -171,25 +335,52 @@ async fn handle_jsonrpc(service: &Arc<ArkibService>, req: Value) -> Option<Value
                 .get("protocolVersion")
                 .and_then(Value::as_str)
                 .unwrap_or("2024-11-05");
+            let server_name = scope.map(|s| s.server_name).unwrap_or("ArkibVision Archival AI");
             Ok(json!({
                 "protocolVersion": proto,
                 "capabilities": {
                     "tools": { "listChanged": false },
                 },
                 "serverInfo": {
-                    "name": "ArkibVision-Service",
+                    "name": server_name,
                     "version": env!("CARGO_PKG_VERSION"),
                 },
             }))
         }
         "ping" => Ok(json!({})),
-        "tools/list" => Ok(json!({ "tools": tool_definitions() })),
+        "tools/list" => {
+            let tools: Vec<Value> = match scope {
+                Some(spec) => tool_definitions()
+                    .iter()
+                    .filter(|t| {
+                        t.get("name")
+                            .and_then(Value::as_str)
+                            .is_some_and(|n| spec.tools.contains(&n))
+                    })
+                    .cloned()
+                    .collect(),
+                None => tool_definitions().to_vec(),
+            };
+            Ok(json!({ "tools": tools }))
+        }
         "tools/call" => {
             let tool_name = params
                 .get("name")
                 .and_then(Value::as_str)
                 .unwrap_or("")
                 .to_string();
+            if let Some(spec) = scope
+                && !spec.tools.contains(&tool_name.as_str())
+            {
+                return Some(json!({
+                    "jsonrpc": "2.0",
+                    "id": id,
+                    "result": {
+                        "content": [{ "type": "text", "text": format!("Tool '{tool_name}' is not enabled on {} ({})", spec.server_name, spec.slug) }],
+                        "isError": true,
+                    }
+                }));
+            }
             let args = params
                 .get("arguments")
                 .cloned()
@@ -681,5 +872,35 @@ mod tests {
                 .unwrap()
                 .contains("[truncated 6000 chars")
         );
+    }
+
+    #[test]
+    fn test_scoped_mcp_endpoints_filter_tools_and_names() {
+        let defs = tool_definitions();
+        let all_names: Vec<&str> = defs
+            .iter()
+            .filter_map(|t| t.get("name").and_then(Value::as_str))
+            .collect();
+        assert_eq!(MCP_SCOPES.len(), 8);
+        for spec in MCP_SCOPES {
+            assert!(!spec.server_name.is_empty());
+            assert!(!spec.tools.is_empty());
+            for &t in spec.tools {
+                assert!(
+                    all_names.contains(&t),
+                    "Scope {} references unknown tool {t}",
+                    spec.slug
+                );
+            }
+        }
+        assert_eq!(
+            find_mcp_scope("jawi-htr").unwrap().server_name,
+            "ArkibVision Jawi & Malay HTR"
+        );
+        assert_eq!(
+            find_mcp_scope("dbp-translator").unwrap().tools,
+            &["arkib_translate_dbp"]
+        );
+        assert!(find_mcp_scope("nonexistent").is_none());
     }
 }

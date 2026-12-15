@@ -75,8 +75,8 @@ async fn monitor_middleware(
     req: Request,
     next: Next,
 ) -> Response {
-    // Skip long-lived SSE connections so they don't skew HTTP request latency/concurrency counters.
-    if req.uri().path() == "/sse" {
+    // Skip long-lived SSE connections (all-in-one /sse and scoped /mcp/:scope/sse)
+    if req.uri().path().ends_with("/sse") {
         return next.run(req).await;
     }
     let guard = InFlightGuard::new(service);
