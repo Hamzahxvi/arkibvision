@@ -1378,7 +1378,16 @@ pub async fn run_specialized_recognition_and_postcorrect(
                     engine_used = "ImageMagick Grayscale + Kraken blla & CRNN (.mlmodel)";
                     alto_xml = kresp.alto_xml;
 
-                    let jawi_vlm_model = resolve_jawi_vlm_model(cfg).await.unwrap_or_default();
+                    // Avoid Ollama RAM swap-thrashing on 16GB CPU hosts when Kraken already succeeded:
+                    // only run per-line VLM fallback if explicitly opted in via ARKIB_ENABLE_PER_LINE_VLM_FALLBACK=1.
+                    let enable_per_line_vlm = std::env::var("ARKIB_ENABLE_PER_LINE_VLM_FALLBACK")
+                        .map(|v| matches!(v.trim(), "1" | "true" | "TRUE" | "yes"))
+                        .unwrap_or(false);
+                    let jawi_vlm_model = if enable_per_line_vlm {
+                        resolve_jawi_vlm_model(cfg).await.unwrap_or_default()
+                    } else {
+                        String::new()
+                    };
                     let jawi_vlm_url = std::env::var("ARKIB_JAWI_VLM_URL").unwrap_or_default();
                     let rgb_opt = if !jawi_vlm_model.trim().is_empty() && !kresp.lines.is_empty() {
                         let p_img = branch_a_path.clone();
