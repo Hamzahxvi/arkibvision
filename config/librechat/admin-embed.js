@@ -10672,13 +10672,13 @@
       return;
     }
 
-    var els = turnEl.querySelectorAll('div, span, p');
+    var els = turnEl.querySelectorAll('div, span, p, time, small');
     for (var j = 0; j < els.length; j++) {
       var node = els[j];
-      if (node.closest('.affect-thinking-live') || node.closest('[data-arkib-flow-card]')) continue;
+      if (node.closest('.affect-thinking-live') || node.closest('[data-arkib-flow-card]') || node.closest('.markdown')) continue;
       var t = (node.textContent || '').trim();
-      // Hide standalone LibreChat elapsed time under the white dot (e.g. "5s", "1m 15s")
-      if (/^\d+s$|^\d+m\s*\d+s$/i.test(t) && node.children.length === 0) {
+      // Hide standalone LibreChat elapsed time under the white dot (e.g. "5s", "9s", "1m 15s")
+      if (/^\d+\s*s$|^\d+\s*m\s*\d+\s*s$/i.test(t) && node.children.length <= 1) {
         node.setAttribute('data-arkib-hide-raw-think', '1');
         continue;
       }
@@ -10762,7 +10762,24 @@
         '<div class="affect-ts-steps">' + renderAffectThinkingStepsHtml(0) + '</div>' +
         AFFECT_SKELETON_HTML;
       if (mdEl && mdEl.parentNode) mdEl.parentNode.insertBefore(wrap, mdEl);
+      else if (activeTurn.firstChild) activeTurn.insertBefore(wrap, activeTurn.firstChild);
       else activeTurn.appendChild(wrap);
+    } else {
+      // Keep Thinking State ALWAYS ABOVE the streaming answer (React may mount mdEl before wrap)
+      if (mdEl && mdEl.parentNode) {
+        if (wrap.parentNode !== mdEl.parentNode || wrap.nextSibling !== mdEl) {
+          mdEl.parentNode.insertBefore(wrap, mdEl);
+        }
+      } else if (activeTurn.firstChild && activeTurn.firstChild !== wrap) {
+        activeTurn.insertBefore(wrap, activeTurn.firstChild);
+      }
+    }
+
+    // Hide skeleton bars once real answer text starts streaming below Thinking...
+    var skel = wrap.querySelector('.affect-skeleton-block');
+    if (skel) {
+      var hasStreamingText = !!(mdEl && (mdEl.innerText || '').trim().length > 0);
+      skel.style.display = hasStreamingText ? 'none' : 'flex';
     }
 
     if (!affectThinkTimer) {

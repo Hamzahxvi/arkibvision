@@ -6864,6 +6864,7 @@ html:not(.dark) .affect-skeleton-line {
 /* Hide raw LibreChat white pulsing dot while AffectUI Thinking Loader + State is active */
 .agent-turn.affect-is-thinking .result-streaming:empty,
 .agent-turn.affect-is-thinking .result-streaming::after,
+.agent-turn.affect-is-thinking .result-streaming *::after,
 .agent-turn.affect-is-thinking .animate-pulse {
   display: none !important;
   content: none !important;
