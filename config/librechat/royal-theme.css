@@ -6811,13 +6811,23 @@ html:not(.dark) .ai-cot-line {
   color: #d4d4d8;
 }
 .ai-cot-step.is-active .ai-cot-title {
-  color: #f4f4f5;
+  background: linear-gradient(90deg, #71717a 0%, #71717a 35%, #ffffff 50%, #71717a 65%, #71717a 100%);
+  background-size: 250% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: aiShimmerSweep 1.9s linear infinite;
 }
 html:not(.dark) .ai-cot-title {
   color: #3f3f46;
 }
 html:not(.dark) .ai-cot-step.is-active .ai-cot-title {
-  color: #18181b;
+  background: linear-gradient(90deg, #71717a 0%, #71717a 35%, #09090b 50%, #71717a 65%, #71717a 100%);
+  background-size: 250% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: aiShimmerSweep 1.9s linear infinite;
 }
 .ai-cot-desc {
   font-size: 11.5px;
@@ -6943,10 +6953,26 @@ html:not(.dark) .affect-ts-step.is-active {
   box-shadow: 0 0 0 3px rgba(16, 163, 127, 0.18);
   animation: affectTsPulse 1.4s ease-in-out infinite;
 }
-/* AffectUI Skeleton (https://www.affectui.com/components/skeleton) under Thinking State */
-@keyframes affectSkeletonShimmer {
-  0% { background-position: 200% 0; }
-  100% { background-position: -200% 0; }
+/* AI Elements Shimmer (https://elements.ai-sdk.dev/components/shimmer) for Thinking + Skeleton */
+@keyframes aiShimmerSweep {
+  0% { background-position: 100% 0; }
+  100% { background-position: -100% 0; }
+}
+.affect-thinking-live .affect-thinking-text {
+  background: linear-gradient(90deg, #71717a 0%, #71717a 32%, #ffffff 50%, #71717a 68%, #71717a 100%) !important;
+  background-size: 250% 100% !important;
+  -webkit-background-clip: text !important;
+  background-clip: text !important;
+  color: transparent !important;
+  animation: aiShimmerSweep 1.8s linear infinite !important;
+}
+html:not(.dark) .affect-thinking-live .affect-thinking-text {
+  background: linear-gradient(90deg, #71717a 0%, #71717a 32%, #09090b 50%, #71717a 68%, #71717a 100%) !important;
+  background-size: 250% 100% !important;
+  -webkit-background-clip: text !important;
+  background-clip: text !important;
+  color: transparent !important;
+  animation: aiShimmerSweep 1.8s linear infinite !important;
 }
 .affect-skeleton-block {
   display: flex;
@@ -6960,21 +6986,27 @@ html:not(.dark) .affect-ts-step.is-active {
   border-radius: 6px;
   background: linear-gradient(
     90deg,
-    rgba(255, 255, 255, 0.06) 25%,
-    rgba(255, 255, 255, 0.14) 50%,
-    rgba(255, 255, 255, 0.06) 75%
+    rgba(255, 255, 255, 0.06) 0%,
+    rgba(255, 255, 255, 0.06) 32%,
+    rgba(255, 255, 255, 0.24) 50%,
+    rgba(255, 255, 255, 0.06) 68%,
+    rgba(255, 255, 255, 0.06) 100%
   );
-  background-size: 200% 100%;
-  animation: affectSkeletonShimmer 1.6s ease-in-out infinite;
+  background-size: 250% 100%;
+  animation: aiShimmerSweep 1.7s linear infinite;
 }
+.affect-skeleton-line:nth-child(2) { animation-delay: 0.14s; }
+.affect-skeleton-line:nth-child(3) { animation-delay: 0.28s; }
 html:not(.dark) .affect-skeleton-line {
   background: linear-gradient(
     90deg,
-    rgba(0, 0, 0, 0.06) 25%,
-    rgba(0, 0, 0, 0.12) 50%,
-    rgba(0, 0, 0, 0.06) 75%
+    rgba(0, 0, 0, 0.06) 0%,
+    rgba(0, 0, 0, 0.06) 32%,
+    rgba(0, 0, 0, 0.18) 50%,
+    rgba(0, 0, 0, 0.06) 68%,
+    rgba(0, 0, 0, 0.06) 100%
   );
-  background-size: 200% 100%;
+  background-size: 250% 100%;
 }
 /* Hide raw LibreChat white pulsing dot while AffectUI Thinking Loader + State is active */
 .agent-turn.affect-is-thinking .result-streaming:empty,
