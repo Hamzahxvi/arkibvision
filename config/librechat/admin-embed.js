@@ -10844,13 +10844,13 @@
       else if (activeTurn.firstChild) activeTurn.insertBefore(wrap, activeTurn.firstChild);
       else activeTurn.appendChild(wrap);
     } else {
-      // Keep Chain of Thought ALWAYS ABOVE the streaming answer (React may mount mdEl before wrap)
+      // Keep Chain of Thought ALWAYS ABOVE the streaming answer without redundant DOM moves
       if (mdEl && mdEl.parentNode) {
-        if (wrap.parentNode !== mdEl.parentNode || wrap.nextSibling !== mdEl) {
+        if (wrap.parentNode !== mdEl.parentNode || wrap.nextElementSibling !== mdEl) {
           mdEl.parentNode.insertBefore(wrap, mdEl);
         }
-      } else if (activeTurn.firstChild && activeTurn.firstChild !== wrap) {
-        activeTurn.insertBefore(wrap, activeTurn.firstChild);
+      } else if (activeTurn.firstElementChild && activeTurn.firstElementChild !== wrap) {
+        activeTurn.insertBefore(wrap, activeTurn.firstElementChild);
       }
     }
 

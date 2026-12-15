@@ -6764,7 +6764,7 @@ html:not(.dark) .ai-cot-head-icon {
   display: flex;
   align-items: stretch;
   gap: 10px;
-  animation: affectPhaseFade 180ms ease;
+  opacity: 1 !important;
 }
 .ai-cot-rail {
   display: flex;
@@ -6909,7 +6909,7 @@ html:not(.dark) .affect-ts-steps {
   gap: 8px;
   font-size: 12.5px;
   line-height: 1.4;
-  animation: affectPhaseFade 220ms ease;
+  opacity: 1 !important;
 }
 .affect-ts-step.is-done {
   color: #71717a;
