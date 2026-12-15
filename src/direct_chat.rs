@@ -261,7 +261,7 @@ async fn call_tool(service: &Arc<ArkibService>, name: &str, args: Value) -> Valu
 }
 
 async fn call_local_kraken_direct(image_path: &str) -> Option<String> {
-    let bytes = tokio::fs::read(image_path).await.ok()?;
+    let bytes = std::fs::read(image_path).ok()?;
     let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
     let url = std::env::var("ARKIB_KRAKEN_URL")
         .ok()
