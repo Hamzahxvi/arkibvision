@@ -10833,73 +10833,80 @@
       var btns = '';
       if (idx === 0) {
         // In RTL, placing Padam first puts it visually immediately to the RIGHT of Alif (ا)
-        btns += '<button type="button" class="a2ui-jawi-key arkib-ck-key arkib-ck-bksp" data-ck-act="bksp" title="Padam satu huruf">⌫ Padam</button>';
+        btns += '<button type="button" class="a2ui-jawi-key arkib-ck-key arkib-ck-bksp" data-ck-act="bksp" title="Padam satu huruf">⌫</button>';
       }
       btns += row.map(function (ch) {
         var sp = jawiSpecial[ch] ? ' data-sp="1"' : '';
         return '<button type="button" class="a2ui-jawi-key arkib-ck-key" data-ck-ch="' + ch + '"' + sp + ' title="Sisip ' + ch + '">' + ch + '</button>';
       }).join('');
-      return '<div style="display:flex;flex-wrap:wrap;gap:5px;justify-content:center;direction:rtl">' + btns + '</div>';
+      return '<div class="arkib-ck-row" style="display:flex;flex-wrap:nowrap;gap:4px;justify-content:center;direction:rtl;width:100%">' + btns + '</div>';
     }).join('') +
-      '<div style="display:flex;justify-content:center;margin-top:2px">' +
+      '<div style="display:flex;justify-content:center;margin-top:2px;width:100%">' +
       '<button type="button" class="a2ui-jawi-key arkib-ck-key arkib-ck-space" data-ck-ch=" " title="Ruang">Ruang</button>' +
       '</div>';
 
-    var savedScale = 1.15;
+    var savedScale = 1.10;
     try {
-      var rawSc = parseFloat(localStorage.getItem('arkib_jawi_kbd_scale') || '1.15');
-      if (Number.isFinite(rawSc) && rawSc >= 0.85 && rawSc <= 1.75) savedScale = rawSc;
+      var rawSc = parseFloat(localStorage.getItem('arkib_jawi_kbd_scale') || '1.10');
+      if (Number.isFinite(rawSc) && rawSc >= 0.85 && rawSc <= 1.55) savedScale = rawSc;
     } catch (e) {}
 
     pop = document.createElement('div');
     pop.id = 'arkib-composer-jawi-pop';
     pop.className = 'a2ui-jawi-card';
-    pop.style.cssText = 'width:100%;max-width:768px;margin:8px auto 4px;display:none;flex-direction:column;gap:8px;padding:10px 12px;border-radius:12px;border:1px solid';
+    pop.style.cssText = 'width:100%;max-width:768px;margin:8px auto 4px;display:none;flex-direction:column;gap:8px;padding:10px 12px;border-radius:12px;border:1px solid;transition:max-width 120ms ease';
     pop.innerHTML =
-      '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px">' +
+      '<div style="display:flex;align-items:center;justify-content:space-between;gap:10px">' +
       '<span style="font-size:13px;font-weight:600">Papan Kekunci Jawi</span>' +
-      '<div style="display:inline-flex;align-items:center;gap:6px">' +
-      '<button type="button" id="arkib-ck-dec" class="a2ui-jawi-btn" title="Kecilkan papan kekunci" style="padding:2px 8px;font-size:12px">A-</button>' +
-      '<span id="arkib-ck-scale-lbl" style="font-size:11.5px;opacity:0.75;min-width:38px;text-align:center"></span>' +
-      '<button type="button" id="arkib-ck-inc" class="a2ui-jawi-btn" title="Besarkan papan kekunci" style="padding:2px 8px;font-size:12px">A+</button>' +
+      '<div style="display:inline-flex;align-items:center;gap:8px">' +
+      '<span style="font-size:11.5px;opacity:0.7">Saiz</span>' +
+      '<input type="range" id="arkib-ck-slider" class="sh-slider" min="85" max="155" step="5" value="' + Math.round(savedScale * 100) + '" aria-label="Saiz Papan Kekunci Jawi"/>' +
+      '<span id="arkib-ck-scale-lbl" style="font-size:11.5px;opacity:0.75;min-width:36px;text-align:right;font-variant-numeric:tabular-nums"></span>' +
       '<button type="button" id="arkib-ck-close" class="a2ui-jawi-btn" title="Tutup" style="padding:2px 8px;font-size:12px">×</button>' +
       '</div>' +
       '</div>' +
-      '<div style="display:flex;flex-direction:column;gap:6px">' + rowsHtml + '</div>';
+      '<div style="display:flex;flex-direction:column;gap:5px;width:100%">' + rowsHtml + '</div>';
 
     function applyKbdScale(sc) {
-      savedScale = Math.max(0.85, Math.min(1.75, Math.round(sc * 100) / 100));
+      savedScale = Math.max(0.85, Math.min(1.55, Math.round(sc * 100) / 100));
       try { localStorage.setItem('arkib_jawi_kbd_scale', String(savedScale)); } catch (e) {}
       var lbl = pop.querySelector('#arkib-ck-scale-lbl');
       if (lbl) lbl.textContent = Math.round(savedScale * 100) + '%';
-      var keyFont = Math.round(16 * savedScale);
-      var keyW = Math.round(34 * savedScale);
-      var keyH = Math.round(34 * savedScale);
-      var actFont = Math.round(11.5 * savedScale);
+      pop.style.maxWidth = Math.round(700 * savedScale) + 'px';
+      var keyFont = Math.round(17 * savedScale);
+      var keyH = Math.round(36 * savedScale);
+      var actFont = Math.round(12.5 * savedScale);
       pop.querySelectorAll('.arkib-ck-key').forEach(function (k) {
         if (k.classList.contains('arkib-ck-space')) {
-          k.style.minWidth = Math.round(220 * savedScale) + 'px';
-          k.style.maxWidth = '85%';
-          k.style.height = keyH + 'px';
+          k.style.width = '52%';
+          k.style.minWidth = '180px';
+          k.style.height = Math.round(32 * savedScale) + 'px';
           k.style.fontSize = actFont + 'px';
           k.style.fontFamily = 'inherit';
         } else if (k.classList.contains('arkib-ck-bksp')) {
-          k.style.minWidth = Math.round(68 * savedScale) + 'px';
+          k.style.flex = '1.35 1 0';
+          k.style.minWidth = '0';
           k.style.height = keyH + 'px';
-          k.style.padding = '0 ' + Math.round(8 * savedScale) + 'px';
-          k.style.fontSize = actFont + 'px';
+          k.style.padding = '0 4px';
+          k.style.fontSize = Math.round(15 * savedScale) + 'px';
           k.style.fontFamily = 'inherit';
         } else {
-          k.style.minWidth = keyW + 'px';
+          k.style.flex = '1 1 0';
+          k.style.minWidth = '0';
           k.style.height = keyH + 'px';
+          k.style.padding = '0';
           k.style.fontSize = keyFont + 'px';
         }
       });
     }
     applyKbdScale(savedScale);
 
-    pop.querySelector('#arkib-ck-dec').onclick = function () { applyKbdScale(savedScale - 0.15); };
-    pop.querySelector('#arkib-ck-inc').onclick = function () { applyKbdScale(savedScale + 0.15); };
+    var slider = pop.querySelector('#arkib-ck-slider');
+    if (slider) {
+      slider.oninput = function () {
+        applyKbdScale(parseInt(slider.value, 10) / 100);
+      };
+    }
     pop.querySelector('#arkib-ck-close').onclick = function () {
       pop.style.display = 'none';
       var b = document.getElementById('arkib-composer-jawi-btn');
