@@ -10716,14 +10716,23 @@
       '<div class="affect-cot-body">' +
         '<div class="ai-cot-steps">' + renderCotStepsHtml(steps, isDone ? (steps.length - 1) : 0, isDone) + '</div>' +
       '</div>';
-    var toggleBtn = wrap.querySelector('.affect-cot-toggle');
-    if (toggleBtn) {
-      toggleBtn.addEventListener('click', function () {
-        var collapsed = wrap.classList.toggle('is-collapsed');
-        toggleBtn.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
-      });
-    }
     return wrap;
+  }
+
+  if (!window.__arkibCotClickBound) {
+    window.__arkibCotClickBound = true;
+    document.addEventListener('click', function (e) {
+      var btn = e.target && e.target.closest ? e.target.closest('.affect-cot-toggle') : null;
+      if (!btn) return;
+      var wrap = btn.closest('.affect-thinking-state');
+      if (!wrap) return;
+      e.preventDefault();
+      e.stopPropagation();
+      var collapsed = wrap.classList.toggle('is-collapsed');
+      btn.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+      var body = wrap.querySelector('.affect-cot-body');
+      if (body) body.style.display = collapsed ? 'none' : '';
+    }, true);
   }
 
   var AFFECT_SKELETON_HTML =

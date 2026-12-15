@@ -6869,7 +6869,7 @@ html:not(.dark) .ai-cot-desc {
   transform: rotate(-90deg);
 }
 .affect-thinking-state.is-collapsed .affect-cot-body {
-  display: none;
+  display: none !important;
 }
 .affect-thinking-state.is-done .affect-thinking-text {
   background: none !important;
