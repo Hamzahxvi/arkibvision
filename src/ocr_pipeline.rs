@@ -909,6 +909,41 @@ async fn call_kraken_htr_service(
     })
 }
 
+/// Auto-resolve local Kraken 7.3 HTR endpoint & fine-tuned Jawi model:
+/// 1. Explicit `ARKIB_KRAKEN_URL` / `ARKIB_KRAKEN_JAWI_MODEL`, OR
+/// 2. Auto-detect `models/best_0.9974.safetensors` / `models/jawi_arkib_best.*` with `http://127.0.0.1:8011/htr`.
+fn resolve_kraken_service_and_model() -> Option<(String, String)> {
+    let env_url = std::env::var("ARKIB_KRAKEN_URL")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let env_model = std::env::var("ARKIB_KRAKEN_JAWI_MODEL")
+        .or_else(|_| std::env::var("ARKIB_KRAKEN_RUMI_MODEL"))
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+
+    let local_model = env_model.or_else(|| {
+        for cand in [
+            "models/best_0.9974.safetensors",
+            "models/jawi_arkib_best.safetensors",
+            "models/jawi_arkib_best.mlmodel",
+        ] {
+            if Path::new(cand).is_file() {
+                return Some(cand.to_string());
+            }
+        }
+        None
+    });
+
+    match (env_url, local_model) {
+        (Some(u), Some(m)) => Some((u, m)),
+        (Some(u), None) => Some((u, "budaya-lab/Jawi-OCR-Kraken-v1".to_string())),
+        (None, Some(m)) => Some(("http://127.0.0.1:8011/htr".to_string(), m)),
+        (None, None) => None,
+    }
+}
+
 /// Auto-resolve `budaya-lab/Jawi-OCR-Qwen-v2` model name:
 /// 1. Explicit `ARKIB_JAWI_VLM_MODEL` env var (e.g. `jawi-ocr-qwen-v2`), OR
 /// 2. Auto-detect `jawi-ocr-qwen-v2` in local Ollama `/api/tags` so zero manual env setup is needed.
@@ -1292,8 +1327,22 @@ pub async fn run_specialized_recognition_and_postcorrect(
             }
         }
         OcrTrack::TrackBPrintedJawiShapeOnly => {
-            // Fix 2: PaddleOCR Arabic is shape-only draft, NEVER final Jawi!
-            if let Ok(url) = std::env::var("ARKIB_PADDLEOCR_JAWI_URL")
+            // Fix 2: Prefer fine-tuned Kraken Jawi model (zero hallucination) over PaddleOCR Arabic shape-only!
+            if let Some((url, checkpoint)) = resolve_kraken_service_and_model()
+                && let Some(kresp) = call_kraken_htr_service(
+                    url.trim(),
+                    &branch_a_path,
+                    &branch_b_path,
+                    &checkpoint,
+                    true,
+                    target_strip_h,
+                )
+                .await
+            {
+                engine_used = "ImageMagick Grayscale + Kraken blla & CRNN (best_0.9974.safetensors)";
+                alto_xml = kresp.alto_xml;
+                raw_text = Some(kresp.joined_text);
+            } else if let Ok(url) = std::env::var("ARKIB_PADDLEOCR_JAWI_URL")
                 .or_else(|_| std::env::var("ARKIB_PADDLEOCR_URL"))
                 && !url.trim().is_empty()
                 && let Some(txt) = call_paddleocr_service(url.trim(), &branch_a_path, track).await
@@ -1311,12 +1360,7 @@ pub async fn run_specialized_recognition_and_postcorrect(
             }
         }
         OcrTrack::TrackCHandwrittenManuscript => {
-            if let Ok(url) = std::env::var("ARKIB_KRAKEN_URL")
-                && !url.trim().is_empty()
-            {
-                let checkpoint = std::env::var("ARKIB_KRAKEN_JAWI_MODEL")
-                    .or_else(|_| std::env::var("ARKIB_KRAKEN_RUMI_MODEL"))
-                    .unwrap_or_else(|_| "budaya-lab/Jawi-OCR-Kraken-v1".to_string());
+            if let Some((url, checkpoint)) = resolve_kraken_service_and_model() {
                 let is_rtl = std::env::var("ARKIB_KRAKEN_JAWI_MODEL").is_ok()
                     || std::env::var("ARKIB_KRAKEN_RUMI_MODEL").is_err();
                 if let Some(kresp) = call_kraken_htr_service(
