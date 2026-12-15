@@ -7,20 +7,81 @@ An **air-gapped, 100% on-premise multimodal AI & archival governance platform** 
 ---
 
 ## Table of Contents
-1. [Key Features](#1-key-features)
-2. [System Architecture & Performance Optimizations](#2-system-architecture--performance-optimizations)
-3. [Split-Screen Arkib Canvas (3 Interactive Modes)](#3-split-screen-arkib-canvas-3-interactive-modes)
-4. [4-Layer Deep Authenticity & AI Watermark Engine](#4-4-layer-deep-authenticity--ai-watermark-engine)
-5. [Audit Management, Anomaly Detection & User Insights](#5-audit-management-anomaly-detection--user-insights)
-6. [System Requirements & Prerequisites](#6-system-requirements--prerequisites)
-7. [Build & Setup Guide](#7-build--setup-guide)
-8. [Running, Stopping & CLI Tools](#8-running-stopping--cli-tools)
-9. [Core Processing Pipelines & 22 MCP Tools](#9-core-processing-pipelines--22-mcp-tools)
-10. [Integrated Admin Portal (8 Tabs & Safe UX)](#10-integrated-admin-portal-8-tabs--safe-ux)
-11. [Client-Friendly Chatbox Prompts (English & Bahasa Melayu)](#11-client-friendly-chatbox-prompts-english--bahasa-melayu)
-12. [Project Structure](#12-project-structure)
-13. [Configuration & Environment Variables](#13-configuration--environment-variables)
-14. [Testing & Verification](#14-testing--verification)
+1. [Quick MCP Setup (Use in LibreChat or Any MCP App)](#quick-mcp-setup-use-in-librechat-or-any-mcp-app)
+2. [Key Features](#1-key-features)
+3. [System Architecture & Performance Optimizations](#2-system-architecture--performance-optimizations)
+4. [Split-Screen Arkib Canvas (3 Interactive Modes)](#3-split-screen-arkib-canvas-3-interactive-modes)
+5. [4-Layer Deep Authenticity & AI Watermark Engine](#4-4-layer-deep-authenticity--ai-watermark-engine)
+6. [Audit Management, Anomaly Detection & User Insights](#5-audit-management-anomaly-detection--user-insights)
+7. [System Requirements & Prerequisites](#6-system-requirements--prerequisites)
+8. [Build & Setup Guide](#7-build--setup-guide)
+9. [Running, Stopping & CLI Tools](#8-running-stopping--cli-tools)
+10. [Core Processing Pipelines & 21 MCP Tools](#9-core-processing-pipelines--22-mcp-tools)
+11. [Integrated Admin Portal (8 Tabs & Safe UX)](#10-integrated-admin-portal-8-tabs--safe-ux)
+12. [Client-Friendly Chatbox Prompts (English & Bahasa Melayu)](#11-client-friendly-chatbox-prompts-english--bahasa-melayu)
+13. [Project Structure](#12-project-structure)
+14. [Configuration & Environment Variables](#13-configuration--environment-variables)
+15. [Testing & Verification](#14-testing--verification)
+
+---
+
+## Quick MCP Setup (Use in LibreChat or Any MCP App)
+
+### Step 1 — Start the ArkibVision MCP Server
+```powershell
+git clone https://github.com/Hamzahxvi/arkibvision.git
+cd arkibvision
+cargo build --release --bin arkib-server
+.\target\release\arkib-server.exe
+```
+Verify it is running:
+- **Health check:** `http://127.0.0.1:8005/health` → `{"status":"ok",...}`
+- **Live MCP Directory:** `http://127.0.0.1:8005/mcp` → lists all standalone MCP URLs and tools.
+- **Optional Jawi HTR VLM (`budaya-lab/Jawi-OCR-Qwen-v2`):** Run `.\scripts\setup_jawi_ocr_qwen_v2.ps1` once to install `jawi-ocr-qwen-v2:latest` in Ollama (auto-detected by ArkibVision, no config needed).
+
+### Step 2 — Connect in LibreChat (Pick All-in-One OR Individual Tools)
+
+#### Option A: Via LibreChat UI (**MCP Servers** → **`+ Add MCP`**)
+1. Ensure `mcpSettings.allowedAddresses` in `librechat.yaml` allows `host.docker.internal:8005` (Docker) or `127.0.0.1:8005` (non-Docker), then restart LibreChat.
+2. In LibreChat → **MCP Servers** → **`+ Add MCP`**:
+   - **Transport:** `SSE`
+   - **Authentication:** `None (Auto-detect)`
+   - Tick **`I trust this application`** → click **`Create`**
+3. Paste **either** the all-in-one URL (`http://host.docker.internal:8005/sse`) **or** only the specific standalone MCP server(s) you need:
+
+| Name | MCP Server URL (Docker LibreChat) | Tools Included |
+| :--- | :--- | :--- |
+| **ArkibVision All-in-One** | `http://host.docker.internal:8005/sse` | All 21 tools |
+| **ArkibVision Document OCR** | `http://host.docker.internal:8005/mcp/document-ocr/sse` | `arkib_ocr_document`, `arkib_summarize_document` |
+| **ArkibVision Jawi & Malay HTR** | `http://host.docker.internal:8005/mcp/jawi-htr/sse` | `arkib_decode_jawi`, `arkib_ocr_document` |
+| **ArkibVision Face Biometrics** | `http://host.docker.internal:8005/mcp/face-biometrics/sse` | `arkib_identify_faces`, `arkib_search_identity`, `arkib_list_identities`, `arkib_request_enrollment` |
+| **ArkibVision Scene & Object Vision** | `http://host.docker.internal:8005/mcp/scene-vision/sse` | `arkib_analyze_image`, `arkib_search_locations`, `arkib_choose_image_action` |
+| **ArkibVision Image Restoration** | `http://host.docker.internal:8005/mcp/image-restoration/sse` | `arkib_enhance_image`, `arkib_assess_conservation`, `arkib_compare_before_after` |
+| **ArkibVision DBP Malay Translator** | `http://host.docker.internal:8005/mcp/dbp-translator/sse` | `arkib_translate_dbp` |
+| **ArkibVision Media Forensics** | `http://host.docker.internal:8005/mcp/media-forensics/sse` | `arkib_detect_authenticity`, `arkib_verify_integrity` |
+| **ArkibVision Archive Catalog** | `http://host.docker.internal:8005/mcp/archive-catalog/sse` | `arkib_search_documents`, `arkib_list_pending_requests`, `arkib_request_update_metadata`, `arkib_system_health` |
+
+> **Non-Docker / Local Apps (Cursor, Claude Desktop, native LibreChat):** Replace `host.docker.internal` with `127.0.0.1` (e.g. `http://127.0.0.1:8005/mcp/jawi-htr/sse`).
+
+#### Option B: Via `librechat.yaml` (Permanent Server Config)
+```yaml
+mcpSettings:
+  allowedAddresses:
+    - "host.docker.internal:8005"   # Use "127.0.0.1:8005" if not using Docker
+
+mcpServers:
+  jawi-htr:
+    type: sse
+    url: "http://host.docker.internal:8005/mcp/jawi-htr/sse"
+    timeout: 120000
+    requiresOAuth: false
+  dbp-translator:
+    type: sse
+    url: "http://host.docker.internal:8005/mcp/dbp-translator/sse"
+    timeout: 120000
+    requiresOAuth: false
+```
+See [`PLUGIN_INSTALL.md`](PLUGIN_INSTALL.md) for the complete plugin install guide and environment variables.
 
 ---
 

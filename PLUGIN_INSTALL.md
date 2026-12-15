@@ -56,29 +56,37 @@ mcpServers:
 ```
 
 #### Method 2: Via LibreChat UI (`MCP Servers` → `+ Add MCP`)
-1. First add `mcpSettings.allowedDomains` (above) in `librechat.yaml` and restart LibreChat so localhost is permitted.
+1. First add `mcpSettings.allowedDomains` / `allowedAddresses` (above) in `librechat.yaml` and restart LibreChat so localhost / `host.docker.internal` is permitted.
 2. In LibreChat sidebar → **MCP Servers** → **`+ Add MCP`**:
-   - **Name:** `arkib-tools`
-   - **MCP Server URL:** `http://127.0.0.1:8005/sse`
+   - **Name:** Pick any meaningful name from the table below (or `ArkibVision All-in-One`)
+   - **MCP Server URL:** Pick the all-in-one `/sse` OR any standalone scoped `/mcp/<domain>/sse` URL below
    - **Transport:** `SSE`
    - **Authentication:** `None (Auto-detect)`
    - Tick **`I trust this application`** → click **`Create`**.
 
-All **22 ArkibVision Image & Archival tools** will appear automatically under `arkib-tools`.
-
 ---
 
-## 2. Included MCP Tools (22 Tools via `/sse`)
+## 2. Standalone Scoped MCP Endpoints (or All-in-One `/sse`)
 
-| Category | MCP Tools |
-|---|---|
-| **Image Intent Router** | `arkib_choose_image_action` |
-| **Biometric Face ID & Directory** | `arkib_identify_faces`, `arkib_detect_faces`, `arkib_search_identity`, `arkib_list_identities` |
-| **Jawi, Bahasa Melayu & English OCR** | `arkib_ocr_document`, `arkib_decode_jawi`, `arkib_translate_dbp` |
-| **Regionalized Translation (`ms-MY` DBP)** | `arkib_translate_dbp` |
-| **Forensics & Authenticity** | `arkib_detect_authenticity`, `arkib_verify_integrity`, `arkib_analyze_image` |
-| **Conservation & Image Restoration** | `arkib_assess_conservation`, `arkib_enhance_image`, `arkib_compare_before_after` |
-| **Documents, Locations & Governance** | `arkib_search_documents`, `arkib_summarize_document`, `arkib_search_locations`, `arkib_request_enrollment`, `arkib_request_update_metadata`, `arkib_list_pending_requests`, `arkib_system_health` |
+Query `GET http://127.0.0.1:8005/mcp` anytime for the live JSON directory. *(For Docker LibreChat, replace `127.0.0.1` with `host.docker.internal`.)*
+
+| Standalone MCP Server Name | MCP Server URL (`SSE`) | Tools Exposed |
+| :--- | :--- | :--- |
+| **ArkibVision All-in-One** | `http://127.0.0.1:8005/sse` | All 21 tools |
+| **ArkibVision Document OCR** | `http://127.0.0.1:8005/mcp/document-ocr/sse` | `arkib_ocr_document`, `arkib_summarize_document` |
+| **ArkibVision Jawi & Malay HTR** | `http://127.0.0.1:8005/mcp/jawi-htr/sse` | `arkib_decode_jawi`, `arkib_ocr_document` |
+| **ArkibVision Face Biometrics** | `http://127.0.0.1:8005/mcp/face-biometrics/sse` | `arkib_identify_faces`, `arkib_search_identity`, `arkib_list_identities`, `arkib_request_enrollment` |
+| **ArkibVision Scene & Object Vision** | `http://127.0.0.1:8005/mcp/scene-vision/sse` | `arkib_analyze_image`, `arkib_search_locations`, `arkib_choose_image_action` |
+| **ArkibVision Image Restoration** | `http://127.0.0.1:8005/mcp/image-restoration/sse` | `arkib_enhance_image`, `arkib_assess_conservation`, `arkib_compare_before_after` |
+| **ArkibVision DBP Malay Translator** | `http://127.0.0.1:8005/mcp/dbp-translator/sse` | `arkib_translate_dbp` |
+| **ArkibVision Media Forensics** | `http://127.0.0.1:8005/mcp/media-forensics/sse` | `arkib_detect_authenticity`, `arkib_verify_integrity` |
+| **ArkibVision Archive Catalog** | `http://127.0.0.1:8005/mcp/archive-catalog/sse` | `arkib_search_documents`, `arkib_list_pending_requests`, `arkib_request_update_metadata`, `arkib_system_health` |
+
+### Optional: Install `budaya-lab/Jawi-OCR-Qwen-v2` Locally in Ollama
+```powershell
+.\scripts\setup_jawi_ocr_qwen_v2.ps1
+```
+Once `jawi-ocr-qwen-v2:latest` appears in `ollama list`, ArkibVision automatically detects and uses it as the Stage 6 Jawi OCR suggestion engine.
 
 ---
 
