@@ -10683,6 +10683,9 @@
     if (elSpan) elSpan.textContent = '';
     var skel = el.querySelector('.affect-skeleton-block');
     if (skel) skel.remove();
+    if (turnEl) {
+      turnEl.querySelectorAll('.affect-skeleton-standalone').forEach(function (s) { s.remove(); });
+    }
     var stepsEl = el.querySelector('.ai-cot-steps');
     if (stepsEl) stepsEl.innerHTML = renderCotStepsHtml(steps, steps.length - 1, true);
     var toggle = el.querySelector('.affect-cot-toggle');
@@ -10712,8 +10715,7 @@
       '</button>' +
       '<div class="affect-cot-body">' +
         '<div class="ai-cot-steps">' + renderCotStepsHtml(steps, isDone ? (steps.length - 1) : 0, isDone) + '</div>' +
-      '</div>' +
-      (isDone ? '' : AFFECT_SKELETON_HTML);
+      '</div>';
     var toggleBtn = wrap.querySelector('.affect-cot-toggle');
     if (toggleBtn) {
       toggleBtn.addEventListener('click', function () {
@@ -10837,28 +10839,46 @@
     hideRedundantAgentChrome(activeTurn, true);
 
     var wrap = activeTurn.querySelector('.affect-thinking-live');
+    var flowCard = activeTurn.querySelector('[data-arkib-flow-card]');
+    var topAnchor = flowCard || mdEl;
     if (!wrap) {
       var isImg = turnHasImageContext();
       wrap = buildCotElement(isImg, Date.now(), '');
-      if (mdEl && mdEl.parentNode) mdEl.parentNode.insertBefore(wrap, mdEl);
+      if (topAnchor && topAnchor.parentNode) topAnchor.parentNode.insertBefore(wrap, topAnchor);
       else if (activeTurn.firstChild) activeTurn.insertBefore(wrap, activeTurn.firstChild);
       else activeTurn.appendChild(wrap);
     } else {
-      // Keep Chain of Thought ALWAYS ABOVE the streaming answer without redundant DOM moves
-      if (mdEl && mdEl.parentNode) {
-        if (wrap.parentNode !== mdEl.parentNode || wrap.nextElementSibling !== mdEl) {
-          mdEl.parentNode.insertBefore(wrap, mdEl);
+      // Keep Chain of Thought at the TOP (above Trace and above the streaming answer)
+      if (topAnchor && topAnchor.parentNode) {
+        if (wrap.parentNode !== topAnchor.parentNode || wrap.nextElementSibling !== topAnchor) {
+          topAnchor.parentNode.insertBefore(wrap, topAnchor);
         }
       } else if (activeTurn.firstElementChild && activeTurn.firstElementChild !== wrap) {
         activeTurn.insertBefore(wrap, activeTurn.firstElementChild);
       }
     }
 
-    // Hide skeleton bars once real answer text starts streaming below Thinking...
-    var skel = wrap.querySelector('.affect-skeleton-block');
-    if (skel) {
-      var hasStreamingText = !!(mdEl && (mdEl.innerText || '').trim().length > 0);
-      skel.style.display = hasStreamingText ? 'none' : 'flex';
+    // Place Skeleton BELOW both Thinking and Trace (right where the answer will stream), and hide once text streams
+    var hasStreamingText = !!(mdEl && (mdEl.innerText || '').trim().length > 0);
+    var skel = activeTurn.querySelector('.affect-skeleton-standalone');
+    if (hasStreamingText) {
+      if (skel) skel.remove();
+    } else {
+      if (!skel) {
+        var tmp = document.createElement('div');
+        tmp.innerHTML = AFFECT_SKELETON_HTML;
+        skel = tmp.firstElementChild;
+        if (skel) skel.classList.add('affect-skeleton-standalone');
+      }
+      if (skel) {
+        if (mdEl && mdEl.parentNode) {
+          if (skel.parentNode !== mdEl.parentNode || skel.nextElementSibling !== mdEl) {
+            mdEl.parentNode.insertBefore(skel, mdEl);
+          }
+        } else if (activeTurn.lastElementChild !== skel) {
+          activeTurn.appendChild(skel);
+        }
+      }
     }
 
     if (!affectThinkTimer) {
