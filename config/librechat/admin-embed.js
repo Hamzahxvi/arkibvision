@@ -10772,6 +10772,12 @@
         } else {
           el.setAttribute('data-arkib-hide-sender', '1');
         }
+      } else if (/^\d+\s*\/\s*\d+$/.test(txt) && el.children.length === 0) {
+        // Hide LibreChat "< 2 / 2 >" regenerated-response sibling pagination switcher
+        var pRow = el.parentElement;
+        if (pRow && turnEl.contains(pRow) && pRow.querySelectorAll('button').length >= 2 && !pRow.querySelector('.markdown')) {
+          pRow.setAttribute('data-arkib-hide-branch', '1');
+        }
       }
     }
 

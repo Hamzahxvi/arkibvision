@@ -6738,6 +6738,7 @@ html:not(.dark) .sh-slider::-moz-range-thumb {
 .arkib-eta-bar,
 [data-arkib-eta-bar="1"],
 [data-arkib-hide-sender="1"],
+[data-arkib-hide-branch="1"],
 [data-arkib-hide-raw-think="1"] {
   display: none !important;
 }
