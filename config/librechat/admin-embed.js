@@ -11123,10 +11123,11 @@
       var isSceneSignEnhanced = /Isolated Signboard ROI|Scene Photo Preserved|Original Quality Preserved|Cropped Signboard ROI|papan tanda/i.test(txt) || !!box.querySelector('[data-a2ui-signboard-card="1"]');
       var isGeneralEnhanced = /Before\s*·\s*Original|After\s*·\s*Enhanced|Conservation & Integrity/i.test(txt) || !!box.querySelector('[data-a2ui-ba-grid="1"]');
       var isForensicReply = /fraud_risk|Forensic Verdict|Verdict:\s*(LOW|MEDIUM|HIGH)|Error Level Analysis|\bELA\b|Copy-Move|Double JPEG|Skor Ketulenan|C2PA Manifest/i.test(txt);
-      var hasOcrText = /\b(Teks Jawi|Transkripsi Rumi|OCR|transkripsi|manuskrip|papan tanda|teks yang dikesan|document|manuscript|signboard|letter|certificate)\b/i.test(txt);
-      var isAnimalOrObject = /\b(cat|kitten|dog|puppy|bird|animal|pet|car|motorcycle|building|house|tree|flower|food|object|toy|kucing|anjing|haiwan|kereta|motosikal|bangunan|objek)\b/i.test(txt);
-      var isHuman = /\b(person|people|man|woman|boy|girl|child|human|face|faces|selfie|group photo|individu|orang|lelaki|wanita|kanak-kanak|wajah|muka)\b/i.test(txt) && !isAnimalOrObject;
-      var hasHumanOrObj = isHuman || isAnimalOrObject || /\b(portrait|potret|photo|foto|image|gambar|blurry|kabur)\b/i.test(txt);
+      var hasOcrText = /\b(Teks Jawi|Transkripsi Rumi|Bacaan Penuh|OCR|transkripsi|manuskrip|papan tanda|teks yang dikesan|document|manuscript|signboard|letter|certificate)\b/i.test(txt);
+      var txtNoUnknownTag = txt.replace(/\[Unknown word[^\]]*\]/gi, '');
+      var isAnimalOrObject = /\b(cat|kitten|dog|puppy|bird|animal|pet|car|motorcycle|building|house|tree|flower|food|object|toy|kucing|anjing|haiwan|kereta|motosikal|bangunan|objek)\b/i.test(txtNoUnknownTag);
+      var isHuman = /\b(person|people|man|woman|boy|girl|child|human|face|faces|selfie|group photo|individu|orang|lelaki|wanita|kanak-kanak|wajah|muka)\b/i.test(txtNoUnknownTag) && !isAnimalOrObject && !hasOcrText;
+      var hasHumanOrObj = isHuman || isAnimalOrObject || (!hasOcrText && /\b(portrait|potret|photo|foto|image|gambar|blurry|kabur)\b/i.test(txtNoUnknownTag));
       if (!isForensicReply && (isSceneSignEnhanced || isGeneralEnhanced || hasOcrText || hasHumanOrObj)) {
         var qChoices = [];
         if (isSceneSignEnhanced) {

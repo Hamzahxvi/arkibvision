@@ -290,6 +290,111 @@ async fn call_local_kraken_direct(image_path: &str) -> Option<String> {
     if txt.is_empty() { None } else { Some(txt) }
 }
 
+async fn call_local_jawi_qwen_direct(image_path: &str) -> Option<String> {
+    let bytes = std::fs::read(image_path).ok()?;
+    let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(std::time::Duration::from_secs(180))
+        .build()
+        .ok()?;
+    let resp = client
+        .post("http://127.0.0.1:11434/api/chat")
+        .json(&json!({
+            "model": "jawi-ocr-qwen-v2:latest",
+            "stream": false,
+            "messages": [{
+                "role": "user",
+                "content": "Transcribe all Jawi text in this image line by line. Output ONLY the Jawi lines, no explanation, no Arabic diacritics/harakat.",
+                "images": [b64]
+            }]
+        }))
+        .send()
+        .await
+        .ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let body: Value = resp.json().await.ok()?;
+    let txt = body
+        .pointer("/message/content")
+        .and_then(Value::as_str)?
+        .trim()
+        .to_string();
+    if txt.is_empty() { None } else { Some(txt) }
+}
+
+fn unknown_word_ratio(dec: &Value) -> f64 {
+    let rumi = dec
+        .get("rumi_translation")
+        .or_else(|| dec.get("formatted_markdown_table"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let unk = rumi.matches("[Unknown word").count();
+    let total_words = dec
+        .get("jawi_original")
+        .or_else(|| dec.get("jawi_normalized"))
+        .and_then(Value::as_str)
+        .map(|s| s.split_whitespace().count())
+        .unwrap_or(0)
+        .max(1);
+    (unk as f64) / (total_words as f64)
+}
+
+async fn decode_multiline_jawi_table(service: &Arc<ArkibService>, raw_jawi: &str) -> String {
+    let lines: Vec<&str> = raw_jawi
+        .lines()
+        .map(|l| l.trim())
+        .filter(|l| !l.is_empty())
+        .collect();
+    if lines.len() <= 1 {
+        let dec = call_tool(service, "arkib_decode_jawi", json!({ "text": raw_jawi })).await;
+        return format_jawi_response(&dec, Some(&dec));
+    }
+
+    let mut table = String::from("| Teks Jawi | Rumi (DBP) |\n| :--- | :--- |\n");
+    let mut full_rumi: Vec<String> = Vec::new();
+    let mut canvas_link = String::new();
+
+    for line in &lines {
+        let dec = call_tool(service, "arkib_decode_jawi", json!({ "text": line })).await;
+        let jawi_clean = dec
+            .get("jawi_normalized")
+            .or_else(|| dec.get("jawi_original"))
+            .and_then(Value::as_str)
+            .unwrap_or(line)
+            .trim()
+            .replace('|', " ");
+        let rumi_line = dec
+            .get("rumi_translation")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .replace('|', " ");
+        table.push_str(&format!("| {jawi_clean} | {rumi_line} |\n"));
+        if !rumi_line.is_empty() {
+            full_rumi.push(rumi_line);
+        }
+        if canvas_link.is_empty()
+            && let Some(l) = dec.get("canvas_markdown_link").and_then(Value::as_str)
+            && !l.trim().is_empty()
+        {
+            canvas_link = l.trim().to_string();
+        }
+    }
+
+    let mut out = format!(
+        "{}\n**Bacaan Penuh (Rumi DBP):**\n> {}",
+        table,
+        full_rumi.join(" ")
+    );
+    if !canvas_link.is_empty() {
+        out.push_str("\n\n");
+        out.push_str(&canvas_link);
+    }
+    out
+}
+
 async fn run_direct_pipeline(
     service: &Arc<ArkibService>,
     model: &str,
@@ -302,53 +407,43 @@ async fn run_direct_pipeline(
     match model {
         "arkib-jawi-htr" => {
             if !img_arg.is_empty() {
-                // Ultra-fast (~0.4s) direct Kraken 7.3 -> DBP Jawi-Rumi table path!
-                if let Some(jawi_txt) = call_local_kraken_direct(&img_arg).await {
-                    let dec = call_tool(
+                // 1. Try fast local Kraken 7.3 (~0.3s) first
+                let mut best_jawi = call_local_kraken_direct(&img_arg).await.unwrap_or_default();
+                let mut needs_qwen_escalation = best_jawi.trim().is_empty();
+
+                if !needs_qwen_escalation {
+                    let probe = call_tool(
                         service,
                         "arkib_decode_jawi",
-                        json!({ "text": jawi_txt }),
+                        json!({ "text": best_jawi }),
                     )
                     .await;
-                    return format_jawi_response(&dec, Some(&dec));
+                    // If >20% words are unknown in DBP lexicon (e.g. unseen font/handwriting), escalate to jawi-ocr-qwen-v2
+                    if unknown_word_ratio(&probe) > 0.20 {
+                        needs_qwen_escalation = true;
+                    }
                 }
-                // Fallback to full OCR pipeline if Kraken :8011 is offline
+
+                if needs_qwen_escalation
+                    && let Some(qwen_jawi) = call_local_jawi_qwen_direct(&img_arg).await
+                {
+                    best_jawi = qwen_jawi;
+                }
+
+                if !best_jawi.trim().is_empty() {
+                    return decode_multiline_jawi_table(service, &best_jawi).await;
+                }
+
+                // Final fallback to full OCR pipeline
                 let ocr = call_tool(
                     service,
                     "arkib_ocr_document",
                     json!({ "file_path": img_arg, "script_hint": "jawi" }),
                 )
                 .await;
-                let jawi_txt = ocr
-                    .get("jawi_original")
-                    .or_else(|| ocr.get("extracted_text"))
-                    .or_else(|| ocr.get("raw_text"))
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .trim()
-                    .to_string();
-                let has_jawi = jawi_txt
-                    .chars()
-                    .any(|c| ('\u{0600}'..='\u{077F}').contains(&c));
-                if has_jawi {
-                    let dec = call_tool(
-                        service,
-                        "arkib_decode_jawi",
-                        json!({ "text": jawi_txt }),
-                    )
-                    .await;
-                    format_jawi_response(&ocr, Some(&dec))
-                } else {
-                    format_jawi_response(&ocr, None)
-                }
+                format_jawi_response(&ocr, None)
             } else if !user_text.trim().is_empty() {
-                let dec = call_tool(
-                    service,
-                    "arkib_decode_jawi",
-                    json!({ "text": user_text }),
-                )
-                .await;
-                format_jawi_response(&dec, Some(&dec))
+                decode_multiline_jawi_table(service, user_text).await
             } else {
                 "Sila muat naik gambar tulisan Jawi atau taip teks Jawi untuk dibaca.".to_string()
             }
