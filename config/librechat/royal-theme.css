@@ -6468,3 +6468,177 @@ html:not(.dark) .sh-trace-span.is-active {
   opacity: 0.72;
   white-space: nowrap;
 }
+
+
+/* ═════════════════════════════════════════════════════════════════════════════
+   Pure Black (Dark) / Pure White (Light) Chat Answer Cards + shadcn Table Style
+   ═════════════════════════════════════════════════════════════════════════════ */
+.arkib-reply-box,
+.a2ui-ba-card,
+.a2ui-jawi-card,
+.a2ui-file-row,
+.a2ui-surface,
+.sh-q-root,
+.arkib-chat-jawi-tbl {
+  background: #141414 !important;
+  border-color: rgba(255, 255, 255, 0.12) !important;
+  color: #ececec !important;
+  box-shadow: none !important;
+}
+html:not(.dark) .arkib-reply-box,
+html:not(.dark) .a2ui-ba-card,
+html:not(.dark) .a2ui-jawi-card,
+html:not(.dark) .a2ui-file-row,
+html:not(.dark) .a2ui-surface,
+html:not(.dark) .sh-q-root,
+html:not(.dark) .arkib-chat-jawi-tbl {
+  background: #ffffff !important;
+  border-color: rgba(0, 0, 0, 0.12) !important;
+  color: #0d0d0d !important;
+}
+
+.a2ui-ba-head,
+.a2ui-jawi-inp,
+.a2ui-jawi-btn,
+.a2ui-jawi-key,
+.a2ui-file-btn,
+.sh-q-choice {
+  background: #1c1c1c !important;
+  border-color: rgba(255, 255, 255, 0.14) !important;
+  color: #ececec !important;
+}
+html:not(.dark) .a2ui-ba-head,
+html:not(.dark) .a2ui-jawi-inp,
+html:not(.dark) .a2ui-jawi-btn,
+html:not(.dark) .a2ui-jawi-key,
+html:not(.dark) .a2ui-file-btn,
+html:not(.dark) .sh-q-choice {
+  background: #ffffff !important;
+  border-color: rgba(0, 0, 0, 0.12) !important;
+  color: #0d0d0d !important;
+}
+.a2ui-jawi-key:hover,
+.a2ui-jawi-btn:hover,
+.a2ui-file-btn:hover,
+.sh-q-choice:hover {
+  background: #262626 !important;
+}
+html:not(.dark) .a2ui-jawi-key:hover,
+html:not(.dark) .a2ui-jawi-btn:hover,
+html:not(.dark) .a2ui-file-btn:hover,
+html:not(.dark) .sh-q-choice:hover {
+  background: #f4f4f5 !important;
+}
+.a2ui-jawi-card > div[id$="_kbd"] {
+  background: #0f0f0f !important;
+  border-color: rgba(255, 255, 255, 0.10) !important;
+}
+html:not(.dark) .a2ui-jawi-card > div[id$="_kbd"] {
+  background: #fafafa !important;
+  border-color: rgba(0, 0, 0, 0.10) !important;
+}
+
+/* shadcn/ui Base Table (https://ui.shadcn.com/docs/components/base/table) for ALL AI chat tables */
+.agent-turn .markdown table,
+.arkib-reply-box table,
+.arkib-chat-jawi-tbl table,
+[data-a2ui-metrics-card="1"] table {
+  width: 100% !important;
+  caption-side: bottom;
+  border-collapse: collapse !important;
+  font-size: 0.875rem !important;
+  line-height: 1.45 !important;
+  border: 1px solid rgba(255, 255, 255, 0.12) !important;
+  border-radius: 8px !important;
+  overflow: hidden;
+  background: #141414 !important;
+  color: #ececec !important;
+  margin: 10px 0 !important;
+}
+html:not(.dark) .agent-turn .markdown table,
+html:not(.dark) .arkib-reply-box table,
+html:not(.dark) .arkib-chat-jawi-tbl table,
+html:not(.dark) [data-a2ui-metrics-card="1"] table {
+  border-color: rgba(0, 0, 0, 0.12) !important;
+  background: #ffffff !important;
+  color: #0d0d0d !important;
+}
+.agent-turn .markdown table thead tr,
+.arkib-reply-box table thead tr,
+.arkib-chat-jawi-tbl table thead tr,
+[data-a2ui-metrics-card="1"] table thead tr {
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12) !important;
+  background: #1a1a1a !important;
+}
+html:not(.dark) .agent-turn .markdown table thead tr,
+html:not(.dark) .arkib-reply-box table thead tr,
+html:not(.dark) .arkib-chat-jawi-tbl table thead tr,
+html:not(.dark) [data-a2ui-metrics-card="1"] table thead tr {
+  border-bottom-color: rgba(0, 0, 0, 0.10) !important;
+  background: #fafafa !important;
+}
+.agent-turn .markdown table th,
+.arkib-reply-box table th,
+.arkib-chat-jawi-tbl table th,
+[data-a2ui-metrics-card="1"] table th {
+  height: 40px !important;
+  padding: 0 14px !important;
+  text-align: left !important;
+  vertical-align: middle !important;
+  font-weight: 500 !important;
+  font-size: 0.8125rem !important;
+  color: #a1a1aa !important;
+  border: 0 !important;
+  white-space: nowrap;
+}
+html:not(.dark) .agent-turn .markdown table th,
+html:not(.dark) .arkib-reply-box table th,
+html:not(.dark) .arkib-chat-jawi-tbl table th,
+html:not(.dark) [data-a2ui-metrics-card="1"] table th {
+  color: #71717a !important;
+}
+.agent-turn .markdown table tbody tr,
+.arkib-reply-box table tbody tr,
+.arkib-chat-jawi-tbl table tbody tr,
+[data-a2ui-metrics-card="1"] table tbody tr {
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08) !important;
+  transition: background-color 120ms ease;
+}
+html:not(.dark) .agent-turn .markdown table tbody tr,
+html:not(.dark) .arkib-reply-box table tbody tr,
+html:not(.dark) .arkib-chat-jawi-tbl table tbody tr,
+html:not(.dark) [data-a2ui-metrics-card="1"] table tbody tr {
+  border-bottom-color: rgba(0, 0, 0, 0.08) !important;
+}
+.agent-turn .markdown table tbody tr:last-child,
+.arkib-reply-box table tbody tr:last-child,
+.arkib-chat-jawi-tbl table tbody tr:last-child,
+[data-a2ui-metrics-card="1"] table tbody tr:last-child {
+  border-bottom: 0 !important;
+}
+.agent-turn .markdown table tbody tr:hover,
+.arkib-reply-box table tbody tr:hover,
+.arkib-chat-jawi-tbl table tbody tr:hover,
+[data-a2ui-metrics-card="1"] table tbody tr:hover {
+  background: rgba(255, 255, 255, 0.04) !important;
+}
+html:not(.dark) .agent-turn .markdown table tbody tr:hover,
+html:not(.dark) .arkib-reply-box table tbody tr:hover,
+html:not(.dark) .arkib-chat-jawi-tbl table tbody tr:hover,
+html:not(.dark) [data-a2ui-metrics-card="1"] table tbody tr:hover {
+  background: rgba(0, 0, 0, 0.03) !important;
+}
+.agent-turn .markdown table td,
+.arkib-reply-box table td,
+.arkib-chat-jawi-tbl table td,
+[data-a2ui-metrics-card="1"] table td {
+  padding: 10px 14px !important;
+  text-align: left !important;
+  vertical-align: middle !important;
+  border: 0 !important;
+  font-variant-numeric: tabular-nums;
+}
+.agent-turn .markdown table td[dir="rtl"],
+.arkib-chat-jawi-tbl table td[dir="rtl"] {
+  text-align: right !important;
+}
