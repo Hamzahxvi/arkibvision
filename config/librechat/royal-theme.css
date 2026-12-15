@@ -40,10 +40,13 @@ main table td img {
 /* Integrated ArkibVision Admin Portal button (under MCP Settings in LibreChat rail) & stage */
 .rf-admin-rail-btn {
   position: relative;
-  color: inherit !important;
+  color: #212121 !important;
   background: transparent;
   border: 0;
   cursor: pointer;
+}
+html.dark .rf-admin-rail-btn {
+  color: #ececec !important;
 }
 .rf-admin-rail-btn:hover {
   background: rgba(128, 128, 128, 0.16) !important;
@@ -2674,10 +2677,13 @@ html:not(.dark) #ac-drawer .ac-select {
 
 .ac-rail-btn {
   position: relative;
-  color: inherit !important;
+  color: #212121 !important;
   background: transparent;
   border: 0;
   cursor: pointer;
+}
+html.dark .ac-rail-btn {
+  color: #ececec !important;
 }
 .ac-rail-btn:hover {
   background: rgba(128, 128, 128, 0.16) !important;
