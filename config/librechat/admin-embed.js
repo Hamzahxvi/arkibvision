@@ -9180,7 +9180,7 @@
           (!it.isImage && it.ext === 'PDF'
             ? '<button type="button" class="a2ui-file-btn" data-a2ui-prev="' + idx + '">' + EYE_SM_SVG + '<span>Preview</span></button>'
             : '') +
-          '<a class="a2ui-file-btn" href="' + escHtml(it.url) + '" download target="_blank" rel="noopener">' + DL_SM_SVG + '<span>Download</span></a>' +
+          '<a class="a2ui-file-btn" href="' + escHtml(it.url) + '" download target="_blank" rel="noopener" title="Download" aria-label="Download" style="padding:6px 8px">' + DL_SM_SVG + '</a>' +
           '</div></div>';
       }).join('');
 
