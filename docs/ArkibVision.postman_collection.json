@@ -1,0 +1,361 @@
+{
+  "info": {
+    "name": "ArkibVision Backend API",
+    "description": "Ready-to-run Postman collection for testing ArkibVision REST & OpenAI-compatible GET/POST endpoints (:8005) and Kraken 7.3 Jawi HTR microservice (:8011).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "base_url", "value": "http://localhost:8005" },
+    { "key": "kraken_url", "value": "http://localhost:8011" }
+  ],
+  "item": [
+    {
+      "name": "1. Health & Discovery (GET)",
+      "item": [
+        {
+          "name": "GET Server Health",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "pm.test('Response is JSON', function () { pm.response.to.be.json; });"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/health"
+          }
+        },
+        {
+          "name": "GET Available AI Models",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "pm.test('Lists ArkibVision models', function () {",
+                  "  var j = pm.response.json();",
+                  "  pm.expect(j.data).to.be.an('array').that.is.not.empty;",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/v1/models"
+          }
+        },
+        {
+          "name": "GET Latest AI Execution Trace",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "pm.test('Contains steps array', function () {",
+                  "  var j = pm.response.json();",
+                  "  pm.expect(j.steps).to.be.an('array');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/v1/live-trace"
+          }
+        },
+        {
+          "name": "GET Kraken 7.3 Jawi HTR Health",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{kraken_url}}/health"
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. AI Pipelines (POST)",
+      "item": [
+        {
+          "name": "POST Read Jawi Text (2-Stage Output)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "pm.test('Returns Jawi & Rumi translation', function () {",
+                  "  var content = pm.response.json().choices[0].message.content;",
+                  "  pm.expect(content).to.include('Ini meja saya');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"model\": \"arkib-jawi-htr\",\n  \"stream\": false,\n  \"messages\": [\n    {\n      \"role\": \"user\",\n      \"content\": \"اين ميجا ساي.\\nميجا ساي برسيه.\\nساي توليس د ميجا.\\nميجا اد لاچي.\\nساي جاݢ ميجا.\"\n    }\n  ]\n}"
+            },
+            "url": "{{base_url}}/v1/chat/completions"
+          }
+        },
+        {
+          "name": "POST Malay DBP Translator (Anti-Indonesian Gate)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "pm.test('No Indonesian leakage', function () {",
+                  "  var content = pm.response.json().choices[0].message.content.toLowerCase();",
+                  "  pm.expect(content).to.not.include('unggah');",
+                  "  pm.expect(content).to.not.include('kantor');",
+                  "  pm.expect(content).to.not.include('arsip');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"model\": \"arkib-dbp-translator\",\n  \"stream\": false,\n  \"messages\": [\n    {\n      \"role\": \"user\",\n      \"content\": \"Translate to Bahasa Melayu: Please upload a backup copy of the official form to the archive office yesterday.\"\n    }\n  ]\n}"
+            },
+            "url": "{{base_url}}/v1/chat/completions"
+          }
+        },
+        {
+          "name": "POST Orchestrator — List Saved Skills",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"model\": \"arkib-orchestrator\",\n  \"stream\": false,\n  \"messages\": [\n    {\n      \"role\": \"user\",\n      \"content\": \"list skills\"\n    }\n  ]\n}"
+            },
+            "url": "{{base_url}}/v1/chat/completions"
+          }
+        },
+        {
+          "name": "POST Orchestrator — Review Reflections",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"model\": \"arkib-orchestrator\",\n  \"stream\": false,\n  \"messages\": [\n    {\n      \"role\": \"user\",\n      \"content\": \"review reflections\"\n    }\n  ]\n}"
+            },
+            "url": "{{base_url}}/v1/chat/completions"
+          }
+        },
+        {
+          "name": "POST Verify Archive SHA-256 Integrity",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"model\": \"arkib-media-forensics\",\n  \"stream\": false,\n  \"messages\": [\n    {\n      \"role\": \"user\",\n      \"content\": \"Verify archive SHA-256 integrity\"\n    }\n  ]\n}"
+            },
+            "url": "{{base_url}}/v1/chat/completions"
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. Archive Directory (GET)",
+      "item": [
+        {
+          "name": "GET Public People Profiles",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/guest/api/profiles"
+          }
+        },
+        {
+          "name": "GET Archived Locations",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/guest/api/locations"
+          }
+        },
+        {
+          "name": "GET Archived Documents",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/guest/api/documents"
+          }
+        },
+        {
+          "name": "GET Document Categories",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/guest/api/categories"
+          }
+        }
+      ]
+    },
+    {
+      "name": "4. Admin Authentication (POST & GET)",
+      "item": [
+        {
+          "name": "GET Admin Session Status",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/admin/api/session"
+          }
+        },
+        {
+          "name": "POST Admin Login",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"admin\",\n  \"password\": \"admin123\"\n}"
+            },
+            "url": "{{base_url}}/admin/api/login"
+          }
+        }
+      ]
+    }
+  ]
+}

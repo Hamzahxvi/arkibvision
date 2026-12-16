@@ -430,3 +430,56 @@ node --check config/librechat/admin-embed.js
 # Build optimized release binary
 cargo build --release
 ```
+
+---
+
+## 15. API Development & Testing (Postman)
+
+ArkibVision exposes a standalone HTTP REST & OpenAI-compatible API on **`http://localhost:8005`** (plus the local Kraken 7.3 Jawi HTR service on **`http://localhost:8011`**) that can be inspected and tested directly in **Postman** without the chat UI.
+
+### Quick Import into Postman (1-Click)
+1. Open **Postman** → click **Import** (top-left).
+2. Select **`docs/ArkibVision.postman_collection.json`** from this repository.
+3. Click any **`GET`** or **`POST`** request and press **Send** (or click **Run collection** to execute all automated status/assertion tests at once).
+
+### Core `GET` & `POST` Endpoints
+
+| Method | Endpoint | Purpose |
+| :--- | :--- | :--- |
+| **`GET`** | `http://localhost:8005/health` | Check backend health (`200 OK`, version, identity/vector counts). |
+| **`GET`** | `http://localhost:8005/v1/models` | List all ArkibVision direct AI pipeline models. |
+| **`GET`** | `http://localhost:8005/v1/live-trace` | Inspect real-time Preprocess / Model / Post-process execution steps. |
+| **`GET`** | `http://localhost:8005/guest/api/profiles` | List public archived people profiles (JSON). |
+| **`GET`** | `http://localhost:8005/guest/api/locations` | List archived locations (JSON). |
+| **`GET`** | `http://localhost:8005/guest/api/documents` | List archived documents (JSON). |
+| **`GET`** | `http://localhost:8005/guest/api/categories` | List maintainable document categories (JSON). |
+| **`GET`** | `http://localhost:8005/admin/api/session` | Check current Admin authentication session state. |
+| **`GET`** | `http://localhost:8011/health` | Check local Kraken 7.3 Jawi HTR microservice health. |
+| **`POST`** | `http://localhost:8005/v1/chat/completions` | Run Jawi HTR, Document OCR, Malay Translator, Image Restoration, Face Biometrics, Media Forensics, or Multi-Agent Orchestrator. |
+| **`POST`** | `http://localhost:8005/admin/api/login` | Authenticate an Admin session (`{"username":"admin","password":"..."}`). |
+| **`POST`** | `http://localhost:8011/htr` | Send a base64 Jawi image directly to Kraken 7.3 (`{"image_base64":"...","bidi_reordering":"R"}`). |
+
+### Sample `POST` Request (`POST http://localhost:8005/v1/chat/completions`)
+Set **Header** `Content-Type: application/json` and **Body → raw → JSON**:
+
+```json
+{
+  "model": "arkib-jawi-htr",
+  "stream": false,
+  "messages": [
+    {
+      "role": "user",
+      "content": "اين ميجا ساي.\nميجا ساي برسيه.\nساي توليس د ميجا.\nميجا اد لاچي.\nساي جاݢ ميجا."
+    }
+  ]
+}
+```
+
+Switch `"model"` to test other pipelines directly:
+- `"arkib-orchestrator"` — Multi-agent router (`list skills`, `review reflections`, multi-step workflows)
+- `"arkib-jawi-htr"` — Jawi script transcription & Malay Rumi conversion
+- `"arkib-document-ocr"` — Printed document & PDF OCR
+- `"arkib-dbp-translator"` — English ↔ Standard Bahasa Melayu Malaysia (DBP) translator
+- `"arkib-image-restoration"` — Manuscript cleaning, signboard crop, upscale, face restoration
+- `"arkib-face-biometrics"` — Archival face identification & directory lookup
+- `"arkib-media-forensics"` — 4-layer authenticity forensics & SHA-256 archive integrity
