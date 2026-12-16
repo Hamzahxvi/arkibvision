@@ -568,16 +568,22 @@ pub fn preprocess_jawi_image_for_ocr(image_path: &str) -> (String, String, Strin
         sorted.sort_unstable();
     }
 
-    let lo = sorted[(n * 2) / 100] as f32;
-    let hi = sorted[((n * 98) / 100).min(n - 1)]
-        .max(sorted[(n * 2) / 100].saturating_add(1)) as f32;
-    let span = (hi - lo).max(1.0);
-
     let mut gray = image::GrayImage::new(w, h);
-    let white_cut: u8 = if is_dark_bg { 145 } else { 185 };
-    for (idx, p) in gray.pixels_mut().enumerate() {
-        let v = (((r_vals[idx] as f32 - lo) / span) * 255.0).clamp(0.0, 255.0) as u8;
-        p[0] = if v > white_cut { 255 } else { v };
+    if is_dark_bg {
+        // Direct inversion (no p2..p98 stretch, which would amplify dark-background JPEG noise when text covers <2% of canvas!)
+        for (idx, p) in gray.pixels_mut().enumerate() {
+            let v = r_vals[idx];
+            p[0] = if v > 180 { 255 } else { v };
+        }
+    } else {
+        let lo = sorted[(n * 2) / 100] as f32;
+        let hi = sorted[((n * 98) / 100).min(n - 1)]
+            .max(sorted[(n * 2) / 100].saturating_add(1)) as f32;
+        let span = (hi - lo).max(1.0);
+        for (idx, p) in gray.pixels_mut().enumerate() {
+            let v = (((r_vals[idx] as f32 - lo) / span) * 255.0).clamp(0.0, 255.0) as u8;
+            p[0] = if v > 185 { 255 } else { v };
+        }
     }
 
     let dir = std::path::PathBuf::from("data").join("temp_chat_uploads");
@@ -947,124 +953,9 @@ pub async fn call_jawi_qwen_guarded(image_path: &str, expected_lines: usize) -> 
     if cleaned.is_empty() { None } else { Some(cleaned) }
 }
 
-/// Crop a single RTL word (`word_idx` out of `total_words`, right-to-left) from a line image
-/// using vertical ink-projection word gaps with proportional RTL fallback.
-fn crop_rtl_word_png(line_img_path: &str, word_idx: usize, total_words: usize, out_name: &str) -> Option<String> {
-    let dyn_img = image::open(line_img_path).ok()?;
-    let gray = dyn_img.to_luma8();
-    let (w, h) = gray.dimensions();
-    if w < 12 || h < 8 || total_words == 0 {
-        return None;
-    }
-
-    // Tight horizontal ink bounds of the whole line
-    let mut x_min = w;
-    let mut x_max = 0u32;
-    for y in 0..h {
-        for x in 0..w {
-            if gray.get_pixel(x, y)[0] < 175 {
-                if x < x_min { x_min = x; }
-                if x > x_max { x_max = x; }
-            }
-        }
-    }
-    if x_min >= x_max {
-        return None;
-    }
-
-    // Compute vertical ink projection between x_min..=x_max
-    let span_w = (x_max - x_min + 1) as usize;
-    let mut col_ink = vec![0u32; span_w];
-    for x in x_min..=x_max {
-        let mut c = 0u32;
-        for y in 0..h {
-            if gray.get_pixel(x, y)[0] < 175 {
-                c += 1;
-            }
-        }
-        col_ink[(x - x_min) as usize] = c;
-    }
-
-    // Find contiguous white gaps inside the line and pick the widest (total_words - 1) gaps as word boundaries
-    let mut gaps: Vec<(u32, u32)> = Vec::new(); // (width, center_x)
-    let mut in_gap = false;
-    let mut g_start = 0usize;
-    for (i, &ink) in col_ink.iter().enumerate() {
-        if ink == 0 {
-            if !in_gap {
-                g_start = i;
-                in_gap = true;
-            }
-        } else if in_gap {
-            let gw = (i - g_start) as u32;
-            if gw >= 3 {
-                gaps.push((gw, x_min + ((g_start + i) / 2) as u32));
-            }
-            in_gap = false;
-        }
-    }
-
-    let mut cuts: Vec<u32> = Vec::new();
-    if total_words > 1 && gaps.len() >= total_words - 1 {
-        gaps.sort_by(|a, b| b.0.cmp(&a.0));
-        cuts = gaps.iter().take(total_words - 1).map(|g| g.1).collect();
-        cuts.sort_unstable();
-    } else if total_words > 1 {
-        let step = (x_max - x_min) as f32 / (total_words as f32);
-        for k in 1..total_words {
-            cuts.push(x_min + (step * (k as f32)).round() as u32);
-        }
-    }
-
-    // Build left-to-right segments, then index right-to-left (Jawi RTL)
-    let mut bounds: Vec<(u32, u32)> = Vec::new();
-    let mut prev = x_min;
-    for c in cuts {
-        if c > prev {
-            bounds.push((prev, c));
-            prev = c;
-        }
-    }
-    if x_max >= prev {
-        bounds.push((prev, x_max));
-    }
-    if bounds.is_empty() {
-        return None;
-    }
-    bounds.reverse(); // RTL: index 0 = rightmost word
-    let (wx0, wx1) = bounds[word_idx.min(bounds.len() - 1)];
-    let px0 = wx0.saturating_sub(6);
-    let px1 = (wx1 + 6).min(w);
-    let cw = px1.saturating_sub(px0).max(1);
-    let cropped = image::imageops::crop_imm(&gray, px0, 0, cw, h).to_image();
-
-    // Normalize crop height to 44px with 6px white margin for crisp table display
-    let target_h = 44u32;
-    let scaled = if h > 56 || h < 28 {
-        let sc = (target_h as f32) / (h as f32);
-        let nw = ((cw as f32) * sc).round().clamp(24.0, 260.0) as u32;
-        image::imageops::resize(&cropped, nw, target_h, image::imageops::FilterType::Lanczos3)
-    } else {
-        cropped
-    };
-    let pad = 6u32;
-    let mut canvas = image::GrayImage::from_pixel(
-        scaled.width() + pad * 2,
-        scaled.height() + pad * 2,
-        image::Luma([255u8]),
-    );
-    image::imageops::overlay(&mut canvas, &scaled, pad as i64, pad as i64);
-
-    let dir = std::path::PathBuf::from("data").join("temp_chat_uploads");
-    let _ = std::fs::create_dir_all(&dir);
-    let full_path = dir.join(out_name);
-    canvas.save(&full_path).ok()?;
-    Some(format!("http://localhost:8005/v1/word-crop/{out_name}"))
-}
-
-/// Build a word-by-word human-review confirmation table right under `Bacaan Rumi:`
-/// whenever any Jawi token is flagged as `[Unknown word - needs human]`.
-pub fn build_human_review_word_table(cleaned_1x_path: &str, dec: &Value) -> String {
+/// Build a clean 3-column text-only word-by-word human-review confirmation table
+/// whenever any Jawi token is flagged as `[Unknown word - needs human]` (no cropped images).
+pub fn build_human_review_word_table(dec: &Value) -> String {
     let j_lines: Vec<String> = dec
         .get("corrected_jawi_lines")
         .and_then(Value::as_array)
@@ -1079,28 +970,14 @@ pub fn build_human_review_word_table(cleaned_1x_path: &str, dec: &Value) -> Stri
         return String::new();
     }
 
-    let line_crops = if !cleaned_1x_path.is_empty() {
-        segment_jawi_line_crops(cleaned_1x_path)
-    } else {
-        Vec::new()
-    };
-
-    let ts = unix_now_ms();
     let mut rows: Vec<String> = Vec::new();
-    let mut crop_seq = 0usize;
-
-    for (li, (jl, rl)) in j_lines.iter().zip(r_lines.iter()).enumerate() {
+    for (jl, rl) in j_lines.iter().zip(r_lines.iter()) {
         if !rl.contains("[Unknown word") {
             continue;
         }
         let j_words: Vec<&str> = jl.split_whitespace().collect();
-        // Replace multi-word marker with a single sentinel token so word indices align 1:1 with j_words
         let r_sentinel = rl.replace("[Unknown word - needs human]", "__UNK__");
         let r_words: Vec<&str> = r_sentinel.split_whitespace().collect();
-        let line_img = line_crops
-            .get(li)
-            .map(String::as_str)
-            .unwrap_or(cleaned_1x_path);
 
         for (wi, &rw) in r_words.iter().enumerate() {
             if !rw.contains("__UNK__") {
@@ -1109,24 +986,12 @@ pub fn build_human_review_word_table(cleaned_1x_path: &str, dec: &Value) -> Stri
             let Some(&raw_jawi) = j_words.get(wi) else {
                 continue;
             };
-            crop_seq += 1;
-            let img_cell = if !line_img.is_empty() {
-                let fname = format!("word_crop_{ts}_{crop_seq}.png");
-                if let Some(url) = crop_rtl_word_png(line_img, wi, j_words.len(), &fname) {
-                    format!("![Perkataan {crop_seq}]({url})")
-                } else {
-                    "—".to_string()
-                }
-            } else {
-                "—".to_string()
-            };
-
             let (guess_jawi, guess_rumi) = crate::jawi::suggest_jawi_candidate(raw_jawi)
                 .map(|(j, r)| (format!("`{j}`"), format!("`{r}`")))
                 .unwrap_or_else(|| ("—".to_string(), "—".to_string()));
 
             rows.push(format!(
-                "| {img_cell} | `{}` | {guess_jawi} | {guess_rumi} |",
+                "| `{}` | {guess_jawi} | {guess_rumi} |",
                 raw_jawi.replace('|', " ")
             ));
         }
@@ -1137,10 +1002,56 @@ pub fn build_human_review_word_table(cleaned_1x_path: &str, dec: &Value) -> Stri
     }
 
     let mut md = String::from(
-        "\n\n### Semakan Perkataan (Perlu Pengesahan Manusia)\n\n| Imej Perkataan | Bacaan OCR / HTR | Cadangan Jawi | Cadangan Rumi |\n| :--- | :--- | :--- | :--- |\n",
+        "\n\n### Semakan Perkataan (Perlu Pengesahan Manusia)\n\n| Bacaan OCR / HTR | Cadangan Jawi | Cadangan Rumi |\n| :--- | :--- | :--- |\n",
     );
     md.push_str(&rows.join("\n"));
     md
+}
+
+/// Format Jawi archival output cleanly in 2 stages:
+/// 1. Original untouched OCR/HTR transcription first (preserves Acehnese, Minangkabau, classical Malay, Arabic loanwords, etc.)
+/// 2. Readable Standard Bahasa Melayu version underneath + optional 3-column human review table.
+pub fn format_jawi_two_stage(raw_ocr_jawi: &str, dec: &Value) -> String {
+    let mut out = String::new();
+    let clean_raw: Vec<&str> = raw_ocr_jawi
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    if !clean_raw.is_empty() {
+        out.push_str("### Transkripsi Asal (OCR / HTR)\n\n");
+        let raw_block = clean_raw
+            .iter()
+            .map(|l| format!("> {}", crate::jawi::strip_arabic_harakat(l)))
+            .collect::<Vec<_>>()
+            .join("\n>\n");
+        out.push_str(&raw_block);
+        out.push_str("\n\n---\n\n### Versi Bahasa Melayu\n\n");
+    }
+
+    let tbl = dec
+        .get("formatted_markdown_table")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    if !tbl.is_empty() {
+        out.push_str(tbl);
+    } else if let Some(rumi) = dec.get("rumi").and_then(Value::as_str) {
+        out.push_str(rumi.trim());
+    }
+
+    let review_tbl = build_human_review_word_table(dec);
+    if !review_tbl.is_empty() {
+        out.push_str(&review_tbl);
+    }
+
+    if let Some(link) = dec.get("canvas_markdown_link").and_then(Value::as_str)
+        && !link.trim().is_empty()
+    {
+        out.push_str("\n\n");
+        out.push_str(link.trim());
+    }
+    out
 }
 
 /// Lightweight Layer 1 conversational reasoning (`qwen2.5:3b` behind `OLLAMA_TURN_LOCK`)
@@ -1447,22 +1358,11 @@ pub async fn execute_plan(
                 {
                     current_text = rumi_out.trim().to_string();
                 }
-                let mut md = dec
-                    .get("formatted_markdown_table")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .trim()
-                    .to_string();
-                let review_tbl = build_human_review_word_table(&ocr_img_1x, &dec);
-                if !review_tbl.is_empty() {
-                    md.push_str(&review_tbl);
-                }
+                let md = format_jawi_two_stage(&raw_jawi, &dec);
                 if let Some(link) = dec.get("canvas_markdown_link").and_then(Value::as_str)
                     && !link.trim().is_empty()
                 {
                     all_artifacts.push(link.trim().to_string());
-                    md.push_str("\n\n");
-                    md.push_str(link.trim());
                 }
                 if !md.is_empty() {
                     sections.push(md);

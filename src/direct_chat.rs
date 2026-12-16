@@ -394,7 +394,7 @@ fn unknown_word_ratio(dec: &Value) -> f64 {
 async fn decode_multiline_jawi_table(
     service: &Arc<ArkibService>,
     raw_jawi: &str,
-    cleaned_1x_path: &str,
+    _cleaned_1x_path: &str,
 ) -> String {
     let normalized_lines: String = raw_jawi
         .lines()
@@ -408,16 +408,7 @@ async fn decode_multiline_jawi_table(
         json!({ "text": normalized_lines }),
     )
     .await;
-    let mut out = format_jawi_response(&dec, Some(&dec));
-    let review_tbl = crate::orchestrator::build_human_review_word_table(cleaned_1x_path, &dec);
-    if !review_tbl.is_empty() {
-        if let Some(pos) = out.rfind("[Open in ") {
-            out.insert_str(pos, &format!("{}\n\n", review_tbl.trim_start()));
-        } else {
-            out.push_str(&review_tbl);
-        }
-    }
-    out
+    crate::orchestrator::format_jawi_two_stage(&normalized_lines, &dec)
 }
 
 async fn run_direct_pipeline(
