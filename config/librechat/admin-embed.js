@@ -11735,15 +11735,18 @@
         '</summary>' +
         '<div class="arkib-udiff-body" data-reg-body="1"></div>';
 
-      // Hide the old standalone <h3>Semakan Perkataan...</h3> heading above the table so there is no duplicate title
-      var prevHeading = tbl.previousElementSibling;
+      // Hide the old standalone <h3>Semakan Perkataan...</h3> heading above the table (even if table is inside a wrapper div)
+      var anchorEl = (tbl.parentElement && tbl.parentElement.children.length === 1 && tbl.parentElement !== mdContainer)
+        ? tbl.parentElement
+        : tbl;
+      var prevHeading = anchorEl.previousElementSibling;
       if (prevHeading && /^H[1-6]$/.test(prevHeading.tagName) && /Semakan Perkataan/i.test(prevHeading.textContent || '')) {
         prevHeading.style.display = 'none';
       }
-      if (tbl.parentNode) {
-        tbl.parentNode.insertBefore(regDetails, tbl);
+      if (anchorEl.parentNode) {
+        anchorEl.parentNode.insertBefore(regDetails, anchorEl);
         var regBody = regDetails.querySelector('[data-reg-body="1"]');
-        if (regBody) regBody.appendChild(tbl);
+        if (regBody) regBody.appendChild(anchorEl);
       }
 
       var udiffDetails = document.createElement('details');
@@ -11866,6 +11869,24 @@
       }
       refreshUnifiedDiff();
 
+      var JAWI_VERIFIED_STORAGE_KEY = 'arkib_jawi_verified_v1';
+      function loadSavedJawiVerifications() {
+        try {
+          var raw = localStorage.getItem(JAWI_VERIFIED_STORAGE_KEY);
+          var obj = raw ? JSON.parse(raw) : {};
+          return obj && typeof obj === 'object' ? obj : {};
+        } catch (_) { return {}; }
+      }
+      function saveJawiVerificationLocal(key, val) {
+        try {
+          var map = loadSavedJawiVerifications();
+          if (val) map[key] = val;
+          else delete map[key];
+          localStorage.setItem(JAWI_VERIFIED_STORAGE_KEY, JSON.stringify(map));
+        } catch (_) {}
+      }
+      var savedVerifMap = loadSavedJawiVerifications();
+
       for (var r = 0; r < rows.length; r++) {
         (function (row, rowIdx) {
           var tds = row.querySelectorAll('td');
@@ -11964,7 +11985,7 @@
             }
           }
 
-          function applyChange() {
+          function applyChange(skipNetwork) {
             var newJawi = (jawiInp.value || '').trim();
             var newRumi = (rumiInp.value || '').trim();
             if (!newJawi && !newRumi) {
@@ -11985,12 +12006,14 @@
               newRumi: newRumi
             };
             refreshUnifiedDiff();
+            saveJawiVerificationLocal(rawOcr, { jawi: newJawi, rumi: newRumi });
 
-            applyBtn.textContent = '✓ Diguna';
+            applyBtn.textContent = skipNetwork ? '✓ Disimpan' : '✓ Diguna';
             applyBtn.style.background = '#16a34a';
             applyBtn.style.borderColor = 'rgba(22,163,74,0.5)';
             undoBtn.style.display = 'inline-block';
 
+            if (skipNetwork) return;
             // Persist human confirmation to ArkibVision's separate OCR-repair/word-split memory
             try {
               var fbUrl = 'http://' + (window.location.hostname || 'localhost') + ':8005/v1/jawi-feedback';
@@ -12017,6 +12040,7 @@
             setSlotVerified('');
             delete appliedEdits[String(rowIdx)];
             refreshUnifiedDiff();
+            saveJawiVerificationLocal(rawOcr, null);
             applyBtn.textContent = 'Guna';
             applyBtn.style.background = '#2563eb';
             applyBtn.style.borderColor = 'rgba(59,130,246,0.45)';
@@ -12032,14 +12056,21 @@
             } catch (_) {}
           }
 
-          applyBtn.onclick = applyChange;
+          applyBtn.onclick = function () { applyChange(false); };
           undoBtn.onclick = undoChange;
-          jawiInp.onkeydown = function (e) { if (e.key === 'Enter') { e.preventDefault(); applyChange(); } };
-          rumiInp.onkeydown = function (e) { if (e.key === 'Enter') { e.preventDefault(); applyChange(); } };
+          jawiInp.onkeydown = function (e) { if (e.key === 'Enter') { e.preventDefault(); applyChange(false); } };
+          rumiInp.onkeydown = function (e) { if (e.key === 'Enter') { e.preventDefault(); applyChange(false); } };
 
           tdAct.appendChild(applyBtn);
           tdAct.appendChild(undoBtn);
           row.appendChild(tdAct);
+
+          // Auto-restore previously saved human verification when returning to this chat or refreshing!
+          if (savedVerifMap[rawOcr]) {
+            if (savedVerifMap[rawOcr].jawi) jawiInp.value = savedVerifMap[rawOcr].jawi;
+            if (savedVerifMap[rawOcr].rumi) rumiInp.value = savedVerifMap[rawOcr].rumi;
+            applyChange(true);
+          }
         })(rows[r], r);
       }
     }
