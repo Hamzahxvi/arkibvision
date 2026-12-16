@@ -1025,14 +1025,14 @@ pub fn format_jawi_two_stage(base: &Path, raw_ocr_jawi: &str, dec: &Value) -> St
         .filter(|l| !l.is_empty())
         .collect();
     if !clean_raw.is_empty() {
-        out.push_str("### Transkripsi Asal (OCR / HTR)\n\n");
+        out.push_str("### Transkripsi Asal (OCR / HTR)\n*Teks Jawi asal daripada imej tanpa pengubahsuaian ejaan.*\n\n");
         let raw_block = clean_raw
             .iter()
             .map(|l| format!("> {}", crate::jawi::strip_arabic_harakat(l)))
             .collect::<Vec<_>>()
             .join("\n>\n");
         out.push_str(&raw_block);
-        out.push_str("\n\n---\n\n### Versi Bahasa Melayu\n\n");
+        out.push_str("\n\n---\n\n### Versi Bahasa Melayu\n*Ejaan Jawi diseragamkan mengikut Ejaan Jawi Baharu untuk bacaan Rumi.*\n\n");
     }
 
     let tbl = dec
