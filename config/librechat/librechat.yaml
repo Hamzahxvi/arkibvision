@@ -67,8 +67,8 @@ modelSpecs:
   prioritize: true
   list:
     - name: "arkib-orchestrator"
-      label: "ArkibVision Orchestrator"
-      description: "Smart multi-agent router with inter-agent handoffs, runtime adaptation, self-reflection memory, and in-chat Save-as-Skill."
+      label: "ArkibVision Assistant (Recommended)"
+      description: "Best for everyday use. Automatically picks the right tool for reading Jawi, documents, translation, photo repair, or verification."
       default: true
       softDefault: true
       hideBadgeRow: true
@@ -78,8 +78,8 @@ modelSpecs:
         resendFiles: false
 
     - name: "arkib-jawi-htr"
-      label: "Jawi HTR (Kraken 7.3)"
-      description: "Instant (~1-3s) dedicated Jawi reader powered directly by Kraken 7.3 + DBP Jawi-Rumi morphology (zero harakat, zero LLM delay)."
+      label: "Read Jawi Script"
+      description: "Read handwritten or printed Jawi images and convert them into standard Bahasa Melayu (DBP)."
       hideBadgeRow: true
       preset:
         endpoint: "ArkibDirect"
@@ -87,8 +87,8 @@ modelSpecs:
         resendFiles: false
 
     - name: "arkib-document-ocr"
-      label: "Document OCR (Printed)"
-      description: "Instant (~1-3s) printed Rumi, English & PDF OCR with PyMuPDF + ImageMagick + PaddleOCR."
+      label: "Read Printed Documents & PDFs"
+      description: "Extract text cleanly from scanned documents, letters, forms, and PDF files in Malay or English."
       hideBadgeRow: true
       preset:
         endpoint: "ArkibDirect"
@@ -96,8 +96,8 @@ modelSpecs:
         resendFiles: false
 
     - name: "arkib-dbp-translator"
-      label: "DBP Malay Translator"
-      description: "Instant English ↔ Standard Bahasa Melayu Malaysia (DBP) translator with Anti-Indonesian Gate."
+      label: "Malay ↔ English Translator (DBP)"
+      description: "Translate between English and official Bahasa Melayu Malaysia (DBP) without Indonesian phrasing."
       hideBadgeRow: true
       preset:
         endpoint: "ArkibDirect"
@@ -105,8 +105,8 @@ modelSpecs:
         resendFiles: false
 
     - name: "arkib-image-restoration"
-      label: "Image Restoration & Upscale"
-      description: "Direct manuscript cleaning, tight signboard ROI, AI 2x/4x Super-Resolution, and CodeFormer face restoration."
+      label: "Enhance & Restore Photos"
+      description: "Clean faded manuscripts, sharpen blurry photos, crop signboards, or clarify portraits."
       hideBadgeRow: true
       preset:
         endpoint: "ArkibDirect"
@@ -114,8 +114,8 @@ modelSpecs:
         resendFiles: false
 
     - name: "arkib-face-biometrics"
-      label: "Face Biometrics & ID"
-      description: "Instant (~1s) YuNet + MobileFaceNet archival face identification and identity directory search."
+      label: "Identify People in Photos"
+      description: "Recognize faces in archival photos and search for people in the archive directory."
       hideBadgeRow: true
       preset:
         endpoint: "ArkibDirect"
@@ -123,8 +123,8 @@ modelSpecs:
         resendFiles: false
 
     - name: "arkib-media-forensics"
-      label: "Media Forensics & Authenticity"
-      description: "Instant 4-layer AI/tamper forensics (C2PA, EXIF/DQT, ELA, Copy-Move) and SHA-256 archive integrity."
+      label: "Check Photo & File Authenticity"
+      description: "Check if a photo was edited or AI-generated, and verify archive file integrity."
       hideBadgeRow: true
       preset:
         endpoint: "ArkibDirect"
@@ -132,8 +132,8 @@ modelSpecs:
         resendFiles: false
 
     - name: "arkib-scene-vision"
-      label: "Scene & Object Vision"
-      description: "Fast photo, object, landmark, and visual scene analysis."
+      label: "Describe Photos & Landmarks"
+      description: "Describe what is shown in a photo, including objects, buildings, and scenes."
       hideBadgeRow: true
       mcpServers:
         - "arkib-scene-vision"
@@ -148,8 +148,8 @@ modelSpecs:
           If the user uploads an image with no prompt, describe the subject concisely in 1 sentence and suggest relevant next actions. For deep scene/landmark analysis, call `arkib_analyze_image` (`image_path=""`).
 
     - name: "arkib-archive-catalog"
-      label: "Archive Search & Catalog"
-      description: "Fast cross-script Rumi ↔ Jawi document search, locations, and system health."
+      label: "Search Archive Records"
+      description: "Search archived documents and locations in both Rumi and Jawi."
       hideBadgeRow: true
       mcpServers:
         - "arkib-archive-catalog"

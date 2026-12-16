@@ -14,8 +14,8 @@ const USER_ID = '6afa69bae522b70788276c9c';
 const AGENTS = [
   {
     id: 'agent_arkib_orchestrator',
-    name: 'ArkibVision Orchestrator',
-    description: 'Smart multi-agent router with Tool & Memory RAG, inter-agent handoffs, runtime adaptation, self-reflection memory, and in-chat Save-as-Skill.',
+    name: 'ArkibVision Assistant (Recommended)',
+    description: 'Best for everyday use. Automatically picks the right tool for reading Jawi, documents, translation, photo repair, or verification.',
     provider: 'ArkibDirect',
     model: 'arkib-orchestrator',
     category: 'general',
@@ -34,8 +34,8 @@ const AGENTS = [
   },
   {
     id: 'agent_arkib_jawi_htr',
-    name: 'Jawi HTR (Kraken 7.3)',
-    description: 'Dedicated Jawi manuscript & signboard reader powered by Kraken 7.3 (jawi_arkib_best.safetensors) + jawi-ocr-qwen-v2 accuracy gate + DBP morphology (zero harakat).',
+    name: 'Read Jawi Script',
+    description: 'Read handwritten or printed Jawi images and convert them into standard Bahasa Melayu (DBP).',
     provider: 'ArkibDirect',
     model: 'arkib-jawi-htr',
     category: 'general',
@@ -50,8 +50,8 @@ const AGENTS = [
   },
   {
     id: 'agent_arkib_document_ocr',
-    name: 'Document OCR (Printed)',
-    description: 'Fast printed Rumi, English, PDF & form OCR using PyMuPDF + ImageMagick + PaddleOCR.',
+    name: 'Read Printed Documents & PDFs',
+    description: 'Extract text cleanly from scanned documents, letters, forms, and PDF files in Malay or English.',
     provider: 'ArkibDirect',
     model: 'arkib-document-ocr',
     category: 'general',
@@ -66,8 +66,8 @@ const AGENTS = [
   },
   {
     id: 'agent_arkib_dbp_translator',
-    name: 'DBP Malay Translator',
-    description: 'English ↔ Standard Bahasa Melayu Malaysia (DBP ms-MY) translator with Anti-Indonesian Gate (-itas & false-friends checks).',
+    name: 'Malay ↔ English Translator (DBP)',
+    description: 'Translate between English and official Bahasa Melayu Malaysia (DBP) without Indonesian phrasing.',
     provider: 'ArkibDirect',
     model: 'arkib-dbp-translator',
     category: 'general',
@@ -81,8 +81,8 @@ const AGENTS = [
   },
   {
     id: 'agent_arkib_image_restoration',
-    name: 'Image Restoration & Upscale',
-    description: 'Manuscript illumination flattening, tight signboard ROI, AI 2x/4x Super-Resolution, and CodeFormer (w=0.60) face restoration.',
+    name: 'Enhance & Restore Photos',
+    description: 'Clean faded manuscripts, sharpen blurry photos, crop signboards, or clarify portraits.',
     provider: 'ArkibDirect',
     model: 'arkib-image-restoration',
     category: 'general',
@@ -99,8 +99,8 @@ const AGENTS = [
   },
   {
     id: 'agent_arkib_face_biometrics',
-    name: 'Face Biometrics & ID',
-    description: 'YuNet + MobileFaceNet archival face identification, identity directory search, and reference photo lookup.',
+    name: 'Identify People in Photos',
+    description: 'Recognize faces in archival photos and search for people in the archive directory.',
     provider: 'ArkibDirect',
     model: 'arkib-face-biometrics',
     category: 'general',
@@ -117,8 +117,8 @@ const AGENTS = [
   },
   {
     id: 'agent_arkib_media_forensics',
-    name: 'Media Forensics & Authenticity',
-    description: '4-layer AI/tamper forensics (C2PA, EXIF/DQT, ELA, Copy-Move) and SHA-256 archive integrity audit.',
+    name: 'Check Photo & File Authenticity',
+    description: 'Check if a photo was edited or AI-generated, and verify archive file integrity.',
     provider: 'ArkibDirect',
     model: 'arkib-media-forensics',
     category: 'general',
@@ -134,8 +134,8 @@ const AGENTS = [
   },
   {
     id: 'agent_arkib_scene_vision',
-    name: 'Scene & Archive Assistant',
-    description: 'Conversational vision + cross-script archive search for describing photos, objects, landmarks, and historical records.',
+    name: 'Describe Photos & Search Archive',
+    description: 'Describe what is shown in a photo and search archived documents or locations in Rumi and Jawi.',
     provider: 'Ollama',
     model: 'qwen3-vl:4b-instruct-16k',
     category: 'general',

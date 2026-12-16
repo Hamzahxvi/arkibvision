@@ -10899,7 +10899,7 @@
       if (el.closest('.affect-thinking-live') || el.closest('.affect-thinking-state') || el.closest('.markdown') || el.closest('[data-arkib-flow-card]')) continue;
       var txt = (el.textContent || '').trim();
       if (
-        /^(Enterprise Vision & Identity|ArkibVision Orchestrator|Jawi HTR \(Kraken 7\.3\)|Document OCR \(Printed\)|DBP Malay Translator|Image Restoration & Upscale|Face Biometrics & ID|Media Forensics & Authenticity|Scene & Object Vision|Archive Search & Catalog|All-in-One \(Full ArkibVision\))$/.test(txt) ||
+        /^(Enterprise Vision & Identity|ArkibVision Assistant \(Recommended\)|Read Jawi Script|Read Printed Documents & PDFs|Malay ↔ English Translator \(DBP\)|Enhance & Restore Photos|Identify People in Photos|Check Photo & File Authenticity|Describe Photos & Landmarks|Describe Photos & Search Archive|Search Archive Records|ArkibVision Orchestrator|Jawi HTR \(Kraken 7\.3\)|Document OCR \(Printed\)|DBP Malay Translator|Image Restoration & Upscale|Face Biometrics & ID|Media Forensics & Authenticity|Scene & Object Vision|Archive Search & Catalog|All-in-One \(Full ArkibVision\))$/.test(txt) ||
         /^(Ran|Running)\s+arkib-[a-z0-9-]+\b/i.test(txt)
       ) {
         var row = el.closest('h2') || (el.tagName === 'BUTTON' ? el : el.parentElement);
@@ -11094,7 +11094,7 @@
   }
 
   function hideDecorativeModelLogos() {
-    var modelNameRe = /^(ArkibVision Orchestrator|Jawi HTR \(Kraken 7\.3\)|Document OCR \(Printed\)|DBP Malay Translator|Image Restoration & Upscale|Face Biometrics & ID|Media Forensics & Authenticity|Scene & Object Vision|Archive Search & Catalog|All-in-One \(Full ArkibVision\)|Enterprise Vision & Identity|Scene & Archive Assistant)$/;
+    var modelNameRe = /^(ArkibVision Assistant \(Recommended\)|Read Jawi Script|Read Printed Documents & PDFs|Malay ↔ English Translator \(DBP\)|Enhance & Restore Photos|Identify People in Photos|Check Photo & File Authenticity|Describe Photos & Landmarks|Describe Photos & Search Archive|Search Archive Records|ArkibVision Orchestrator|Jawi HTR \(Kraken 7\.3\)|Document OCR \(Printed\)|DBP Malay Translator|Image Restoration & Upscale|Face Biometrics & ID|Media Forensics & Authenticity|Scene & Object Vision|Archive Search & Catalog|All-in-One \(Full ArkibVision\)|Enterprise Vision & Identity|Scene & Archive Assistant)$/;
     // 1. Hide leading robot/Qwen icons inside Model Picker button, Model Picker dropdown, and Agent dropdown
     document.querySelectorAll('button, [role="option"], [role="menuitem"], [role="menuitemradio"], [data-radix-collection-item]').forEach(function (item) {
       if (item.closest('#rf-admin-stage') || item.closest('#ac-drawer') || item.closest('nav')) return;
