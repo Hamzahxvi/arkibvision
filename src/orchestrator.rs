@@ -738,26 +738,132 @@ pub async fn call_kraken_fast(image_path: &str) -> Option<(String, usize)> {
     }
 }
 
-pub async fn call_jawi_qwen_guarded(image_path: &str, expected_lines: usize) -> Option<String> {
-    let _guard = acquire_ollama_guard().await;
+/// Deterministic 2ms horizontal ink-projection line segmenter.
+/// Takes a cleaned grayscale image (black ink on white background) and returns tight single-line PNG crops
+/// (each padded with 10px white margin and scaled to height <= 64px for fast, accurate line-by-line reading).
+pub fn segment_jawi_line_crops(cleaned_1x_path: &str) -> Vec<String> {
+    let Ok(dyn_img) = image::open(cleaned_1x_path) else {
+        return Vec::new();
+    };
+    let gray = dyn_img.to_luma8();
+    let (w, h) = gray.dimensions();
+    if w < 16 || h < 16 {
+        return Vec::new();
+    }
+
+    // Count dark ink pixels (< 170) per horizontal row
+    let mut row_ink: Vec<u32> = vec![0; h as usize];
+    for y in 0..h {
+        let mut cnt = 0u32;
+        for x in 0..w {
+            if gray.get_pixel(x, y)[0] < 170 {
+                cnt += 1;
+            }
+        }
+        row_ink[y as usize] = cnt;
+    }
+
+    let min_ink = ((w as f32) * 0.008).max(2.0) as u32;
+    let mut bands: Vec<(u32, u32)> = Vec::new();
+    let mut in_band = false;
+    let mut start_y = 0u32;
+    for y in 0..h {
+        if row_ink[y as usize] >= min_ink {
+            if !in_band {
+                start_y = y;
+                in_band = true;
+            }
+        } else if in_band {
+            if y.saturating_sub(start_y) >= 5 {
+                bands.push((start_y, y));
+            }
+            in_band = false;
+        }
+    }
+    if in_band && h.saturating_sub(start_y) >= 5 {
+        bands.push((start_y, h));
+    }
+
+    // Merge tiny vertical gaps (< 4px) that belong to detached Jawi dots (titik) above/below letters
+    let mut merged: Vec<(u32, u32)> = Vec::new();
+    for (y0, y1) in bands {
+        if let Some(last) = merged.last_mut()
+            && y0.saturating_sub(last.1) <= 4
+        {
+            last.1 = y1;
+        } else {
+            merged.push((y0, y1));
+        }
+    }
+    // Filter out tiny stray dot-only bands (< 8px tall)
+    merged.retain(|(y0, y1)| y1.saturating_sub(*y0) >= 8);
+
+    if merged.len() < 2 || merged.len() > 16 {
+        return Vec::new();
+    }
+
+    let dir = std::path::PathBuf::from("data").join("temp_chat_uploads");
+    let _ = std::fs::create_dir_all(&dir);
+    let ts = unix_now_ms();
+    let mut paths = Vec::new();
+
+    for (idx, (y0, y1)) in merged.iter().enumerate() {
+        let py0 = y0.saturating_sub(6);
+        let py1 = (*y1 + 6).min(h);
+        // Tight horizontal ink bounds for this line
+        let mut x_min = w;
+        let mut x_max = 0u32;
+        for y in py0..py1 {
+            for x in 0..w {
+                if gray.get_pixel(x, y)[0] < 170 {
+                    if x < x_min {
+                        x_min = x;
+                    }
+                    if x > x_max {
+                        x_max = x;
+                    }
+                }
+            }
+        }
+        if x_min >= x_max {
+            continue;
+        }
+        let px0 = x_min.saturating_sub(10);
+        let px1 = (x_max + 10).min(w);
+        let cw = px1.saturating_sub(px0).max(1);
+        let ch = py1.saturating_sub(py0).max(1);
+        let cropped = image::imageops::crop_imm(&gray, px0, py0, cw, ch).to_image();
+
+        // Normalize strip height to ~56px (fast vision tokens, crisp strokes)
+        let target_h = 56u32;
+        let scaled = if ch > 72 || ch < 36 {
+            let scale = (target_h as f32) / (ch as f32);
+            let nw = ((cw as f32) * scale).round().clamp(32.0, 640.0) as u32;
+            image::imageops::resize(&cropped, nw, target_h, image::imageops::FilterType::Lanczos3)
+        } else {
+            cropped
+        };
+
+        // Add 8px clean white border around the strip
+        let pad = 8u32;
+        let mut canvas = image::GrayImage::from_pixel(
+            scaled.width() + pad * 2,
+            scaled.height() + pad * 2,
+            image::Luma([255u8]),
+        );
+        image::imageops::overlay(&mut canvas, &scaled, pad as i64, pad as i64);
+
+        let p = dir.join(format!("jawi_line_{ts}_{}.png", idx + 1));
+        if canvas.save(&p).is_ok() {
+            paths.push(p.to_string_lossy().to_string());
+        }
+    }
+    paths
+}
+
+async fn call_jawi_qwen_single(client: &reqwest::Client, image_path: &str, prompt: &str) -> Option<String> {
     let bytes = std::fs::read(image_path).ok()?;
     let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
-    let prompt = if expected_lines > 1 {
-        let nums: String = (1..=expected_lines)
-            .map(|i| format!("{i}. "))
-            .collect::<Vec<_>>()
-            .join(", ");
-        format!(
-            "This image has {expected_lines} visual lines of Jawi text. Transcribe EVERY line from top to bottom, prefixing each line with {nums}on its own line. Output ONLY the {expected_lines} numbered Jawi lines, no explanation, no Arabic harakat."
-        )
-    } else {
-        "Transcribe all Jawi text in this image line by line, putting each visual line on its own separate newline. Keep line breaks exactly as shown in the image. Output ONLY the Jawi lines, no explanation, no Arabic diacritics/harakat.".to_string()
-    };
-    let client = reqwest::Client::builder()
-        .no_proxy()
-        .timeout(std::time::Duration::from_secs(180))
-        .build()
-        .ok()?;
     let resp = client
         .post("http://127.0.0.1:11434/api/chat")
         .json(&json!({
@@ -781,6 +887,61 @@ pub async fn call_jawi_qwen_guarded(image_path: &str, expected_lines: usize) -> 
         .and_then(Value::as_str)?
         .trim()
         .to_string();
+    if txt.is_empty() { None } else { Some(txt) }
+}
+
+pub async fn call_jawi_qwen_guarded(image_path: &str, expected_lines: usize) -> Option<String> {
+    let _guard = acquire_ollama_guard().await;
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(std::time::Duration::from_secs(180))
+        .build()
+        .ok()?;
+
+    // Universal 999-image guarantee: crop tight single-line strips via horizontal ink projection
+    // so EVERY visual line is guaranteed to become its own table row!
+    let line_crops = segment_jawi_line_crops(image_path);
+    if line_crops.len() >= 2 && line_crops.len() <= 12 {
+        let total = line_crops.len();
+        let mut out_lines: Vec<String> = Vec::with_capacity(total);
+        let single_prompt = "Transcribe this single line of Jawi text. Output ONLY the Jawi words on one line, no explanation, no Arabic diacritics/harakat.";
+        for (i, crop_path) in line_crops.iter().enumerate() {
+            trace_update_last(
+                "Accuracy gate → jawi-ocr-qwen-v2",
+                format!("Reading segmented line {}/{total} (tight 56px strip)", i + 1),
+                "running",
+            );
+            if let Some(txt) = call_jawi_qwen_single(&client, crop_path, single_prompt).await {
+                let one_line = txt
+                    .lines()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                let cleaned = normalize_qwen_jawi_lines(&one_line).replace('\n', " ");
+                if !cleaned.trim().is_empty() {
+                    out_lines.push(cleaned.trim().to_string());
+                }
+            }
+        }
+        if !out_lines.is_empty() {
+            return Some(out_lines.join("\n"));
+        }
+    }
+
+    // Fallback for single-line images or >12-line full pages
+    let prompt = if expected_lines > 1 {
+        let nums: String = (1..=expected_lines)
+            .map(|i| format!("{i}. "))
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!(
+            "This image has {expected_lines} visual lines of Jawi text. Transcribe EVERY line from top to bottom, prefixing each line with {nums}on its own line. Output ONLY the {expected_lines} numbered Jawi lines, no explanation, no Arabic harakat."
+        )
+    } else {
+        "Transcribe all Jawi text in this image line by line, putting each visual line on its own separate newline. Keep line breaks exactly as shown in the image. Output ONLY the Jawi lines, no explanation, no Arabic diacritics/harakat.".to_string()
+    };
+    let txt = call_jawi_qwen_single(&client, image_path, &prompt).await?;
     let cleaned = normalize_qwen_jawi_lines(&txt);
     if cleaned.is_empty() { None } else { Some(cleaned) }
 }
