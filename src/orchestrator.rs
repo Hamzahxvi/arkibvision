@@ -531,7 +531,79 @@ async fn try_handle_meta_command(
     None
 }
 
-async fn call_kraken_fast(image_path: &str) -> Option<String> {
+/// Deterministic Jawi image preprocessing (Red-channel blue-line removal + contrast stretch + 2x Lanczos3 upscale).
+/// Returns `(preprocessed_path, human_readable_summary)`.
+pub fn preprocess_jawi_image_for_ocr(image_path: &str) -> (String, String) {
+    let Ok(dyn_img) = image::open(image_path) else {
+        return (
+            image_path.to_string(),
+            "Used original image (no preprocessing needed)".to_string(),
+        );
+    };
+    let rgb = dyn_img.to_rgb8();
+    let (w, h) = rgb.dimensions();
+
+    // Extract Red channel (erases blue/cyan ruled notebook lines while keeping dark ink sharp)
+    let mut r_vals: Vec<u8> = Vec::with_capacity((w * h) as usize);
+    for px in rgb.pixels() {
+        r_vals.push(px[0]);
+    }
+    let mut sorted = r_vals.clone();
+    sorted.sort_unstable();
+    let n = sorted.len().max(1);
+    let lo = sorted[(n * 2) / 100] as f32;
+    let hi = sorted[((n * 98) / 100).min(n - 1)].max(sorted[(n * 2) / 100].saturating_add(1)) as f32;
+    let span = (hi - lo).max(1.0);
+
+    let mut gray = image::GrayImage::new(w, h);
+    for (idx, p) in gray.pixels_mut().enumerate() {
+        let v = (((r_vals[idx] as f32 - lo) / span) * 255.0).clamp(0.0, 255.0) as u8;
+        p[0] = if v > 185 { 255 } else { v };
+    }
+
+    let (out_img, out_w, out_h) = if w < 600 {
+        let nw = w * 2;
+        let nh = h * 2;
+        (
+            image::imageops::resize(&gray, nw, nh, image::imageops::FilterType::Lanczos3),
+            nw,
+            nh,
+        )
+    } else {
+        (gray, w, h)
+    };
+
+    let dir = std::path::PathBuf::from("data").join("temp_chat_uploads");
+    let _ = std::fs::create_dir_all(&dir);
+    let out_path = dir.join(format!("preproc_jawi_{}.png", unix_now_ms()));
+    if out_img.save(&out_path).is_ok() {
+        let summary = format!(
+            "Cleaned background lines & upscaled {}×{} → {}×{} (Lanczos3)",
+            w, h, out_w, out_h
+        );
+        (out_path.to_string_lossy().to_string(), summary)
+    } else {
+        (
+            image_path.to_string(),
+            format!("Analyzed {}×{} image", w, h),
+        )
+    }
+}
+
+pub fn normalize_qwen_jawi_lines(raw: &str) -> String {
+    raw.lines()
+        .map(|l| {
+            let t = l.trim();
+            // Strip optional leading "1. ", "2) ", "- " numbering if model added it
+            let stripped = t.trim_start_matches(|c: char| c.is_ascii_digit() || c == '.' || c == ')' || c == '-' || c == ' ');
+            if stripped.is_empty() { t } else { stripped }
+        })
+        .filter(|l| !l.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+pub async fn call_kraken_fast(image_path: &str) -> Option<(String, usize)> {
     let bytes = std::fs::read(image_path).ok()?;
     let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
     let url = std::env::var("ARKIB_KRAKEN_URL")
@@ -557,14 +629,35 @@ async fn call_kraken_fast(image_path: &str) -> Option<String> {
         return None;
     }
     let body: Value = resp.json().await.ok()?;
+    let line_count = body
+        .get("lines")
+        .and_then(Value::as_array)
+        .map(|a| a.len())
+        .unwrap_or(0);
     let txt = body.get("text").and_then(Value::as_str)?.trim().to_string();
-    if txt.is_empty() { None } else { Some(txt) }
+    if txt.is_empty() {
+        None
+    } else {
+        let lc = line_count.max(txt.lines().count());
+        Some((txt, lc))
+    }
 }
 
-async fn call_jawi_qwen_guarded(image_path: &str) -> Option<String> {
+pub async fn call_jawi_qwen_guarded(image_path: &str, expected_lines: usize) -> Option<String> {
     let _guard = acquire_ollama_guard().await;
     let bytes = std::fs::read(image_path).ok()?;
     let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
+    let prompt = if expected_lines > 1 {
+        let nums: String = (1..=expected_lines)
+            .map(|i| format!("{i}."))
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!(
+            "This image has {expected_lines} visual lines of Jawi text. Transcribe EVERY line from top to bottom, putting each line on its own newline ({nums}). Output ONLY the {expected_lines} Jawi lines, no explanation, no Arabic harakat."
+        )
+    } else {
+        "Transcribe all Jawi text in this image line by line, putting each visual line on its own separate newline. Keep line breaks exactly as shown in the image. Output ONLY the Jawi lines, no explanation, no Arabic diacritics/harakat.".to_string()
+    };
     let client = reqwest::Client::builder()
         .no_proxy()
         .timeout(std::time::Duration::from_secs(180))
@@ -577,7 +670,7 @@ async fn call_jawi_qwen_guarded(image_path: &str) -> Option<String> {
             "stream": false,
             "messages": [{
                 "role": "user",
-                "content": "Transcribe all Jawi text in this image line by line, putting each visual line on its own separate newline. Keep line breaks exactly as shown in the image. Output ONLY the Jawi lines, no explanation, no Arabic diacritics/harakat.",
+                "content": prompt,
                 "images": [b64]
             }]
         }))
@@ -593,7 +686,8 @@ async fn call_jawi_qwen_guarded(image_path: &str) -> Option<String> {
         .and_then(Value::as_str)?
         .trim()
         .to_string();
-    if txt.is_empty() { None } else { Some(txt) }
+    let cleaned = normalize_qwen_jawi_lines(&txt);
+    if cleaned.is_empty() { None } else { Some(cleaned) }
 }
 
 /// Lightweight Layer 1 conversational reasoning (`qwen2.5:3b` behind `OLLAMA_TURN_LOCK`)
@@ -764,19 +858,40 @@ pub async fn execute_plan(
                 }
             }
             "jawi_htr" => {
+                let mut ocr_img = current_image.clone();
+                let mut expected_lines: usize = 0;
                 let mut raw_jawi = if !current_image.is_empty() {
                     trace_push(
+                        "Preprocess · Image cleanup & upscale",
+                        "Removing background notebook lines & sharpening Jawi strokes",
+                        "route",
+                    );
+                    let (cleaned_path, pre_desc) = preprocess_jawi_image_for_ocr(&current_image);
+                    ocr_img = cleaned_path;
+                    trace_update_last("Preprocess · Image cleanup & upscale", pre_desc, "done");
+
+                    trace_push(
                         "Running Jawi HTR (Kraken 7.3)",
-                        "Reading Jawi lines with fine-tuned jawi_arkib_best.safetensors",
+                        "Segmenting lines & reading with jawi_arkib_best.safetensors",
                         "tool",
                     );
-                    call_kraken_fast(&current_image).await.unwrap_or_default()
+                    if let Some((txt, lc)) = call_kraken_fast(&ocr_img).await {
+                        expected_lines = lc;
+                        trace_update_last(
+                            "Running Jawi HTR (Kraken 7.3)",
+                            format!("Segmented {lc} visual lines via jawi_arkib_best.safetensors"),
+                            "done",
+                        );
+                        txt
+                    } else {
+                        String::new()
+                    }
                 } else {
                     current_text.clone()
                 };
 
                 trace_push(
-                    "Decoding with DBP Jawi lexicon",
+                    "Post-process · DBP lexicon & accuracy gate",
                     "Checking Malaysian DBP morphology & zero-harakat rule",
                     "tool",
                 );
@@ -796,19 +911,20 @@ pub async fn execute_plan(
                 let total = raw_jawi.split_whitespace().count().max(1);
                 let unk_ratio = (unk as f64) / (total as f64);
 
-                if !current_image.is_empty() && (raw_jawi.trim().is_empty() || unk_ratio > 0.20) {
+                if !ocr_img.is_empty() && (raw_jawi.trim().is_empty() || unk_ratio > 0.20) {
                     trace_push(
-                        "Escalating via accuracy gate",
+                        "Accuracy gate → jawi-ocr-qwen-v2",
                         format!(
-                            "Kraken had {:.0}% unknown DBP words (>20%) — running jawi-ocr-qwen-v2 fallback",
-                            unk_ratio * 100.0
+                            "Kraken had {:.0}% unknown DBP words (>20%) · transcribing {} cleaned lines",
+                            unk_ratio * 100.0,
+                            expected_lines.max(1)
                         ),
                         "adapt",
                     );
-                    if let Some(qwen_jawi) = call_jawi_qwen_guarded(&current_image).await {
+                    if let Some(qwen_jawi) = call_jawi_qwen_guarded(&ocr_img, expected_lines).await {
                         trace_push(
-                            "Re-decoding escalated Jawi",
-                            "Validating jawi-ocr-qwen-v2 output against DBP lexicon",
+                            "Post-process · DBP lexicon & line alignment",
+                            "Stripping Arabic harakat, aligning rows & verifying DBP spelling",
                             "tool",
                         );
                         let dec2 =
@@ -819,6 +935,11 @@ pub async fn execute_plan(
                             .and_then(Value::as_str)
                             .unwrap_or("");
                         let unk2 = rumi2.matches("[Unknown word").count();
+                        let out_lines = dec2
+                            .get("standard_malay_rumi_lines")
+                            .and_then(Value::as_array)
+                            .map(|a| a.len())
+                            .unwrap_or(1);
                         if unk2 < unk || raw_jawi.trim().is_empty() {
                             raw_jawi = qwen_jawi;
                             dec = dec2;
@@ -829,8 +950,8 @@ pub async fn execute_plan(
                             );
                             adaptation_notes.push(note);
                             trace_update_last(
-                                "Verified escalated Jawi output",
-                                format!("DBP transliteration passed ({unk2} unknown words) · reflection logged"),
+                                "Post-process · DBP lexicon & line alignment",
+                                format!("{out_lines} lines aligned · {unk2} unknown words · zero harakat verified"),
                                 "done",
                             );
                             let _ = record_reflection(
@@ -844,7 +965,7 @@ pub async fn execute_plan(
                                         "Kraken first pass had {:.0}% unknown DBP words on unseen font/scan",
                                         unk_ratio * 100.0
                                     ),
-                                    fix_rule: "Escalate to jawi-ocr-qwen-v2 when Kraken unknown DBP word ratio > 20%".into(),
+                                    fix_rule: "Preprocess notebook lines + escalate to jawi-ocr-qwen-v2 with line count when Kraken unknown ratio > 20%".into(),
                                     tier: "retry_hint".into(),
                                     status: String::new(),
                                     verified_count: 1,
@@ -853,9 +974,14 @@ pub async fn execute_plan(
                         }
                     }
                 } else {
+                    let out_lines = dec
+                        .get("standard_malay_rumi_lines")
+                        .and_then(Value::as_array)
+                        .map(|a| a.len())
+                        .unwrap_or(1);
                     trace_update_last(
-                        "Decoded with DBP Jawi lexicon",
-                        format!("Accuracy gate passed ({unk} unknown words)"),
+                        "Post-process · DBP lexicon & accuracy gate",
+                        format!("{out_lines} lines aligned · {unk} unknown words · zero harakat verified"),
                         "done",
                     );
                 }

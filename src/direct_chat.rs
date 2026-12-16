@@ -11,7 +11,7 @@
 use crate::mcp_sse::dispatch_tool;
 use crate::service::ArkibService;
 use axum::extract::State;
-use axum::http::StatusCode;
+use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -41,8 +41,19 @@ pub fn direct_chat_router(service: Arc<ArkibService>) -> Router {
         .with_state(service)
 }
 
-async fn live_trace_handler() -> Json<Value> {
-    Json(serde_json::to_value(crate::orchestrator::get_live_trace()).unwrap_or_else(|_| json!({})))
+async fn live_trace_handler() -> Response {
+    let payload = serde_json::to_value(crate::orchestrator::get_live_trace())
+        .unwrap_or_else(|_| json!({}));
+    let mut resp = Json(payload).into_response();
+    resp.headers_mut().insert(
+        header::ACCESS_CONTROL_ALLOW_ORIGIN,
+        HeaderValue::from_static("*"),
+    );
+    resp.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("no-store"),
+    );
+    resp
 }
 
 async fn list_models_handler() -> Json<Value> {
@@ -379,18 +390,39 @@ async fn run_direct_pipeline(
         }
         "arkib-jawi-htr" => {
             if !img_arg.is_empty() {
+                crate::orchestrator::trace_push(
+                    "Preprocess · Image cleanup & upscale",
+                    "Removing background notebook lines & sharpening Jawi strokes",
+                    "route",
+                );
+                let (ocr_img, pre_desc) = crate::orchestrator::preprocess_jawi_image_for_ocr(&img_arg);
+                crate::orchestrator::trace_update_last(
+                    "Preprocess · Image cleanup & upscale",
+                    pre_desc,
+                    "done",
+                );
+
                 // 1. Try fast local Kraken 7.3 (~0.3s) first
                 crate::orchestrator::trace_push(
                     "Running Jawi HTR (Kraken 7.3)",
-                    "Reading Jawi lines with fine-tuned jawi_arkib_best.safetensors",
+                    "Segmenting lines & reading with jawi_arkib_best.safetensors",
                     "tool",
                 );
-                let mut best_jawi = call_local_kraken_direct(&img_arg).await.unwrap_or_default();
+                let (mut best_jawi, expected_lines) = crate::orchestrator::call_kraken_fast(&ocr_img)
+                    .await
+                    .unwrap_or_else(|| (String::new(), 0));
+                if expected_lines > 0 {
+                    crate::orchestrator::trace_update_last(
+                        "Running Jawi HTR (Kraken 7.3)",
+                        format!("Segmented {expected_lines} visual lines via jawi_arkib_best.safetensors"),
+                        "done",
+                    );
+                }
                 let mut needs_qwen_escalation = best_jawi.trim().is_empty();
 
                 if !needs_qwen_escalation {
                     crate::orchestrator::trace_push(
-                        "Checking DBP accuracy gate",
+                        "Post-process · DBP accuracy gate",
                         "Validating Kraken output against DBP Jawi lexicon",
                         "tool",
                     );
@@ -405,23 +437,27 @@ async fn run_direct_pipeline(
                     if ratio > 0.20 {
                         needs_qwen_escalation = true;
                         crate::orchestrator::trace_push(
-                            "Escalating via accuracy gate",
-                            format!("Kraken had {:.0}% unknown DBP words (>20%) — running jawi-ocr-qwen-v2", ratio * 100.0),
+                            "Accuracy gate → jawi-ocr-qwen-v2",
+                            format!(
+                                "Kraken had {:.0}% unknown DBP words (>20%) · transcribing {} cleaned lines",
+                                ratio * 100.0,
+                                expected_lines.max(1)
+                            ),
                             "adapt",
                         );
                     }
                 }
 
                 if needs_qwen_escalation
-                    && let Some(qwen_jawi) = call_local_jawi_qwen_direct(&img_arg).await
+                    && let Some(qwen_jawi) = crate::orchestrator::call_jawi_qwen_guarded(&ocr_img, expected_lines).await
                 {
                     best_jawi = qwen_jawi;
                 }
 
                 if !best_jawi.trim().is_empty() {
                     crate::orchestrator::trace_push(
-                        "Transliterating via DBP lexicon",
-                        "Formatting Jawi → Rumi (DBP) table & zero-harakat output",
+                        "Post-process · DBP lexicon & line alignment",
+                        "Stripping Arabic harakat, aligning rows & formatting Rumi (DBP) table",
                         "tool",
                     );
                     return decode_multiline_jawi_table(service, &best_jawi).await;
@@ -436,7 +472,7 @@ async fn run_direct_pipeline(
                 let ocr = call_tool(
                     service,
                     "arkib_ocr_document",
-                    json!({ "file_path": img_arg, "script_hint": "jawi" }),
+                    json!({ "file_path": ocr_img, "script_hint": "jawi" }),
                 )
                 .await;
                 format_jawi_response(&ocr, None)
