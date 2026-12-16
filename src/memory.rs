@@ -442,6 +442,53 @@ pub fn load_jawi_corrections_map(base: &Path) -> std::collections::HashMap<Strin
     map
 }
 
+fn norm_jawi_lookup_key(s: &str) -> String {
+    crate::jawi::strip_arabic_harakat(s)
+        .chars()
+        .map(|ch| match ch {
+            'ک' | 'ڪ' => 'ك',
+            'ی' | 'ے' => 'ي',
+            'گ' | 'ڬ' | 'ݣ' => 'ݢ',
+            'ڨ' | 'ڦ' => 'ڤ',
+            'ھ' | 'ۀ' => 'ه',
+            'أ' | 'إ' | 'آ' | 'ٱ' => 'ا',
+            other => other,
+        })
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
+
+/// Look up a human-confirmed `(jawi, rumi)` pair from `data/memory/jawi_corrections.jsonl`
+/// matching either `raw_ocr` or `corrected_jawi` (normalized for `ک`/`ك`, `ي`/`ی`, etc.).
+pub fn lookup_learned_jawi_rumi(base: &Path, norm_key: &str) -> Option<(String, String)> {
+    let target = norm_jawi_lookup_key(norm_key);
+    if target.is_empty() {
+        return None;
+    }
+    let Ok(raw) = fs::read_to_string(jawi_corrections_path(base)) else {
+        return None;
+    };
+    let mut hit: Option<(String, String)> = None;
+    for ln in raw.lines() {
+        if let Ok(rec) = serde_json::from_str::<JawiCorrectionRecord>(ln)
+            && !rec.corrected_rumi.is_empty()
+        {
+            let k_raw = norm_jawi_lookup_key(&rec.raw_ocr);
+            let k_cor = norm_jawi_lookup_key(&rec.corrected_jawi);
+            if k_raw == target || (!k_cor.is_empty() && k_cor == target) {
+                let disp_jawi = if rec.corrected_jawi.is_empty() {
+                    rec.raw_ocr
+                } else {
+                    rec.corrected_jawi
+                };
+                hit = Some((disp_jawi, rec.corrected_rumi));
+            }
+        }
+    }
+    hit
+}
+
 /// Apply human-confirmed Jawi OCR repair / word-split rules to raw OCR text line-by-line
 /// BEFORE DBP decoding (e.g. splitting `کموراهاتيمو` -> `کموراه هاتيمو`).
 pub fn apply_jawi_corrections_to_raw(base: &Path, raw_text: &str) -> (String, usize) {

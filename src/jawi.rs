@@ -1402,6 +1402,17 @@ fn decode_line_with_stats(line: &str) -> LineDecodeStats {
                 old_jawi_hits += 1;
             }
 
+            // 0. Human-confirmed live correction memory (`data/memory/jawi_corrections.jsonl`)
+            // Takes effect immediately in new chats without recompiling (and reverts immediately on `Batal`).
+            if let Some((j_word, r_word)) =
+                crate::memory::lookup_learned_jawi_rumi(std::path::Path::new("data"), &norm_key)
+            {
+                matched_jawi_tokens += 1;
+                jawi_out.push(format!("{prefix}{j_word}{suffix}"));
+                rumi_out.push(format!("{rumi_prefix}{r_word}{rumi_suffix}"));
+                continue;
+            }
+
             // 1. Zero-copy FST exact dictionary match (NFKC + Presentation Forms + `پ`→`ڽ`/`ڤ` + `ة`↔`ت`)
             if let Some((j_word, r_word)) = lookup_jawi_exact(&norm_key, lex) {
                 matched_jawi_tokens += 1;
