@@ -11698,6 +11698,108 @@
         }
       }
 
+      // Build collapsible Unified Diff dropdown right under Semakan Perkataan
+      var origJawiText = '';
+      var origRumiTokens = []; // snapshot of Rumi text with slot markers
+      if (mdContainer) {
+        var jLinesArr = [];
+        var rLinesArr = [];
+        var allTbls0 = mdContainer.querySelectorAll('table');
+        for (var t0 = 0; t0 < allTbls0.length; t0++) {
+          if (allTbls0[t0] === tbl) continue;
+          var trs0 = allTbls0[t0].querySelectorAll('tbody tr');
+          for (var r0 = 0; r0 < trs0.length; r0++) {
+            var c0 = trs0[r0].querySelectorAll('td');
+            if (c0.length >= 2) {
+              jLinesArr.push((c0[0].textContent || '').trim());
+              rLinesArr.push(c0[1].innerHTML);
+            }
+          }
+        }
+        origJawiText = jLinesArr.join('\n');
+        origRumiTokens = rLinesArr;
+      }
+
+      var appliedEdits = {}; // rowIdx -> { rawOcr, newJawi, oldGuess, newRumi }
+      var udiffDetails = document.createElement('details');
+      udiffDetails.className = 'arkib-udiff-dropdown';
+      udiffDetails.innerHTML =
+        '<summary class="arkib-udiff-summary">' +
+          '<span class="arkib-udiff-left">' +
+            '<svg class="arkib-udiff-chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"></polyline></svg>' +
+            '<span>Unified Diff</span>' +
+          '</span>' +
+          '<span class="arkib-udiff-count" data-udiff-count="1">0 perubahan</span>' +
+        '</summary>' +
+        '<div class="arkib-udiff-body">' +
+          '<div class="arkib-udiff-card">' +
+            '<div class="arkib-udiff-card-title">Unified Diff · Jawi (RTL)</div>' +
+            '<div class="arkib-udiff-jawi" dir="rtl" data-udiff-jawi="1"></div>' +
+          '</div>' +
+          '<div class="arkib-udiff-card">' +
+            '<div class="arkib-udiff-card-title">Unified Diff · Rumi</div>' +
+            '<div class="arkib-udiff-rumi" data-udiff-rumi="1"></div>' +
+          '</div>' +
+        '</div>';
+
+      function escUdiff(s) {
+        return String(s || '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;');
+      }
+
+      function refreshUnifiedDiff() {
+        var countEl = udiffDetails.querySelector('[data-udiff-count="1"]');
+        var jawiBox = udiffDetails.querySelector('[data-udiff-jawi="1"]');
+        var rumiBox = udiffDetails.querySelector('[data-udiff-rumi="1"]');
+        var keys = Object.keys(appliedEdits);
+        if (countEl) {
+          countEl.textContent = keys.length + ' perubahan';
+          countEl.classList.toggle('has-changes', keys.length > 0);
+        }
+        // 1. Render Jawi RTL Unified Diff
+        if (jawiBox) {
+          var jHtml = escUdiff(origJawiText).replace(/\n/g, '<br>');
+          for (var ki = 0; ki < keys.length; ki++) {
+            var ed = appliedEdits[keys[ki]];
+            if (ed && ed.rawOcr && ed.newJawi && ed.rawOcr !== ed.newJawi) {
+              var safeRaw = escUdiff(ed.rawOcr);
+              var safeNew = escUdiff(ed.newJawi);
+              var diffSpan =
+                '<span class="arkib-review-slot">' +
+                  '<span class="arkib-unk-badge is-struck">' + safeRaw + '</span>' +
+                  '<span class="arkib-verified-badge">' + safeNew + '</span>' +
+                '</span>';
+              jHtml = jHtml.replace(safeRaw, diffSpan);
+            }
+          }
+          jawiBox.innerHTML = jHtml || '<span style="opacity:0.6">—</span>';
+        }
+        // 2. Render Rumi Unified Diff directly from live table Rumi cells (already has red/strikethrough/green badges!)
+        if (rumiBox && mdContainer) {
+          var liveRumiLines = [];
+          var tList = mdContainer.querySelectorAll('table');
+          for (var ti = 0; ti < tList.length; ti++) {
+            if (tList[ti] === tbl) continue;
+            var mTrs = tList[ti].querySelectorAll('tbody tr');
+            for (var mi = 0; mi < mTrs.length; mi++) {
+              var mC = mTrs[mi].querySelectorAll('td');
+              if (mC.length >= 2) liveRumiLines.push(mC[1].innerHTML);
+            }
+          }
+          rumiBox.innerHTML = liveRumiLines.length
+            ? liveRumiLines.join('<br>')
+            : (origRumiTokens.join('<br>') || '<span style="opacity:0.6">—</span>');
+        }
+      }
+
+      if (tbl.parentNode) {
+        if (tbl.nextSibling) tbl.parentNode.insertBefore(udiffDetails, tbl.nextSibling);
+        else tbl.parentNode.appendChild(udiffDetails);
+      }
+      refreshUnifiedDiff();
+
       for (var r = 0; r < rows.length; r++) {
         (function (row, rowIdx) {
           var tds = row.querySelectorAll('td');
@@ -11810,6 +11912,13 @@
             if (newRumi) {
               setSlotVerified(newRumi);
             }
+            appliedEdits[String(rowIdx)] = {
+              rawOcr: rawOcr,
+              newJawi: newJawi || rawOcr,
+              oldGuess: initRumi || rawOcr,
+              newRumi: newRumi
+            };
+            refreshUnifiedDiff();
 
             applyBtn.textContent = '✓ Diguna';
             applyBtn.style.background = '#16a34a';
@@ -11840,6 +11949,8 @@
             updateJawiCell(appliedPrevJawi, rawOcr);
             appliedPrevJawi = rawOcr;
             setSlotVerified('');
+            delete appliedEdits[String(rowIdx)];
+            refreshUnifiedDiff();
             applyBtn.textContent = 'Guna';
             applyBtn.style.background = '#2563eb';
             applyBtn.style.borderColor = 'rgba(59,130,246,0.45)';
