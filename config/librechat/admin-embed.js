@@ -11688,8 +11688,56 @@
             'background:#2563eb;color:#ffffff;font-size:12px;font-weight:600;cursor:pointer;' +
             'transition:opacity 0.15s ease,background 0.15s ease;';
 
+          var undoBtn = document.createElement('button');
+          undoBtn.type = 'button';
+          undoBtn.textContent = 'Batal';
+          undoBtn.title = 'Batalkan perubahan dan padam daripada memori';
+          undoBtn.style.cssText =
+            'display:none;margin-left:6px;padding:5px 10px;border-radius:7px;' +
+            'border:1px solid rgba(148,163,184,0.32);background:transparent;' +
+            'color:inherit;font-size:12px;font-weight:500;cursor:pointer;';
+
           var appliedPrevJawi = rawOcr;
           var appliedPrevRumi = '[Unknown word - needs human]';
+
+          function replaceInMainOutput(fromJawi, toJawi, fromRumi, toRumi) {
+            if (!mdContainer) return;
+            var allTables = mdContainer.querySelectorAll('table');
+            for (var ti = 0; ti < allTables.length; ti++) {
+              var mainTbl = allTables[ti];
+              if (mainTbl === tbl) continue;
+              var mRows = mainTbl.querySelectorAll('tbody tr');
+              for (var mi = 0; mi < mRows.length; mi++) {
+                var mTds = mRows[mi].querySelectorAll('td');
+                if (mTds.length < 2) continue;
+                var jCell = mTds[0];
+                var rCell = mTds[1];
+                if (jCell.textContent && jCell.textContent.indexOf(fromJawi) !== -1) {
+                  if (toJawi) {
+                    jCell.textContent = jCell.textContent.replace(fromJawi, toJawi);
+                  }
+                  if (toRumi && rCell.textContent && rCell.textContent.indexOf(fromRumi) !== -1) {
+                    rCell.textContent = rCell.textContent.replace(fromRumi, toRumi);
+                  }
+                }
+              }
+            }
+            if (toRumi) {
+              var bqs = mdContainer.querySelectorAll('blockquote');
+              for (var bi = 0; bi < bqs.length; bi++) {
+                if (bqs[bi].textContent && bqs[bi].textContent.indexOf(fromRumi) !== -1) {
+                  var walker = document.createTreeWalker(bqs[bi], NodeFilter.SHOW_TEXT);
+                  var n;
+                  while ((n = walker.nextNode())) {
+                    if (n.nodeValue && n.nodeValue.indexOf(fromRumi) !== -1) {
+                      n.nodeValue = n.nodeValue.replace(fromRumi, toRumi);
+                      break;
+                    }
+                  }
+                }
+              }
+            }
+          }
 
           function applyChange() {
             var newJawi = (jawiInp.value || '').trim();
@@ -11698,53 +11746,16 @@
               rumiInp.focus();
               return;
             }
-            if (mdContainer) {
-              // Update main | Teks Jawi | Rumi | table above
-              var allTables = mdContainer.querySelectorAll('table');
-              for (var ti = 0; ti < allTables.length; ti++) {
-                var mainTbl = allTables[ti];
-                if (mainTbl === tbl) continue;
-                var mRows = mainTbl.querySelectorAll('tbody tr');
-                for (var mi = 0; mi < mRows.length; mi++) {
-                  var mTds = mRows[mi].querySelectorAll('td');
-                  if (mTds.length < 2) continue;
-                  var jCell = mTds[0];
-                  var rCell = mTds[1];
-                  if (jCell.textContent && jCell.textContent.indexOf(appliedPrevJawi) !== -1) {
-                    if (newJawi) {
-                      jCell.textContent = jCell.textContent.replace(appliedPrevJawi, newJawi);
-                      appliedPrevJawi = newJawi;
-                    }
-                    if (newRumi && rCell.textContent && rCell.textContent.indexOf(appliedPrevRumi) !== -1) {
-                      rCell.textContent = rCell.textContent.replace(appliedPrevRumi, newRumi);
-                    }
-                  }
-                }
-              }
-              // Update Bacaan Rumi blockquote(s)
-              if (newRumi) {
-                var bqs = mdContainer.querySelectorAll('blockquote');
-                for (var bi = 0; bi < bqs.length; bi++) {
-                  if (bqs[bi].textContent && bqs[bi].textContent.indexOf(appliedPrevRumi) !== -1) {
-                    var walker = document.createTreeWalker(bqs[bi], NodeFilter.SHOW_TEXT);
-                    var n;
-                    while ((n = walker.nextNode())) {
-                      if (n.nodeValue && n.nodeValue.indexOf(appliedPrevRumi) !== -1) {
-                        n.nodeValue = n.nodeValue.replace(appliedPrevRumi, newRumi);
-                        break;
-                      }
-                    }
-                  }
-                }
-                appliedPrevRumi = newRumi;
-              }
-            }
+            replaceInMainOutput(appliedPrevJawi, newJawi || appliedPrevJawi, appliedPrevRumi, newRumi || appliedPrevRumi);
+            if (newJawi) appliedPrevJawi = newJawi;
+            if (newRumi) appliedPrevRumi = newRumi;
+
             applyBtn.textContent = '✓ Diguna';
             applyBtn.style.background = '#16a34a';
             applyBtn.style.borderColor = 'rgba(22,163,74,0.5)';
+            undoBtn.style.display = 'inline-block';
 
             // Persist human confirmation to ArkibVision's separate OCR-repair/word-split memory
-            // (never pollutes the official DBP dictionary, improves future scans automatically!)
             try {
               var fbUrl = 'http://' + (window.location.hostname || 'localhost') + ':8005/v1/jawi-feedback';
               fetch(fbUrl, {
@@ -11764,11 +11775,32 @@
             } catch (_) {}
           }
 
+          function undoChange() {
+            replaceInMainOutput(appliedPrevJawi, rawOcr, appliedPrevRumi, '[Unknown word - needs human]');
+            appliedPrevJawi = rawOcr;
+            appliedPrevRumi = '[Unknown word - needs human]';
+            applyBtn.textContent = 'Guna';
+            applyBtn.style.background = '#2563eb';
+            applyBtn.style.borderColor = 'rgba(59,130,246,0.45)';
+            applyBtn.title = '';
+            undoBtn.style.display = 'none';
+            try {
+              var fbUrl = 'http://' + (window.location.hostname || 'localhost') + ':8005/v1/jawi-feedback';
+              fetch(fbUrl, {
+                method: 'DELETE',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ raw_ocr: rawOcr })
+              }).catch(function () {});
+            } catch (_) {}
+          }
+
           applyBtn.onclick = applyChange;
+          undoBtn.onclick = undoChange;
           jawiInp.onkeydown = function (e) { if (e.key === 'Enter') { e.preventDefault(); applyChange(); } };
           rumiInp.onkeydown = function (e) { if (e.key === 'Enter') { e.preventDefault(); applyChange(); } };
 
           tdAct.appendChild(applyBtn);
+          tdAct.appendChild(undoBtn);
           row.appendChild(tdAct);
         })(rows[r]);
       }

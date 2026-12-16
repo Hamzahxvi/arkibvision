@@ -14,7 +14,7 @@ use axum::extract::{Path as AxumPath, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, options, post};
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use base64::Engine as _;
 use serde_json::{Value, json};
@@ -40,7 +40,9 @@ pub fn direct_chat_router(service: Arc<ArkibService>) -> Router {
         .route("/v1/word-crop/{filename}", get(word_crop_handler))
         .route(
             "/v1/jawi-feedback",
-            post(jawi_feedback_handler).options(jawi_feedback_options),
+            post(jawi_feedback_handler)
+                .delete(jawi_feedback_delete_handler)
+                .options(jawi_feedback_options),
         )
         .route("/v1/chat/completions", post(chat_completions_handler))
         .with_state(service)
@@ -52,7 +54,7 @@ async fn jawi_feedback_options() -> Response {
         .insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*"));
     resp.headers_mut().insert(
         header::ACCESS_CONTROL_ALLOW_METHODS,
-        HeaderValue::from_static("POST, OPTIONS"),
+        HeaderValue::from_static("POST, DELETE, OPTIONS"),
     );
     resp.headers_mut().insert(
         header::ACCESS_CONTROL_ALLOW_HEADERS,
@@ -83,6 +85,25 @@ async fn jawi_feedback_handler(
                 "total_corrections": total,
                 "record": rec,
             })),
+        )
+            .into_response(),
+        Err(e) => (StatusCode::BAD_REQUEST, Json(json!({ "error": e }))).into_response(),
+    };
+    resp.headers_mut()
+        .insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*"));
+    resp
+}
+
+async fn jawi_feedback_delete_handler(
+    State(service): State<Arc<ArkibService>>,
+    Json(body): Json<Value>,
+) -> Response {
+    let raw_ocr = body.get("raw_ocr").and_then(Value::as_str).unwrap_or("");
+    let base = service.cfg.project_root.join("data");
+    let mut resp = match crate::memory::remove_jawi_correction(&base, raw_ocr) {
+        Ok(total) => (
+            StatusCode::OK,
+            Json(json!({ "status": "reverted", "total_corrections": total })),
         )
             .into_response(),
         Err(e) => (StatusCode::BAD_REQUEST, Json(json!({ "error": e }))).into_response(),

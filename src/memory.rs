@@ -400,6 +400,33 @@ pub fn record_jawi_correction(
     Ok((rec, total))
 }
 
+/// Remove a human-confirmed Jawi correction from `data/memory/jawi_corrections.jsonl` (Undo support).
+pub fn remove_jawi_correction(base: &Path, raw_ocr: &str) -> Result<usize, String> {
+    let target = crate::jawi::strip_arabic_harakat(raw_ocr).trim().to_string();
+    if target.is_empty() {
+        return Err("raw_ocr is required".into());
+    }
+    let path = jawi_corrections_path(base);
+    let Ok(raw) = fs::read_to_string(&path) else {
+        return Ok(0);
+    };
+    let kept: Vec<&str> = raw
+        .lines()
+        .filter(|ln| {
+            serde_json::from_str::<JawiCorrectionRecord>(ln)
+                .map(|r| r.raw_ocr != target)
+                .unwrap_or(true)
+        })
+        .collect();
+    let new_body = if kept.is_empty() {
+        String::new()
+    } else {
+        format!("{}\n", kept.join("\n"))
+    };
+    fs::write(&path, new_body).map_err(|e| e.to_string())?;
+    Ok(load_jawi_corrections_map(base).len())
+}
+
 pub fn load_jawi_corrections_map(base: &Path) -> std::collections::HashMap<String, JawiCorrectionRecord> {
     let mut map = std::collections::HashMap::new();
     let Ok(raw) = fs::read_to_string(jawi_corrections_path(base)) else {
