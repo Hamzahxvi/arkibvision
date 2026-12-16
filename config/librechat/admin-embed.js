@@ -11640,8 +11640,66 @@
 
       var mdContainer = tbl.closest('.markdown.prose.message-content');
       var rows = tbl.querySelectorAll('tbody tr');
+
+      // Collect per-row guess labels first so we can upgrade every `[Unknown word - needs human]`
+      // in both the main table and Bacaan Rumi blockquote into a visible red guess badge!
+      var rowGuesses = [];
+      for (var g = 0; g < rows.length; g++) {
+        var gTds = rows[g].querySelectorAll('td');
+        var gRaw = gTds[0] ? (gTds[0].textContent || '').trim() : '';
+        var gRumi = gTds[2] ? (gTds[2].textContent || '').trim() : '';
+        if (gRumi === '—' || gRumi === '-') gRumi = '';
+        rowGuesses.push({ rawOcr: gRaw, guessLabel: gRumi || gRaw || 'semak' });
+      }
+
+      function upgradeUnknownMarkersInRoot(rootEl) {
+        if (!rootEl) return;
+        var marker = '[Unknown word - needs human]';
+        var slotIdx = 0;
+        var walker = document.createTreeWalker(rootEl, NodeFilter.SHOW_TEXT);
+        var textNodes = [];
+        var tn;
+        while ((tn = walker.nextNode())) {
+          if (tn.nodeValue && tn.nodeValue.indexOf(marker) !== -1) textNodes.push(tn);
+        }
+        for (var ni = 0; ni < textNodes.length; ni++) {
+          var node = textNodes[ni];
+          var parts = node.nodeValue.split(marker);
+          if (parts.length < 2) continue;
+          var frag = document.createDocumentFragment();
+          for (var pi = 0; pi < parts.length; pi++) {
+            if (parts[pi]) frag.appendChild(document.createTextNode(parts[pi]));
+            if (pi < parts.length - 1) {
+              var meta = rowGuesses[slotIdx] || rowGuesses[rowGuesses.length - 1] || { guessLabel: 'semak' };
+              var slot = document.createElement('span');
+              slot.className = 'arkib-review-slot';
+              slot.setAttribute('data-arkib-unk-slot', String(slotIdx));
+              var redBadge = document.createElement('span');
+              redBadge.className = 'arkib-unk-badge';
+              redBadge.textContent = meta.guessLabel;
+              redBadge.title = 'Cadangan belum disahkan — semak di jadual bawah';
+              slot.appendChild(redBadge);
+              frag.appendChild(slot);
+              slotIdx++;
+            }
+          }
+          if (node.parentNode) node.parentNode.replaceChild(frag, node);
+        }
+      }
+
+      if (mdContainer) {
+        var allTbls = mdContainer.querySelectorAll('table');
+        for (var ti0 = 0; ti0 < allTbls.length; ti0++) {
+          if (allTbls[ti0] !== tbl) upgradeUnknownMarkersInRoot(allTbls[ti0]);
+        }
+        var allBqs = mdContainer.querySelectorAll('blockquote');
+        for (var bi0 = 0; bi0 < allBqs.length; bi0++) {
+          upgradeUnknownMarkersInRoot(allBqs[bi0]);
+        }
+      }
+
       for (var r = 0; r < rows.length; r++) {
-        (function (row) {
+        (function (row, rowIdx) {
           var tds = row.querySelectorAll('td');
           if (tds.length < 3) return;
           var rawOcr = (tds[0].textContent || '').trim();
@@ -11698,43 +11756,42 @@
             'color:inherit;font-size:12px;font-weight:500;cursor:pointer;';
 
           var appliedPrevJawi = rawOcr;
-          var appliedPrevRumi = '[Unknown word - needs human]';
 
-          function replaceInMainOutput(fromJawi, toJawi, fromRumi, toRumi) {
-            if (!mdContainer) return;
+          function updateJawiCell(fromJawi, toJawi) {
+            if (!mdContainer || !fromJawi || !toJawi) return;
             var allTables = mdContainer.querySelectorAll('table');
             for (var ti = 0; ti < allTables.length; ti++) {
               var mainTbl = allTables[ti];
               if (mainTbl === tbl) continue;
               var mRows = mainTbl.querySelectorAll('tbody tr');
               for (var mi = 0; mi < mRows.length; mi++) {
-                var mTds = mRows[mi].querySelectorAll('td');
-                if (mTds.length < 2) continue;
-                var jCell = mTds[0];
-                var rCell = mTds[1];
-                if (jCell.textContent && jCell.textContent.indexOf(fromJawi) !== -1) {
-                  if (toJawi) {
-                    jCell.textContent = jCell.textContent.replace(fromJawi, toJawi);
-                  }
-                  if (toRumi && rCell.textContent && rCell.textContent.indexOf(fromRumi) !== -1) {
-                    rCell.textContent = rCell.textContent.replace(fromRumi, toRumi);
-                  }
+                var jCell = mRows[mi].querySelector('td');
+                if (jCell && jCell.textContent && jCell.textContent.indexOf(fromJawi) !== -1) {
+                  jCell.textContent = jCell.textContent.replace(fromJawi, toJawi);
                 }
               }
             }
-            if (toRumi) {
-              var bqs = mdContainer.querySelectorAll('blockquote');
-              for (var bi = 0; bi < bqs.length; bi++) {
-                if (bqs[bi].textContent && bqs[bi].textContent.indexOf(fromRumi) !== -1) {
-                  var walker = document.createTreeWalker(bqs[bi], NodeFilter.SHOW_TEXT);
-                  var n;
-                  while ((n = walker.nextNode())) {
-                    if (n.nodeValue && n.nodeValue.indexOf(fromRumi) !== -1) {
-                      n.nodeValue = n.nodeValue.replace(fromRumi, toRumi);
-                      break;
-                    }
-                  }
+          }
+
+          function setSlotVerified(verifiedText) {
+            if (!mdContainer) return;
+            var slots = mdContainer.querySelectorAll('[data-arkib-unk-slot="' + rowIdx + '"]');
+            for (var si = 0; si < slots.length; si++) {
+              var slot = slots[si];
+              var red = slot.querySelector('.arkib-unk-badge');
+              var existingGreen = slot.querySelector('.arkib-verified-badge');
+              if (verifiedText) {
+                if (red) red.classList.add('is-struck');
+                if (!existingGreen) {
+                  existingGreen = document.createElement('span');
+                  existingGreen.className = 'arkib-verified-badge';
+                  slot.appendChild(existingGreen);
                 }
+                existingGreen.textContent = verifiedText;
+                existingGreen.title = 'Disahkan oleh manusia';
+              } else {
+                if (red) red.classList.remove('is-struck');
+                if (existingGreen) existingGreen.remove();
               }
             }
           }
@@ -11746,9 +11803,13 @@
               rumiInp.focus();
               return;
             }
-            replaceInMainOutput(appliedPrevJawi, newJawi || appliedPrevJawi, appliedPrevRumi, newRumi || appliedPrevRumi);
-            if (newJawi) appliedPrevJawi = newJawi;
-            if (newRumi) appliedPrevRumi = newRumi;
+            if (newJawi) {
+              updateJawiCell(appliedPrevJawi, newJawi);
+              appliedPrevJawi = newJawi;
+            }
+            if (newRumi) {
+              setSlotVerified(newRumi);
+            }
 
             applyBtn.textContent = '✓ Diguna';
             applyBtn.style.background = '#16a34a';
@@ -11776,9 +11837,9 @@
           }
 
           function undoChange() {
-            replaceInMainOutput(appliedPrevJawi, rawOcr, appliedPrevRumi, '[Unknown word - needs human]');
+            updateJawiCell(appliedPrevJawi, rawOcr);
             appliedPrevJawi = rawOcr;
-            appliedPrevRumi = '[Unknown word - needs human]';
+            setSlotVerified('');
             applyBtn.textContent = 'Guna';
             applyBtn.style.background = '#2563eb';
             applyBtn.style.borderColor = 'rgba(59,130,246,0.45)';
@@ -11802,7 +11863,7 @@
           tdAct.appendChild(applyBtn);
           tdAct.appendChild(undoBtn);
           row.appendChild(tdAct);
-        })(rows[r]);
+        })(rows[r], r);
       }
     }
   }
