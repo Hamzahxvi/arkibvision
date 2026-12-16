@@ -347,6 +347,104 @@ pub fn list_skills(base: &Path) -> Vec<SkillDefinition> {
     out
 }
 
+// ─── Human-Confirmed Jawi OCR Correction / Word-Split Memory ──────────────────
+// Stored separately in `data/memory/jawi_corrections.jsonl` so wrongly merged OCR tokens
+// (e.g. `کموراهاتيمو` -> `کموراه هاتيمو` / `kemurah hatimu`) NEVER pollute the official DBP dictionary,
+// while automatically repairing/splitting identical OCR mistakes on future chats!
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct JawiCorrectionRecord {
+    pub timestamp: u64,
+    pub raw_ocr: String,
+    pub corrected_jawi: String,
+    pub corrected_rumi: String,
+    pub is_word_split: bool,
+}
+
+fn jawi_corrections_path(base: &Path) -> PathBuf {
+    memory_dir(base).join("jawi_corrections.jsonl")
+}
+
+pub fn record_jawi_correction(
+    base: &Path,
+    raw_ocr: &str,
+    corrected_jawi: &str,
+    corrected_rumi: &str,
+) -> Result<(JawiCorrectionRecord, usize), String> {
+    let raw = crate::jawi::strip_arabic_harakat(raw_ocr).trim().to_string();
+    let jawi = crate::jawi::strip_arabic_harakat(corrected_jawi).trim().to_string();
+    let rumi = corrected_rumi.trim().to_string();
+    if raw.is_empty() || (jawi.is_empty() && rumi.is_empty()) {
+        return Err("raw_ocr and at least one of corrected_jawi / corrected_rumi are required".into());
+    }
+    let dir = memory_dir(base);
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let is_word_split =
+        jawi.split_whitespace().count() > raw.split_whitespace().count();
+    let rec = JawiCorrectionRecord {
+        timestamp: unix_now(),
+        raw_ocr: raw,
+        corrected_jawi: jawi,
+        corrected_rumi: rumi,
+        is_word_split,
+    };
+    let line = serde_json::to_string(&rec).map_err(|e| e.to_string())?;
+    let path = jawi_corrections_path(base);
+    let mut f = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+        .map_err(|e| e.to_string())?;
+    writeln!(f, "{line}").map_err(|e| e.to_string())?;
+    let total = load_jawi_corrections_map(base).len();
+    Ok((rec, total))
+}
+
+pub fn load_jawi_corrections_map(base: &Path) -> std::collections::HashMap<String, JawiCorrectionRecord> {
+    let mut map = std::collections::HashMap::new();
+    let Ok(raw) = fs::read_to_string(jawi_corrections_path(base)) else {
+        return map;
+    };
+    for ln in raw.lines() {
+        if let Ok(rec) = serde_json::from_str::<JawiCorrectionRecord>(ln)
+            && !rec.raw_ocr.is_empty()
+        {
+            map.insert(rec.raw_ocr.clone(), rec);
+        }
+    }
+    map
+}
+
+/// Apply human-confirmed Jawi OCR repair / word-split rules to raw OCR text line-by-line
+/// BEFORE DBP decoding (e.g. splitting `کموراهاتيمو` -> `کموراه هاتيمو`).
+pub fn apply_jawi_corrections_to_raw(base: &Path, raw_text: &str) -> (String, usize) {
+    let map = load_jawi_corrections_map(base);
+    if map.is_empty() {
+        return (raw_text.to_string(), 0);
+    }
+    let mut applied = 0usize;
+    let out_lines: Vec<String> = raw_text
+        .lines()
+        .map(|ln| {
+            let toks: Vec<String> = ln
+                .split_whitespace()
+                .map(|tok| {
+                    let clean = crate::jawi::strip_arabic_harakat(tok);
+                    if let Some(rec) = map.get(&clean)
+                        && !rec.corrected_jawi.is_empty()
+                    {
+                        applied += 1;
+                        return rec.corrected_jawi.clone();
+                    }
+                    tok.to_string()
+                })
+                .collect();
+            toks.join(" ")
+        })
+        .collect();
+    (out_lines.join("\n"), applied)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

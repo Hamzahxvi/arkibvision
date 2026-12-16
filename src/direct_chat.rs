@@ -14,7 +14,7 @@ use axum::extract::{Path as AxumPath, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{get, options, post};
 use axum::{Json, Router};
 use base64::Engine as _;
 use serde_json::{Value, json};
@@ -38,8 +38,58 @@ pub fn direct_chat_router(service: Arc<ArkibService>) -> Router {
         .route("/v1/models", get(list_models_handler))
         .route("/v1/live-trace", get(live_trace_handler))
         .route("/v1/word-crop/{filename}", get(word_crop_handler))
+        .route(
+            "/v1/jawi-feedback",
+            post(jawi_feedback_handler).options(jawi_feedback_options),
+        )
         .route("/v1/chat/completions", post(chat_completions_handler))
         .with_state(service)
+}
+
+async fn jawi_feedback_options() -> Response {
+    let mut resp = StatusCode::NO_CONTENT.into_response();
+    resp.headers_mut()
+        .insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*"));
+    resp.headers_mut().insert(
+        header::ACCESS_CONTROL_ALLOW_METHODS,
+        HeaderValue::from_static("POST, OPTIONS"),
+    );
+    resp.headers_mut().insert(
+        header::ACCESS_CONTROL_ALLOW_HEADERS,
+        HeaderValue::from_static("Content-Type"),
+    );
+    resp
+}
+
+async fn jawi_feedback_handler(
+    State(service): State<Arc<ArkibService>>,
+    Json(body): Json<Value>,
+) -> Response {
+    let raw_ocr = body.get("raw_ocr").and_then(Value::as_str).unwrap_or("");
+    let corrected_jawi = body.get("corrected_jawi").and_then(Value::as_str).unwrap_or("");
+    let corrected_rumi = body.get("corrected_rumi").and_then(Value::as_str).unwrap_or("");
+    let base = service.cfg.project_root.join("data");
+    let mut resp = match crate::memory::record_jawi_correction(
+        &base,
+        raw_ocr,
+        corrected_jawi,
+        corrected_rumi,
+    ) {
+        Ok((rec, total)) => (
+            StatusCode::OK,
+            Json(json!({
+                "status": "saved",
+                "is_word_split": rec.is_word_split,
+                "total_corrections": total,
+                "record": rec,
+            })),
+        )
+            .into_response(),
+        Err(e) => (StatusCode::BAD_REQUEST, Json(json!({ "error": e }))).into_response(),
+    };
+    resp.headers_mut()
+        .insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*"));
+    resp
 }
 
 async fn word_crop_handler(AxumPath(filename): AxumPath<String>) -> Response {
@@ -402,13 +452,15 @@ async fn decode_multiline_jawi_table(
         .filter(|l| !l.is_empty())
         .collect::<Vec<_>>()
         .join("\n");
+    let base = service.cfg.project_root.join("data");
+    let (repaired_lines, _) = crate::memory::apply_jawi_corrections_to_raw(&base, &normalized_lines);
     let dec = call_tool(
         service,
         "arkib_decode_jawi",
-        json!({ "text": normalized_lines }),
+        json!({ "text": repaired_lines }),
     )
     .await;
-    crate::orchestrator::format_jawi_two_stage(&normalized_lines, &dec)
+    crate::orchestrator::format_jawi_two_stage(&base, &normalized_lines, &dec)
 }
 
 async fn run_direct_pipeline(

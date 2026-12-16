@@ -11742,6 +11742,26 @@
             applyBtn.textContent = '✓ Diguna';
             applyBtn.style.background = '#16a34a';
             applyBtn.style.borderColor = 'rgba(22,163,74,0.5)';
+
+            // Persist human confirmation to ArkibVision's separate OCR-repair/word-split memory
+            // (never pollutes the official DBP dictionary, improves future scans automatically!)
+            try {
+              var fbUrl = 'http://' + (window.location.hostname || 'localhost') + ':8005/v1/jawi-feedback';
+              fetch(fbUrl, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  raw_ocr: rawOcr,
+                  corrected_jawi: newJawi,
+                  corrected_rumi: newRumi
+                })
+              }).then(function (resp) {
+                if (resp && resp.ok) {
+                  applyBtn.textContent = '✓ Disimpan';
+                  applyBtn.title = 'Disimpan ke memori pembaikan OCR untuk semakan akan datang';
+                }
+              }).catch(function () {});
+            } catch (_) {}
           }
 
           applyBtn.onclick = applyChange;

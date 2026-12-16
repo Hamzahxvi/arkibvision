@@ -952,7 +952,7 @@ pub async fn call_jawi_qwen_guarded(image_path: &str, expected_lines: usize) -> 
 
 /// Build a clean 3-column text-only word-by-word human-review confirmation table
 /// whenever any Jawi token is flagged as `[Unknown word - needs human]` (no cropped images).
-pub fn build_human_review_word_table(dec: &Value) -> String {
+pub fn build_human_review_word_table(base: &Path, dec: &Value) -> String {
     let j_lines: Vec<String> = dec
         .get("corrected_jawi_lines")
         .and_then(Value::as_array)
@@ -967,6 +967,7 @@ pub fn build_human_review_word_table(dec: &Value) -> String {
         return String::new();
     }
 
+    let learned = crate::memory::load_jawi_corrections_map(base);
     let mut rows: Vec<String> = Vec::new();
     for (jl, rl) in j_lines.iter().zip(r_lines.iter()) {
         if !rl.contains("[Unknown word") {
@@ -983,9 +984,17 @@ pub fn build_human_review_word_table(dec: &Value) -> String {
             let Some(&raw_jawi) = j_words.get(wi) else {
                 continue;
             };
-            let (guess_jawi, guess_rumi) = crate::jawi::suggest_jawi_candidate(raw_jawi)
-                .map(|(j, r)| (format!("`{j}`"), format!("`{r}`")))
-                .unwrap_or_else(|| ("—".to_string(), "—".to_string()));
+            let clean_key = crate::jawi::strip_arabic_harakat(raw_jawi);
+            let (guess_jawi, guess_rumi) = if let Some(hit) = learned.get(&clean_key) {
+                (
+                    if hit.corrected_jawi.is_empty() { "—".to_string() } else { format!("`{}`", hit.corrected_jawi) },
+                    if hit.corrected_rumi.is_empty() { "—".to_string() } else { format!("`{}`", hit.corrected_rumi) },
+                )
+            } else {
+                crate::jawi::suggest_jawi_candidate(raw_jawi)
+                    .map(|(j, r)| (format!("`{j}`"), format!("`{r}`")))
+                    .unwrap_or_else(|| ("—".to_string(), "—".to_string()))
+            };
 
             rows.push(format!(
                 "| `{}` | {guess_jawi} | {guess_rumi} |",
@@ -1008,7 +1017,7 @@ pub fn build_human_review_word_table(dec: &Value) -> String {
 /// Format Jawi archival output cleanly in 2 stages:
 /// 1. Original untouched OCR/HTR transcription first (preserves Acehnese, Minangkabau, classical Malay, Arabic loanwords, etc.)
 /// 2. Readable Standard Bahasa Melayu version underneath + optional 3-column human review table.
-pub fn format_jawi_two_stage(raw_ocr_jawi: &str, dec: &Value) -> String {
+pub fn format_jawi_two_stage(base: &Path, raw_ocr_jawi: &str, dec: &Value) -> String {
     let mut out = String::new();
     let clean_raw: Vec<&str> = raw_ocr_jawi
         .lines()
@@ -1037,7 +1046,7 @@ pub fn format_jawi_two_stage(raw_ocr_jawi: &str, dec: &Value) -> String {
         out.push_str(rumi.trim());
     }
 
-    let review_tbl = build_human_review_word_table(dec);
+    let review_tbl = build_human_review_word_table(base, dec);
     if !review_tbl.is_empty() {
         out.push_str(&review_tbl);
     }
@@ -1287,11 +1296,12 @@ pub async fn execute_plan(
                     if let Some(qwen_jawi) = call_jawi_qwen_guarded(&ocr_img_2x, expected_lines).await {
                         trace_push(
                             "Post-process · DBP lexicon & line alignment",
-                            "Stripping Arabic harakat, aligning rows & verifying DBP spelling",
+                            "Applying learned word-split fixes, stripping harakat & verifying DBP spelling",
                             "tool",
                         );
+                        let (repaired_qwen, _) = crate::memory::apply_jawi_corrections_to_raw(base, &qwen_jawi);
                         let dec2 =
-                            call_tool(service, "arkib_decode_jawi", json!({ "text": qwen_jawi })).await;
+                            call_tool(service, "arkib_decode_jawi", json!({ "text": repaired_qwen })).await;
                         let rumi2 = dec2
                             .get("rumi")
                             .or_else(|| dec2.get("formatted_markdown_table"))
@@ -1355,7 +1365,7 @@ pub async fn execute_plan(
                 {
                     current_text = rumi_out.trim().to_string();
                 }
-                let md = format_jawi_two_stage(&raw_jawi, &dec);
+                let md = format_jawi_two_stage(base, &raw_jawi, &dec);
                 if let Some(link) = dec.get("canvas_markdown_link").and_then(Value::as_str)
                     && !link.trim().is_empty()
                 {
