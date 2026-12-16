@@ -531,8 +531,12 @@ async fn try_handle_meta_command(
     None
 }
 
-/// Deterministic Jawi image preprocessing (Red-channel blue-line removal + contrast stretch + 2x Lanczos3 upscale).
-/// Returns `(kraken_cleaned_1x_path, qwen_upscaled_2x_path, human_readable_summary)`.
+/// Deterministic Jawi image preprocessing:
+/// - Auto-inverts dark-background / white-text images (median < 128 -> black ink on white paper)
+/// - Red-channel extraction (erases blue/cyan ruled notebook lines on light paper)
+/// - Contrast stretch + white background cleanup (> 185 -> 255)
+/// - Smart scaling: upscales small scans (< 600px) 2x Lanczos3, downscales huge screenshots (> 1000px) to cap CPU latency
+/// Returns `(kraken_cleaned_1x_path, qwen_ready_path, human_readable_summary)`.
 pub fn preprocess_jawi_image_for_ocr(image_path: &str) -> (String, String, String) {
     let Ok(dyn_img) = image::open(image_path) else {
         return (
@@ -552,8 +556,21 @@ pub fn preprocess_jawi_image_for_ocr(image_path: &str) -> (String, String, Strin
     let mut sorted = r_vals.clone();
     sorted.sort_unstable();
     let n = sorted.len().max(1);
+    let median = sorted[n / 2];
+    let is_dark_bg = median < 128;
+
+    // Auto-invert dark-background images so white text on black becomes crisp black ink on white paper
+    if is_dark_bg {
+        for v in r_vals.iter_mut() {
+            *v = 255u8.saturating_sub(*v);
+        }
+        sorted = r_vals.clone();
+        sorted.sort_unstable();
+    }
+
     let lo = sorted[(n * 2) / 100] as f32;
-    let hi = sorted[((n * 98) / 100).min(n - 1)].max(sorted[(n * 2) / 100].saturating_add(1)) as f32;
+    let hi = sorted[((n * 98) / 100).min(n - 1)]
+        .max(sorted[(n * 2) / 100].saturating_add(1)) as f32;
     let span = (hi - lo).max(1.0);
 
     let mut gray = image::GrayImage::new(w, h);
@@ -572,9 +589,18 @@ pub fn preprocess_jawi_image_for_ocr(image_path: &str) -> (String, String, Strin
         image_path.to_string()
     };
 
-    let (out_img, out_w, out_h) = if w < 600 {
+    let (out_img, out_w, out_h) = if w < 600 && h < 600 {
         let nw = w * 2;
         let nh = h * 2;
+        (
+            image::imageops::resize(&gray, nw, nh, image::imageops::FilterType::Lanczos3),
+            nw,
+            nh,
+        )
+    } else if w > 1000 || h > 1000 {
+        let scale = 1000.0 / (w.max(h) as f32);
+        let nw = ((w as f32) * scale).round().max(1.0) as u32;
+        let nh = ((h as f32) * scale).round().max(1.0) as u32;
         (
             image::imageops::resize(&gray, nw, nh, image::imageops::FilterType::Lanczos3),
             nw,
@@ -585,9 +611,14 @@ pub fn preprocess_jawi_image_for_ocr(image_path: &str) -> (String, String, Strin
     };
 
     let out_path = dir.join(format!("preproc_jawi_2x_{ts}.png"));
+    let bg_note = if is_dark_bg {
+        "Auto-inverted dark background + cleaned"
+    } else {
+        "Cleaned background lines"
+    };
     if out_img.save(&out_path).is_ok() {
         let summary = format!(
-            "Cleaned background lines & upscaled {}×{} → {}×{} (Lanczos3)",
+            "{bg_note} · {}×{} → {}×{} (Lanczos3)",
             w, h, out_w, out_h
         );
         (kraken_path, out_path.to_string_lossy().to_string(), summary)
@@ -595,7 +626,7 @@ pub fn preprocess_jawi_image_for_ocr(image_path: &str) -> (String, String, Strin
         (
             kraken_path.clone(),
             kraken_path,
-            format!("Analyzed {}×{} image", w, h),
+            format!("{bg_note} ({}×{})", w, h),
         )
     }
 }
