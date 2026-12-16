@@ -10,7 +10,7 @@
 
 use crate::mcp_sse::dispatch_tool;
 use crate::service::ArkibService;
-use axum::extract::State;
+use axum::extract::{Path as AxumPath, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
@@ -37,8 +37,41 @@ pub fn direct_chat_router(service: Arc<ArkibService>) -> Router {
     Router::new()
         .route("/v1/models", get(list_models_handler))
         .route("/v1/live-trace", get(live_trace_handler))
+        .route("/v1/word-crop/{filename}", get(word_crop_handler))
         .route("/v1/chat/completions", post(chat_completions_handler))
         .with_state(service)
+}
+
+async fn word_crop_handler(AxumPath(filename): AxumPath<String>) -> Response {
+    let valid = !filename.is_empty()
+        && filename.ends_with(".png")
+        && !filename.contains("..")
+        && !filename.contains('/')
+        && !filename.contains('\\')
+        && filename
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.');
+    if !valid {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+    let path = PathBuf::from("data").join("temp_chat_uploads").join(&filename);
+    match std::fs::read(&path) {
+        Ok(bytes) => {
+            let mut resp = (StatusCode::OK, bytes).into_response();
+            resp.headers_mut()
+                .insert(header::CONTENT_TYPE, HeaderValue::from_static("image/png"));
+            resp.headers_mut().insert(
+                header::ACCESS_CONTROL_ALLOW_ORIGIN,
+                HeaderValue::from_static("*"),
+            );
+            resp.headers_mut().insert(
+                header::CACHE_CONTROL,
+                HeaderValue::from_static("public, max-age=3600"),
+            );
+            resp
+        }
+        Err(_) => StatusCode::NOT_FOUND.into_response(),
+    }
 }
 
 async fn live_trace_handler() -> Response {
@@ -358,7 +391,11 @@ fn unknown_word_ratio(dec: &Value) -> f64 {
     (unk as f64) / (total_words as f64)
 }
 
-async fn decode_multiline_jawi_table(service: &Arc<ArkibService>, raw_jawi: &str) -> String {
+async fn decode_multiline_jawi_table(
+    service: &Arc<ArkibService>,
+    raw_jawi: &str,
+    cleaned_1x_path: &str,
+) -> String {
     let normalized_lines: String = raw_jawi
         .lines()
         .map(|l| l.trim())
@@ -371,7 +408,16 @@ async fn decode_multiline_jawi_table(service: &Arc<ArkibService>, raw_jawi: &str
         json!({ "text": normalized_lines }),
     )
     .await;
-    format_jawi_response(&dec, Some(&dec))
+    let mut out = format_jawi_response(&dec, Some(&dec));
+    let review_tbl = crate::orchestrator::build_human_review_word_table(cleaned_1x_path, &dec);
+    if !review_tbl.is_empty() {
+        if let Some(pos) = out.rfind("[Open in ") {
+            out.insert_str(pos, &format!("{}\n\n", review_tbl.trim_start()));
+        } else {
+            out.push_str(&review_tbl);
+        }
+    }
+    out
 }
 
 async fn run_direct_pipeline(
@@ -460,7 +506,7 @@ async fn run_direct_pipeline(
                         "Stripping Arabic harakat, aligning rows & formatting Rumi (DBP) table",
                         "tool",
                     );
-                    return decode_multiline_jawi_table(service, &best_jawi).await;
+                    return decode_multiline_jawi_table(service, &best_jawi, &ocr_img_1x).await;
                 }
 
                 // Final fallback to full OCR pipeline
@@ -482,7 +528,7 @@ async fn run_direct_pipeline(
                     "Decoding via Malaysian DBP Jawi lexicon (zero harakat)",
                     "tool",
                 );
-                decode_multiline_jawi_table(service, user_text).await
+                decode_multiline_jawi_table(service, user_text, "").await
             } else {
                 "Sila muat naik gambar tulisan Jawi atau taip teks Jawi untuk dibaca.".to_string()
             }

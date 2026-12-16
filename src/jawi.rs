@@ -958,6 +958,106 @@ fn lookup_jawi_morphological(key: &str, lex: &JawiFstLexicon) -> Option<String> 
     None
 }
 
+/// Deterministic nearest-neighbor DBP Jawi/Rumi candidate suggestor for human-review confirmation rows.
+/// Never auto-replaces the main transcription; strictly returns `(suggested_jawi, suggested_rumi)` for human confirmation.
+pub fn suggest_jawi_candidate(raw_jawi: &str) -> Option<(String, String)> {
+    let cleaned = strip_arabic_harakat(raw_jawi)
+        .trim()
+        .trim_matches(|c: char| !('\u{0600}'..='\u{077F}').contains(&c))
+        .to_string();
+    let q_chars: Vec<char> = cleaned.chars().collect();
+    if q_chars.len() < 2 {
+        return None;
+    }
+    let lex = jawi_fst();
+
+    // 1. Direct root nearest neighbor (edit distance <= 2)
+    let mut best: Option<(usize, String, String)> = None;
+    for &(cand_jawi, cand_rumi) in &lex.values {
+        let c_chars: Vec<char> = cand_jawi.chars().collect();
+        if q_chars.len().abs_diff(c_chars.len()) > 2 {
+            continue;
+        }
+        let d = edit_distance(&q_chars, &c_chars);
+        let max_d = if q_chars.len() <= 3 { 1 } else { 2 };
+        if d <= max_d && best.as_ref().is_none_or(|b| d < b.0) {
+            best = Some((d, cand_jawi.to_string(), cand_rumi.to_lowercase()));
+        }
+    }
+
+    // 2. Prefix / suffix + fuzzy root (handles inflected words like برزرمڤوت -> برتومڤوق, هاتيسو -> هاتيمو, کمبراه -> کموراهن)
+    const PRE: &[(&str, &str)] = &[
+        ("بر", "ber"),
+        ("تر", "ter"),
+        ("ڤر", "per"),
+        ("مڠ", "meng"),
+        ("م", "me"),
+        ("د", "di"),
+        ("ک", "ke"),
+        ("ك", "ke"),
+        ("س", "se"),
+    ];
+    const SUF: &[(&str, &str)] = &[
+        ("مو", "mu"),
+        ("سو", "mu"), // common OCR confusion م <-> س before و
+        ("کو", "ku"),
+        ("كو", "ku"),
+        ("ڽ", "nya"),
+        ("کن", "kan"),
+        ("كن", "kan"),
+        ("ان", "an"),
+        ("له", "lah"),
+    ];
+
+    for &(jp, rp) in PRE {
+        if let Some(rest) = cleaned.strip_prefix(jp) {
+            let r_chars: Vec<char> = rest.chars().collect();
+            if r_chars.len() >= 3 {
+                for &(cand_jawi, cand_rumi) in &lex.values {
+                    let c_chars: Vec<char> = cand_jawi.chars().collect();
+                    if r_chars.len().abs_diff(c_chars.len()) > 2 {
+                        continue;
+                    }
+                    let d = edit_distance(&r_chars, &c_chars);
+                    if d <= 2 && best.as_ref().is_none_or(|b| d < b.0) {
+                        best = Some((
+                            d,
+                            format!("{jp}{cand_jawi}"),
+                            format!("{rp}{}", cand_rumi.to_lowercase()),
+                        ));
+                    }
+                }
+            }
+        }
+    }
+
+    for &(js, rs) in SUF {
+        if let Some(rest) = cleaned.strip_suffix(js) {
+            let r_chars: Vec<char> = rest.chars().collect();
+            if r_chars.len() >= 2 {
+                let canon_js = if js == "سو" { "مو" } else { js };
+                for &(cand_jawi, cand_rumi) in &lex.values {
+                    let c_chars: Vec<char> = cand_jawi.chars().collect();
+                    if r_chars.len().abs_diff(c_chars.len()) > 1 {
+                        continue;
+                    }
+                    let d = edit_distance(&r_chars, &c_chars);
+                    let score = d + usize::from(js == "سو");
+                    if score <= 2 && best.as_ref().is_none_or(|b| score < b.0) {
+                        best = Some((
+                            score,
+                            format!("{cand_jawi}{canon_js}"),
+                            format!("{}{rs}", cand_rumi.to_lowercase()),
+                        ));
+                    }
+                }
+            }
+        }
+    }
+
+    best.map(|(_, j, r)| (j, r))
+}
+
 // ─── Deterministic Hijri-to-Masihi (Kuwaiti / Tabular Islamic Calendar) ──────
 
 /// Converts a Hijri calendar date `(year, month 1..=12, day 1..=30)` to a Gregorian (Masihi)
