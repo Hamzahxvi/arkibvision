@@ -6,7 +6,9 @@
   },
   "variable": [
     { "key": "base_url", "value": "http://localhost:8005" },
-    { "key": "kraken_url", "value": "http://localhost:8011" }
+    { "key": "kraken_url", "value": "http://localhost:8011" },
+    { "key": "librechat_url", "value": "http://localhost:3080" },
+    { "key": "librechat_api_key", "value": "PASTE_YOUR_LIBRECHAT_AGENT_API_KEY_HERE" }
   ],
   "item": [
     {
@@ -353,6 +355,89 @@
               "raw": "{\n  \"username\": \"admin\",\n  \"password\": \"admin123\"\n}"
             },
             "url": "{{base_url}}/admin/api/login"
+          }
+        }
+      ]
+    },
+    {
+      "name": "5. LibreChat Agent Completion API (POST /api/agents/v1/chat/completions)",
+      "item": [
+        {
+          "name": "POST LibreChat Agent — ArkibVision Assistant",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "pm.test('Returns OpenAI-compatible choices array', function () {",
+                  "  var j = pm.response.json();",
+                  "  pm.expect(j.choices).to.be.an('array').that.is.not.empty;",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{librechat_api_key}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"model\": \"agent_arkib_orchestrator\",\n  \"stream\": false,\n  \"messages\": [\n    {\n      \"role\": \"user\",\n      \"content\": \"اين ميجا ساي.\\nميجا ساي برسيه.\"\n    }\n  ]\n}"
+            },
+            "url": "{{librechat_url}}/api/agents/v1/chat/completions"
+          }
+        },
+        {
+          "name": "POST Save Human Jawi Confirmation (Learning Memory)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "pm.test('Saved status returned', function () { pm.expect(pm.response.json().status).to.eql('saved'); });"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"raw_ocr\": \"بيدڠ\",\n  \"corrected_jawi\": \"بيدڠ\",\n  \"corrected_rumi\": \"bidang\"\n}"
+            },
+            "url": "{{base_url}}/v1/jawi-feedback"
+          }
+        },
+        {
+          "name": "DELETE Undo Human Jawi Confirmation",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "pm.test('Reverted status returned', function () { pm.expect(pm.response.json().status).to.eql('reverted'); });"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"raw_ocr\": \"بيدڠ\"\n}"
+            },
+            "url": "{{base_url}}/v1/jawi-feedback"
           }
         }
       ]

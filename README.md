@@ -455,7 +455,10 @@ ArkibVision exposes a standalone HTTP REST & OpenAI-compatible API on **`http://
 | **`GET`** | `http://localhost:8005/guest/api/categories` | List maintainable document categories (JSON). |
 | **`GET`** | `http://localhost:8005/admin/api/session` | Check current Admin authentication session state. |
 | **`GET`** | `http://localhost:8011/health` | Check local Kraken 7.3 Jawi HTR microservice health. |
-| **`POST`** | `http://localhost:8005/v1/chat/completions` | Run Jawi HTR, Document OCR, Malay Translator, Image Restoration, Face Biometrics, Media Forensics, or Multi-Agent Orchestrator. |
+| **`POST`** | `http://localhost:8005/v1/chat/completions` | Run Jawi HTR, Document OCR, Malay Translator, Image Restoration, Face Biometrics, Media Forensics, or Multi-Agent Orchestrator directly. |
+| **`POST`** | `http://localhost:3080/api/agents/v1/chat/completions` | Call any of the 8 LibreChat-managed ArkibVision Agents via Bearer Agent API Key (`Authorization: Bearer <key>`). |
+| **`POST`** | `http://localhost:8005/v1/jawi-feedback` | Save a human-confirmed Jawi/Rumi correction or word-split rule to live memory (`data/memory/jawi_corrections.jsonl`). |
+| **`DELETE`** | `http://localhost:8005/v1/jawi-feedback` | Undo/remove a previously saved Jawi correction (`{"raw_ocr":"..."}`). |
 | **`POST`** | `http://localhost:8005/admin/api/login` | Authenticate an Admin session (`{"username":"admin","password":"..."}`). |
 | **`POST`** | `http://localhost:8011/htr` | Send a base64 Jawi image directly to Kraken 7.3 (`{"image_base64":"...","bidi_reordering":"R"}`). |
 
