@@ -11598,6 +11598,146 @@
     }
   }
 
+  function enhanceHumanReviewWordTables() {
+    var tables = document.querySelectorAll('.agent-turn .markdown.prose.message-content table');
+    for (var i = 0; i < tables.length; i++) {
+      var tbl = tables[i];
+      if (tbl.getAttribute('data-arkib-review-enhanced') === '1') continue;
+      if (tbl.closest('#rf-admin-stage') || tbl.closest('#ac-drawer')) continue;
+      var ths = tbl.querySelectorAll('thead th');
+      if (ths.length < 3) continue;
+      var h0 = (ths[0].textContent || '').trim();
+      var h1 = (ths[1].textContent || '').trim();
+      var h2 = (ths[2].textContent || '').trim();
+      if (!/Bacaan OCR/i.test(h0) || !/Cadangan Jawi/i.test(h1) || !/Cadangan Rumi/i.test(h2)) continue;
+
+      tbl.setAttribute('data-arkib-review-enhanced', '1');
+
+      // Add 4th header column: Tindakan
+      var headRow = tbl.querySelector('thead tr');
+      if (headRow && headRow.children.length === 3) {
+        var thAct = document.createElement('th');
+        thAct.textContent = 'Tindakan';
+        thAct.style.cssText = 'text-align:right;white-space:nowrap';
+        headRow.appendChild(thAct);
+      }
+
+      var mdContainer = tbl.closest('.markdown.prose.message-content');
+      var rows = tbl.querySelectorAll('tbody tr');
+      for (var r = 0; r < rows.length; r++) {
+        (function (row) {
+          var tds = row.querySelectorAll('td');
+          if (tds.length < 3) return;
+          var rawOcr = (tds[0].textContent || '').trim();
+          var initJawi = (tds[1].textContent || '').trim();
+          var initRumi = (tds[2].textContent || '').trim();
+          if (initJawi === '—' || initJawi === '-') initJawi = '';
+          if (initRumi === '—' || initRumi === '-') initRumi = '';
+
+          var inpStyle =
+            'width:100%;min-width:120px;padding:6px 10px;border-radius:7px;' +
+            'border:1px solid rgba(148,163,184,0.28);background:rgba(128,128,128,0.08);' +
+            'color:inherit;font-size:13px;outline:none;transition:border-color 0.15s ease;';
+
+          var jawiInp = document.createElement('input');
+          jawiInp.type = 'text';
+          jawiInp.dir = 'rtl';
+          jawiInp.value = initJawi;
+          jawiInp.placeholder = 'Taip Jawi...';
+          jawiInp.style.cssText = inpStyle + 'font-family:inherit;text-align:right;';
+          jawiInp.onfocus = function () { jawiInp.style.borderColor = '#3b82f6'; };
+          jawiInp.onblur = function () { jawiInp.style.borderColor = 'rgba(148,163,184,0.28)'; };
+
+          var rumiInp = document.createElement('input');
+          rumiInp.type = 'text';
+          rumiInp.value = initRumi;
+          rumiInp.placeholder = 'Taip Rumi...';
+          rumiInp.style.cssText = inpStyle;
+          rumiInp.onfocus = function () { rumiInp.style.borderColor = '#3b82f6'; };
+          rumiInp.onblur = function () { rumiInp.style.borderColor = 'rgba(148,163,184,0.28)'; };
+
+          tds[1].innerHTML = '';
+          tds[1].appendChild(jawiInp);
+          tds[2].innerHTML = '';
+          tds[2].appendChild(rumiInp);
+
+          var tdAct = document.createElement('td');
+          tdAct.style.cssText = 'text-align:right;white-space:nowrap;';
+          var applyBtn = document.createElement('button');
+          applyBtn.type = 'button';
+          applyBtn.textContent = 'Guna';
+          applyBtn.style.cssText =
+            'padding:5px 12px;border-radius:7px;border:1px solid rgba(59,130,246,0.45);' +
+            'background:#2563eb;color:#ffffff;font-size:12px;font-weight:600;cursor:pointer;' +
+            'transition:opacity 0.15s ease,background 0.15s ease;';
+
+          var appliedPrevJawi = rawOcr;
+          var appliedPrevRumi = '[Unknown word - needs human]';
+
+          function applyChange() {
+            var newJawi = (jawiInp.value || '').trim();
+            var newRumi = (rumiInp.value || '').trim();
+            if (!newJawi && !newRumi) {
+              rumiInp.focus();
+              return;
+            }
+            if (mdContainer) {
+              // Update main | Teks Jawi | Rumi | table above
+              var allTables = mdContainer.querySelectorAll('table');
+              for (var ti = 0; ti < allTables.length; ti++) {
+                var mainTbl = allTables[ti];
+                if (mainTbl === tbl) continue;
+                var mRows = mainTbl.querySelectorAll('tbody tr');
+                for (var mi = 0; mi < mRows.length; mi++) {
+                  var mTds = mRows[mi].querySelectorAll('td');
+                  if (mTds.length < 2) continue;
+                  var jCell = mTds[0];
+                  var rCell = mTds[1];
+                  if (jCell.textContent && jCell.textContent.indexOf(appliedPrevJawi) !== -1) {
+                    if (newJawi) {
+                      jCell.textContent = jCell.textContent.replace(appliedPrevJawi, newJawi);
+                      appliedPrevJawi = newJawi;
+                    }
+                    if (newRumi && rCell.textContent && rCell.textContent.indexOf(appliedPrevRumi) !== -1) {
+                      rCell.textContent = rCell.textContent.replace(appliedPrevRumi, newRumi);
+                    }
+                  }
+                }
+              }
+              // Update Bacaan Rumi blockquote(s)
+              if (newRumi) {
+                var bqs = mdContainer.querySelectorAll('blockquote');
+                for (var bi = 0; bi < bqs.length; bi++) {
+                  if (bqs[bi].textContent && bqs[bi].textContent.indexOf(appliedPrevRumi) !== -1) {
+                    var walker = document.createTreeWalker(bqs[bi], NodeFilter.SHOW_TEXT);
+                    var n;
+                    while ((n = walker.nextNode())) {
+                      if (n.nodeValue && n.nodeValue.indexOf(appliedPrevRumi) !== -1) {
+                        n.nodeValue = n.nodeValue.replace(appliedPrevRumi, newRumi);
+                        break;
+                      }
+                    }
+                  }
+                }
+                appliedPrevRumi = newRumi;
+              }
+            }
+            applyBtn.textContent = '✓ Diguna';
+            applyBtn.style.background = '#16a34a';
+            applyBtn.style.borderColor = 'rgba(22,163,74,0.5)';
+          }
+
+          applyBtn.onclick = applyChange;
+          jawiInp.onkeydown = function (e) { if (e.key === 'Enter') { e.preventDefault(); applyChange(); } };
+          rumiInp.onkeydown = function (e) { if (e.key === 'Enter') { e.preventDefault(); applyChange(); } };
+
+          tdAct.appendChild(applyBtn);
+          row.appendChild(tdAct);
+        })(rows[r]);
+      }
+    }
+  }
+
   var shRaf = false;
   var shObs = new MutationObserver(function () {
     if (shRaf) return;
@@ -11605,9 +11745,10 @@
     requestAnimationFrame(function () {
       shRaf = false;
       enhanceReplyBoxesWithShadcn();
+      enhanceHumanReviewWordTables();
       mountComposerJawiKeyboard();
     });
   });
   shObs.observe(document.documentElement, { childList: true, subtree: true });
-  setTimeout(function () { enhanceReplyBoxesWithShadcn(); mountComposerJawiKeyboard(); }, 500);
+  setTimeout(function () { enhanceReplyBoxesWithShadcn(); enhanceHumanReviewWordTables(); mountComposerJawiKeyboard(); }, 500);
 })();
