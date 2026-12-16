@@ -11517,7 +11517,23 @@
       if (b) b.setAttribute('aria-pressed', 'false');
     };
 
+    var activeJawiInput = null;
+    document.addEventListener('focusin', function (e) {
+      var t = e.target;
+      if (!t) return;
+      if (
+        (t.getAttribute && t.getAttribute('data-jawi-review-input') === '1') ||
+        t.id === 'prompt-textarea' ||
+        (t.tagName === 'TEXTAREA' && t.closest && t.closest('form'))
+      ) {
+        activeJawiInput = t;
+      }
+    }, true);
+
     function getPromptTa() {
+      if (activeJawiInput && document.body.contains(activeJawiInput)) {
+        return activeJawiInput;
+      }
       return document.querySelector('#prompt-textarea, form textarea[data-testid="text-input"], form textarea');
     }
 
@@ -11642,6 +11658,7 @@
           var jawiInp = document.createElement('input');
           jawiInp.type = 'text';
           jawiInp.dir = 'rtl';
+          jawiInp.setAttribute('data-jawi-review-input', '1');
           jawiInp.value = initJawi;
           jawiInp.placeholder = 'Taip Jawi...';
           jawiInp.style.cssText = inpStyle + 'font-family:inherit;text-align:right;';
