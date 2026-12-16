@@ -139,7 +139,14 @@ const AGENTS = [
     provider: 'Ollama',
     model: 'qwen3-vl:4b-instruct-16k',
     category: 'general',
-    instructions: 'Describe uploaded photos concisely in English or Standard Bahasa Melayu (DBP), and use archival search tools when asked about documents or locations.',
+    instructions: [
+      'You are ArkibVision Scene & Archive Assistant (English & Standard Bahasa Melayu Malaysia DBP ms-MY ONLY).',
+      '- Strictly use official DBP Malay (arkib, pemuliharaan, maklumat, gambar, dokumen, pejabat, borang, muat naik). NEVER use Bahasa Indonesia words (arsip, konservasi, informasi, foto, berkas, kantor, formulir, unggah, bisa, karena, kualitas).',
+      '- For any chat-attached photo, ALWAYS pass `image_path=""` when calling `arkib_analyze_image`.',
+      '- Use `arkib_search_documents` or `arkib_search_locations` when asked about archive records or places.',
+      '- Lead with a direct, concise 1–2 sentence answer. NEVER expose local file paths, raw JSON keys, tool names, or uppercase internal enums.',
+      '- If the user asks for Jawi manuscript reading, face ID, or tamper/AI forensics, note that `ArkibVision Orchestrator` handles those specialized pipelines directly.',
+    ].join('\n'),
     tools: [
       'arkib_analyze_image_mcp_arkib-scene-vision',
       'arkib_search_documents_mcp_arkib-archive-catalog',
@@ -157,12 +164,24 @@ const { connectDb } = require('/app/api/db');
   await connectDb();
   const authorOid = new mongoose.Types.ObjectId(USER_ID);
   let created = 0;
-  let skipped = 0;
+  let updated = 0;
 
   for (const spec of AGENTS) {
     const existing = await db.getAgent({ id: spec.id });
     if (existing) {
-      skipped++;
+      await db.updateAgent(
+        { id: spec.id },
+        {
+          name: spec.name,
+          description: spec.description,
+          instructions: spec.instructions,
+          tools: spec.tools,
+          conversation_starters: spec.conversation_starters,
+        },
+        { updatingUserId: USER_ID }
+      );
+      updated++;
+      console.log('Updated:', spec.id, '->', spec.name);
       continue;
     }
     const agent = await db.createAgent({
@@ -193,7 +212,7 @@ const { connectDb } = require('/app/api/db');
     console.log('Seeded:', agent.id, '->', agent.name);
   }
 
-  console.log(`DONE: created=${created}, skipped=${skipped}`);
+  console.log(`DONE: created=${created}, updated=${updated}`);
   await mongoose.disconnect();
   process.exit(0);
 })().catch((err) => {
