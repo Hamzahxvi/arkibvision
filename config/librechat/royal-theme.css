@@ -7014,3 +7014,26 @@ html:not(.dark) .affect-skeleton-line {
   display: none !important;
   content: none !important;
 }
+
+/* Clean minimal interface: hide decorative LibreChat feather logo, robot circle & Qwen swirl icons */
+main img[src*="logo"],
+main img[src*="feather"],
+header img[src*="logo"],
+[data-testid="landing-icon"],
+[data-testid="convo-icon"],
+.convo-icon,
+.endpoint-icon,
+button[aria-label*="Select a model"] > span:first-child svg,
+button[aria-label*="Select a model"] > svg:first-child,
+button[aria-label*="Select a model"] img,
+[role="dialog"] [role="option"] > div:first-child > svg,
+[role="listbox"] [role="option"] > div:first-child > svg,
+[role="listbox"] [role="option"] img,
+[role="menu"] [role="menuitem"] > span:first-child svg,
+[role="menu"] [role="menuitem"] img,
+main > div > div > div > div > div.relative.inline-flex.h-10.w-10,
+main > div > div > div > div > div.relative.flex.h-10.w-10,
+main .h-10.w-10.rounded-full,
+main .h-12.w-12.rounded-full {
+  display: none !important;
+}
