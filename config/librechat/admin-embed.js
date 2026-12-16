@@ -11721,24 +11721,52 @@
       }
 
       var appliedEdits = {}; // rowIdx -> { rawOcr, newJawi, oldGuess, newRumi }
+
+      // Wrap the Semakan Perkataan table (and its h3 heading) into a collapsible "Daftar Perkataan Baharu" dropdown
+      var regDetails = document.createElement('details');
+      regDetails.className = 'arkib-udiff-dropdown';
+      regDetails.innerHTML =
+        '<summary class="arkib-udiff-summary">' +
+          '<span class="arkib-udiff-left">' +
+            '<svg class="arkib-udiff-chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"></polyline></svg>' +
+            '<span>Daftar Perkataan Baharu</span>' +
+          '</span>' +
+          '<span class="arkib-udiff-count">' + rows.length + ' perkataan</span>' +
+        '</summary>' +
+        '<div class="arkib-udiff-body" data-reg-body="1"></div>';
+
+      // Hide the old standalone <h3>Semakan Perkataan...</h3> heading above the table so there is no duplicate title
+      var prevHeading = tbl.previousElementSibling;
+      if (prevHeading && /^H[1-6]$/.test(prevHeading.tagName) && /Semakan Perkataan/i.test(prevHeading.textContent || '')) {
+        prevHeading.style.display = 'none';
+      }
+      if (tbl.parentNode) {
+        tbl.parentNode.insertBefore(regDetails, tbl);
+        var regBody = regDetails.querySelector('[data-reg-body="1"]');
+        if (regBody) regBody.appendChild(tbl);
+      }
+
       var udiffDetails = document.createElement('details');
       udiffDetails.className = 'arkib-udiff-dropdown';
       udiffDetails.innerHTML =
         '<summary class="arkib-udiff-summary">' +
           '<span class="arkib-udiff-left">' +
             '<svg class="arkib-udiff-chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"></polyline></svg>' +
-            '<span>Unified Diff</span>' +
+            '<span>Semakan Perkataan (Perlu Pengesahan Manusia)</span>' +
           '</span>' +
           '<span class="arkib-udiff-count" data-udiff-count="1">0 perubahan</span>' +
         '</summary>' +
         '<div class="arkib-udiff-body">' +
           '<div class="arkib-udiff-card">' +
-            '<div class="arkib-udiff-card-title">Unified Diff · Jawi (RTL)</div>' +
-            '<div class="arkib-udiff-jawi" dir="rtl" data-udiff-jawi="1"></div>' +
+            '<div class="arkib-udiff-card-title">Jawi</div>' +
+            '<div class="arkib-udiff-jawi" dir="rtl" contenteditable="true" spellcheck="false" data-jawi-review-input="1" data-udiff-jawi="1"></div>' +
           '</div>' +
           '<div class="arkib-udiff-card">' +
-            '<div class="arkib-udiff-card-title">Unified Diff · Rumi</div>' +
-            '<div class="arkib-udiff-rumi" data-udiff-rumi="1"></div>' +
+            '<div class="arkib-udiff-card-title">Rumi</div>' +
+            '<div class="arkib-udiff-rumi" contenteditable="true" spellcheck="false" data-udiff-rumi="1"></div>' +
+          '</div>' +
+          '<div style="display:flex;justify-content:flex-end;gap:8px;margin-top:2px">' +
+            '<button type="button" data-udiff-save="1" style="padding:5px 12px;border-radius:7px;border:1px solid rgba(59,130,246,0.45);background:#2563eb;color:#ffffff;font-size:12px;font-weight:600;cursor:pointer;">Simpan Suntingan</button>' +
           '</div>' +
         '</div>';
 
@@ -11794,9 +11822,47 @@
         }
       }
 
-      if (tbl.parentNode) {
-        if (tbl.nextSibling) tbl.parentNode.insertBefore(udiffDetails, tbl.nextSibling);
-        else tbl.parentNode.appendChild(udiffDetails);
+      if (regDetails.parentNode) {
+        if (regDetails.nextSibling) regDetails.parentNode.insertBefore(udiffDetails, regDetails.nextSibling);
+        else regDetails.parentNode.appendChild(udiffDetails);
+      }
+
+      // Allow direct manual edits inside the Jawi / Rumi boxes to sync back to the main table & Bacaan Rumi
+      var udiffSaveBtn = udiffDetails.querySelector('[data-udiff-save="1"]');
+      if (udiffSaveBtn) {
+        udiffSaveBtn.onclick = function () {
+          var jBox = udiffDetails.querySelector('[data-udiff-jawi="1"]');
+          var rBox = udiffDetails.querySelector('[data-udiff-rumi="1"]');
+          var jLinesEdited = jBox ? (jBox.innerText || '').split(/\r?\n/).map(function (s) { return s.trim(); }).filter(Boolean) : [];
+          var rLinesEdited = rBox ? (rBox.innerText || '').split(/\r?\n/).map(function (s) { return s.trim(); }).filter(Boolean) : [];
+          if (mdContainer) {
+            var tList2 = mdContainer.querySelectorAll('table');
+            for (var t2 = 0; t2 < tList2.length; t2++) {
+              if (tList2[t2] === tbl) continue;
+              var trs2 = tList2[t2].querySelectorAll('tbody tr');
+              for (var r2 = 0; r2 < trs2.length; r2++) {
+                var tds2 = trs2[r2].querySelectorAll('td');
+                if (tds2.length >= 2) {
+                  if (jLinesEdited[r2]) tds2[0].textContent = jLinesEdited[r2];
+                  if (rLinesEdited[r2]) tds2[1].textContent = rLinesEdited[r2];
+                }
+              }
+            }
+            if (rLinesEdited.length) {
+              var bqs2 = mdContainer.querySelectorAll('blockquote');
+              if (bqs2.length) {
+                var targetBq = bqs2[bqs2.length - 1];
+                targetBq.innerHTML = rLinesEdited.map(function (ln) { return '<p>' + escUdiff(ln) + '</p>'; }).join('');
+              }
+            }
+          }
+          udiffSaveBtn.textContent = '✓ Disimpan';
+          udiffSaveBtn.style.background = '#16a34a';
+          setTimeout(function () {
+            udiffSaveBtn.textContent = 'Simpan Suntingan';
+            udiffSaveBtn.style.background = '#2563eb';
+          }, 1800);
+        };
       }
       refreshUnifiedDiff();
 
