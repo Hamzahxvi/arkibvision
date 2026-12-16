@@ -11016,7 +11016,57 @@
     }
   }
 
+  function hideDecorativeModelLogos() {
+    var modelNameRe = /^(ArkibVision Orchestrator|Jawi HTR \(Kraken 7\.3\)|Document OCR \(Printed\)|DBP Malay Translator|Image Restoration & Upscale|Face Biometrics & ID|Media Forensics & Authenticity|Scene & Object Vision|Archive Search & Catalog|All-in-One \(Full ArkibVision\)|Enterprise Vision & Identity|Scene & Archive Assistant)$/;
+    // 1. Hide leading robot/Qwen icons inside Model Picker button, Model Picker dropdown, and Agent dropdown
+    document.querySelectorAll('button, [role="option"], [role="menuitem"], [role="menuitemradio"], [data-radix-collection-item]').forEach(function (item) {
+      if (item.closest('#rf-admin-stage') || item.closest('#ac-drawer') || item.closest('nav')) return;
+      var txt = (item.textContent || '').trim();
+      var hasModelText = false;
+      item.querySelectorAll('span, div, p').forEach(function (n) {
+        if (n.children.length === 0 && modelNameRe.test((n.textContent || '').trim())) hasModelText = true;
+      });
+      if (!hasModelText && !modelNameRe.test(txt)) return;
+      // Hide leading icon (img or first svg/icon-wrapper before text, never the chevron/pin/check on the right)
+      var firstIcon = item.querySelector('img, svg.icon-md, svg.icon-sm, svg.h-5.w-5, svg.h-4.w-4, .icon-md, .icon-sm');
+      if (firstIcon && !firstIcon.closest('button[aria-label*="Pin"]')) {
+        var box = firstIcon.parentElement;
+        if (box && box !== item && box.children.length === 1 && (box.textContent || '').trim() === '') {
+          box.style.display = 'none';
+        } else {
+          firstIcon.style.display = 'none';
+        }
+      }
+      // Also hide any leading direct-child icon div/span containing only an svg or img
+      for (var i = 0; i < Math.min(2, item.children.length); i++) {
+        var ch = item.children[i];
+        if ((ch.textContent || '').trim() === '' && ch.querySelector('svg, img')) {
+          ch.style.display = 'none';
+          break;
+        }
+      }
+    });
+
+    // 2. Hide center landing/welcome feather or robot circle icon above the greeting
+    var mainEl = document.querySelector('main');
+    if (mainEl) {
+      mainEl.querySelectorAll('img[src*="logo"], img[src*="feather"], svg').forEach(function (el) {
+        if (el.closest('form') || el.closest('.agent-turn') || el.closest('button') || el.closest('#rf-admin-stage') || el.closest('#ac-drawer')) return;
+        var r = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+        if (r && r.width >= 24 && r.height >= 24) {
+          var wrap = el.parentElement;
+          if (wrap && wrap !== mainEl && (wrap.textContent || '').trim() === '' && wrap.children.length === 1) {
+            wrap.style.display = 'none';
+          } else {
+            el.style.display = 'none';
+          }
+        }
+      });
+    }
+  }
+
   function enhanceReplyBoxesWithShadcn() {
+    hideDecorativeModelLogos();
     syncAffectThinkingState();
 
     // Hide internal translation debug notes ("Glossary Locks & Filters", "No Indonesian leakage detected")
