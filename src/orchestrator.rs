@@ -24,8 +24,126 @@ use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TraceStep {
+    pub title: String,
+    pub desc: String,
+    pub status: String, // "running" | "done"
+    pub kind: String,   // "route" | "tool" | "adapt" | "memory" | "done"
+    pub ts_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LiveTraceSnapshot {
+    pub run_id: u64,
+    pub active: bool,
+    pub model: String,
+    pub started_at_ms: u64,
+    pub finished_at_ms: Option<u64>,
+    pub steps: Vec<TraceStep>,
+}
+
+static LIVE_TRACE: OnceLock<RwLock<LiveTraceSnapshot>> = OnceLock::new();
+
+fn unix_now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn live_trace_lock() -> &'static RwLock<LiveTraceSnapshot> {
+    LIVE_TRACE.get_or_init(|| {
+        RwLock::new(LiveTraceSnapshot {
+            run_id: 0,
+            active: false,
+            model: String::new(),
+            started_at_ms: 0,
+            finished_at_ms: None,
+            steps: Vec::new(),
+        })
+    })
+}
+
+pub fn trace_start(model: &str) -> u64 {
+    let now = unix_now_ms();
+    if let Ok(mut g) = live_trace_lock().write() {
+        g.run_id = g.run_id.saturating_add(1);
+        g.active = true;
+        g.model = model.to_string();
+        g.started_at_ms = now;
+        g.finished_at_ms = None;
+        g.steps.clear();
+        return g.run_id;
+    }
+    0
+}
+
+pub fn trace_push(title: impl Into<String>, desc: impl Into<String>, kind: &str) {
+    let now = unix_now_ms();
+    if let Ok(mut g) = live_trace_lock().write() {
+        for s in g.steps.iter_mut() {
+            if s.status == "running" {
+                s.status = "done".into();
+            }
+        }
+        g.steps.push(TraceStep {
+            title: title.into(),
+            desc: desc.into(),
+            status: "running".into(),
+            kind: kind.into(),
+            ts_ms: now,
+        });
+    }
+}
+
+pub fn trace_update_last(title: impl Into<String>, desc: impl Into<String>, status: &str) {
+    if let Ok(mut g) = live_trace_lock().write()
+        && let Some(last) = g.steps.last_mut()
+    {
+        let t = title.into();
+        if !t.is_empty() {
+            last.title = t;
+        }
+        last.desc = desc.into();
+        last.status = status.into();
+    }
+}
+
+pub fn trace_finish(summary_desc: impl Into<String>) {
+    let now = unix_now_ms();
+    if let Ok(mut g) = live_trace_lock().write() {
+        for s in g.steps.iter_mut() {
+            s.status = "done".into();
+        }
+        g.steps.push(TraceStep {
+            title: "Generated response".into(),
+            desc: summary_desc.into(),
+            status: "done".into(),
+            kind: "done".into(),
+            ts_ms: now,
+        });
+        g.active = false;
+        g.finished_at_ms = Some(now);
+    }
+}
+
+pub fn get_live_trace() -> LiveTraceSnapshot {
+    live_trace_lock()
+        .read()
+        .map(|g| g.clone())
+        .unwrap_or(LiveTraceSnapshot {
+            run_id: 0,
+            active: false,
+            model: String::new(),
+            started_at_ms: 0,
+            finished_at_ms: None,
+            steps: Vec::new(),
+        })
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AgentMessage {
@@ -543,6 +661,11 @@ pub async fn execute_plan(
     let base_buf = service.cfg.project_root.join("data");
     let base = base_buf.as_path();
     if plan.steps.is_empty() {
+        trace_push(
+            "Reasoning with local model",
+            "Injecting RAG-reranked episodes & reflections into qwen2.5:3b",
+            "route",
+        );
         return call_layer1_reasoning(base, user_text).await;
     }
 
@@ -576,6 +699,11 @@ pub async fn execute_plan(
         match step.agent.as_str() {
             "image_restoration" => {
                 if step.action == "assess_conservation" {
+                    trace_push(
+                        "Assessing document quality",
+                        "Checking blur, aging, illumination & damage signals",
+                        "tool",
+                    );
                     let res = call_tool(
                         service,
                         "arkib_assess_conservation",
@@ -594,6 +722,11 @@ pub async fn execute_plan(
                         .get("mode")
                         .and_then(Value::as_str)
                         .unwrap_or(&step.action);
+                    trace_push(
+                        "Enhancing archival image",
+                        format!("Running Image Restoration ({mode})"),
+                        "tool",
+                    );
                     let res = call_tool(
                         service,
                         "arkib_enhance_image",
@@ -607,6 +740,11 @@ pub async fn execute_plan(
                         current_image = enh_path.to_string();
                         all_artifacts.push(format!("img:{enh_path}"));
                         bus_msg.artifact_refs.push(format!("img:{enh_path}"));
+                        trace_update_last(
+                            "Enhanced archival image",
+                            format!("Mode `{mode}` complete — handing off cleaned image to next agent"),
+                            "done",
+                        );
                     }
                     let mut md = String::new();
                     if let Some(o) = res.get("original_image_url").and_then(Value::as_str) {
@@ -627,11 +765,21 @@ pub async fn execute_plan(
             }
             "jawi_htr" => {
                 let mut raw_jawi = if !current_image.is_empty() {
+                    trace_push(
+                        "Running Jawi HTR (Kraken 7.3)",
+                        "Reading Jawi lines with fine-tuned jawi_arkib_best.safetensors",
+                        "tool",
+                    );
                     call_kraken_fast(&current_image).await.unwrap_or_default()
                 } else {
                     current_text.clone()
                 };
 
+                trace_push(
+                    "Decoding with DBP Jawi lexicon",
+                    "Checking Malaysian DBP morphology & zero-harakat rule",
+                    "tool",
+                );
                 let mut dec = if !raw_jawi.trim().is_empty() {
                     call_tool(service, "arkib_decode_jawi", json!({ "text": raw_jawi })).await
                 } else {
@@ -648,44 +796,68 @@ pub async fn execute_plan(
                 let total = raw_jawi.split_whitespace().count().max(1);
                 let unk_ratio = (unk as f64) / (total as f64);
 
-                if !current_image.is_empty() && (raw_jawi.trim().is_empty() || unk_ratio > 0.20)
-                    && let Some(qwen_jawi) = call_jawi_qwen_guarded(&current_image).await
-                {
-                    let dec2 =
-                        call_tool(service, "arkib_decode_jawi", json!({ "text": qwen_jawi })).await;
-                    let rumi2 = dec2
-                        .get("rumi")
-                        .or_else(|| dec2.get("formatted_markdown_table"))
-                        .and_then(Value::as_str)
-                        .unwrap_or("");
-                    let unk2 = rumi2.matches("[Unknown word").count();
-                    if unk2 < unk || raw_jawi.trim().is_empty() {
-                        raw_jawi = qwen_jawi;
-                        dec = dec2;
-                        let note = format!(
-                            "Runtime adaptation: Kraken unknown ratio {:.0}% -> escalated to jawi-ocr-qwen-v2 ({} unknown words).",
-                            unk_ratio * 100.0,
-                            unk2
+                if !current_image.is_empty() && (raw_jawi.trim().is_empty() || unk_ratio > 0.20) {
+                    trace_push(
+                        "Escalating via accuracy gate",
+                        format!(
+                            "Kraken had {:.0}% unknown DBP words (>20%) — running jawi-ocr-qwen-v2 fallback",
+                            unk_ratio * 100.0
+                        ),
+                        "adapt",
+                    );
+                    if let Some(qwen_jawi) = call_jawi_qwen_guarded(&current_image).await {
+                        trace_push(
+                            "Re-decoding escalated Jawi",
+                            "Validating jawi-ocr-qwen-v2 output against DBP lexicon",
+                            "tool",
                         );
-                        adaptation_notes.push(note);
-                        let _ = record_reflection(
-                            base,
-                            ReflectionNote {
-                                id: String::new(),
-                                timestamp: 0,
-                                agent: "jawi_htr".into(),
-                                failure_pattern: "kraken_high_unknown_ratio".into(),
-                                what_went_wrong: format!(
-                                    "Kraken first pass had {:.0}% unknown DBP words on unseen font/scan",
-                                    unk_ratio * 100.0
-                                ),
-                                fix_rule: "Escalate to jawi-ocr-qwen-v2 when Kraken unknown DBP word ratio > 20%".into(),
-                                tier: "retry_hint".into(),
-                                status: String::new(),
-                                verified_count: 1,
-                            },
-                        );
+                        let dec2 =
+                            call_tool(service, "arkib_decode_jawi", json!({ "text": qwen_jawi })).await;
+                        let rumi2 = dec2
+                            .get("rumi")
+                            .or_else(|| dec2.get("formatted_markdown_table"))
+                            .and_then(Value::as_str)
+                            .unwrap_or("");
+                        let unk2 = rumi2.matches("[Unknown word").count();
+                        if unk2 < unk || raw_jawi.trim().is_empty() {
+                            raw_jawi = qwen_jawi;
+                            dec = dec2;
+                            let note = format!(
+                                "Runtime adaptation: Kraken unknown ratio {:.0}% -> escalated to jawi-ocr-qwen-v2 ({} unknown words).",
+                                unk_ratio * 100.0,
+                                unk2
+                            );
+                            adaptation_notes.push(note);
+                            trace_update_last(
+                                "Verified escalated Jawi output",
+                                format!("DBP transliteration passed ({unk2} unknown words) · reflection logged"),
+                                "done",
+                            );
+                            let _ = record_reflection(
+                                base,
+                                ReflectionNote {
+                                    id: String::new(),
+                                    timestamp: 0,
+                                    agent: "jawi_htr".into(),
+                                    failure_pattern: "kraken_high_unknown_ratio".into(),
+                                    what_went_wrong: format!(
+                                        "Kraken first pass had {:.0}% unknown DBP words on unseen font/scan",
+                                        unk_ratio * 100.0
+                                    ),
+                                    fix_rule: "Escalate to jawi-ocr-qwen-v2 when Kraken unknown DBP word ratio > 20%".into(),
+                                    tier: "retry_hint".into(),
+                                    status: String::new(),
+                                    verified_count: 1,
+                                },
+                            );
+                        }
                     }
+                } else {
+                    trace_update_last(
+                        "Decoded with DBP Jawi lexicon",
+                        format!("Accuracy gate passed ({unk} unknown words)"),
+                        "done",
+                    );
                 }
 
                 // Handoff clean Rumi text to downstream agents (e.g., Translator)
@@ -713,6 +885,11 @@ pub async fn execute_plan(
                 bus_msg.payload = dec;
             }
             "document_ocr" => {
+                trace_push(
+                    "Running Document OCR",
+                    "Extracting printed text (PyMuPDF + ImageMagick + PaddleOCR)",
+                    "tool",
+                );
                 let ocr = call_tool(
                     service,
                     "arkib_ocr_document",
@@ -731,6 +908,11 @@ pub async fn execute_plan(
                 bus_msg.payload = ocr;
             }
             "dbp_translator" => {
+                trace_push(
+                    "Translating via DBP Malay gate",
+                    "Applying official DBP terminology & anti-Indonesian filter",
+                    "tool",
+                );
                 let target = step
                     .params
                     .get("target_language")
@@ -751,6 +933,11 @@ pub async fn execute_plan(
                 bus_msg.payload = res;
             }
             "face_biometrics" => {
+                trace_push(
+                    "Running Face Biometrics",
+                    "Checking YuNet + MobileFaceNet archival directory",
+                    "tool",
+                );
                 let res = if step.action == "identify_faces" && !current_image.is_empty() {
                     call_tool(
                         service,
@@ -775,6 +962,11 @@ pub async fn execute_plan(
                 bus_msg.payload = res;
             }
             "media_forensics" => {
+                trace_push(
+                    "Running 4-Layer Forensics",
+                    "Inspecting C2PA, EXIF/DQT, ELA & Copy-Move integrity",
+                    "tool",
+                );
                 let res = if step.action == "verify_integrity" {
                     call_tool(service, "arkib_verify_integrity", json!({})).await
                 } else {
@@ -798,6 +990,11 @@ pub async fn execute_plan(
                 bus_msg.payload = res;
             }
             "archive_catalog" => {
+                trace_push(
+                    "Searching Archive Catalog",
+                    "Querying cross-script Rumi & Jawi records",
+                    "tool",
+                );
                 let res = call_tool(
                     service,
                     "arkib_search_documents",
@@ -822,6 +1019,11 @@ pub async fn execute_plan(
     let final_body = crate::jawi::strip_arabic_harakat(&sections.join("\n\n---\n\n"));
 
     // Record compact episodic memory for recall & "save as skill"
+    trace_push(
+        "Saving episodic memory",
+        "Persisting task trace for recall & Save-as-Skill",
+        "memory",
+    );
     let summary = format!(
         "{} ({} langkah{})",
         plan.reasoning,
@@ -859,7 +1061,13 @@ pub async fn run_orchestrator_turn(
     user_text: &str,
     image_path: Option<String>,
 ) -> String {
+    trace_push(
+        "Routing request",
+        "Analyzing intent and selecting specialist agents",
+        "route",
+    );
     if let Some(meta_reply) = try_handle_meta_command(service, user_text, image_path.as_deref()).await {
+        trace_update_last("Executed memory/skill command", "Handled directly in 0 LLM tokens", "done");
         return meta_reply;
     }
     let has_img = image_path.as_deref().is_some_and(|p| !p.is_empty());
@@ -868,6 +1076,11 @@ pub async fn run_orchestrator_turn(
     // Layer 1A — Tool & Skill RAG + Hybrid BM25/Cosine RRF Rerank (nomic-embed-text, ~25ms)
     // Automatically routes open-ended/semantic queries to the top matching specialist or saved skill!
     if plan.steps.is_empty() && !user_text.trim().is_empty() {
+        trace_update_last(
+            "Routing via Tool & Memory RAG",
+            "Embedding query with nomic-embed-text + BM25 RRF reranker",
+            "running",
+        );
         let data_dir = service.cfg.project_root.join("data");
         let hits = crate::rag_router::retrieve_top_tools(&data_dir, user_text, has_img, 2).await;
         if let Some(top) = hits.first()
@@ -885,6 +1098,15 @@ pub async fn run_orchestrator_turn(
                 plan.reasoning = format!("Tool RAG reranked `{}` (score {:.2})", top.agent, top.score);
             }
         }
+    }
+
+    if !plan.steps.is_empty() {
+        let chain: Vec<&str> = plan.steps.iter().map(|s| s.agent.as_str()).collect();
+        trace_update_last(
+            "Planned execution graph",
+            format!("{} · {}", plan.router_layer, chain.join(" → ")),
+            "done",
+        );
     }
 
     execute_plan(service, plan, user_text, image_path).await

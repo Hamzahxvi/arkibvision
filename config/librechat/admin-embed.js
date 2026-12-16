@@ -10624,7 +10624,70 @@
     try { sessionStorage.removeItem(getConvoThinkKey()); } catch (_) {}
   }
 
-  function detectRealTurnSteps(turnEl, isImg, isDoneAll) {
+  var LIVE_TRACE_URL = 'http://' + (window.location.hostname || 'localhost') + ':8005/v1/live-trace';
+  var latestBackendTrace = null;
+  var liveTraceInFlight = false;
+
+  function cotEsc(s) {
+    return String(s || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+  }
+
+  function iconForTraceKind(kind, isDone) {
+    if (kind === 'done') return COT_ICON_CHECK;
+    if (kind === 'adapt' || kind === 'tool') return COT_ICON_SPARK;
+    if (kind === 'memory') return COT_ICON_BRAIN;
+    return isDone ? COT_ICON_SCAN : COT_ICON_SCAN;
+  }
+
+  function mapBackendTraceSteps(trace, isDoneAll) {
+    if (!trace || !Array.isArray(trace.steps) || !trace.steps.length) return null;
+    return trace.steps.map(function (st) {
+      var done = isDoneAll || st.status === 'done' || !trace.active;
+      return {
+        icon: iconForTraceKind(st.kind, done),
+        title: cotEsc(st.title || 'Processing'),
+        desc: cotEsc(st.desc || ''),
+        done: done
+      };
+    });
+  }
+
+  function pollBackendLiveTrace(onDone) {
+    if (liveTraceInFlight) {
+      if (typeof onDone === 'function') onDone(latestBackendTrace);
+      return;
+    }
+    liveTraceInFlight = true;
+    fetch(LIVE_TRACE_URL, { cache: 'no-store' })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (data) {
+        if (data && Array.isArray(data.steps) && data.steps.length) {
+          latestBackendTrace = data;
+        }
+        liveTraceInFlight = false;
+        if (typeof onDone === 'function') onDone(latestBackendTrace);
+      })
+      .catch(function () {
+        liveTraceInFlight = false;
+        if (typeof onDone === 'function') onDone(latestBackendTrace);
+      });
+  }
+
+  function detectRealTurnSteps(turnEl, isImg, isDoneAll, startedAt) {
+    var refStart = startedAt || 0;
+    if (
+      latestBackendTrace &&
+      Array.isArray(latestBackendTrace.steps) &&
+      latestBackendTrace.steps.length &&
+      (latestBackendTrace.active || !refStart || (latestBackendTrace.started_at_ms || 0) >= (refStart - 10000))
+    ) {
+      var mapped = mapBackendTraceSteps(latestBackendTrace, isDoneAll);
+      if (mapped && mapped.length) return mapped;
+    }
+
     var steps = [];
     var flowCard = turnEl ? turnEl.querySelector('[data-arkib-flow-card]') : null;
     var mdEl = turnEl ? turnEl.querySelector('.markdown.prose.message-content') : null;
@@ -10721,7 +10784,7 @@
     var sec = Math.max(1, Math.floor((Date.now() - started) / 1000));
     var durTxt = formatMinSec(sec);
     var isImg = el.getAttribute('data-cot-kind') === 'image';
-    var steps = detectRealTurnSteps(turnEl, isImg, true);
+    var steps = detectRealTurnSteps(turnEl, isImg, true, started);
     if (turnEl) cotStateMap.set(turnEl, { done: true, durTxt: durTxt, isImg: isImg, steps: steps });
 
     var icoSlot = el.querySelector('.ai-cot-head-icon');
@@ -10741,11 +10804,22 @@
     if (toggle) toggle.setAttribute('aria-expanded', 'false');
     var body = el.querySelector('.affect-cot-body');
     if (body) body.style.display = 'none';
+
+    // One final fetch to ensure fast/completed backend steps are captured after finish
+    pollBackendLiveTrace(function (tr) {
+      if (!tr || !Array.isArray(tr.steps) || !tr.steps.length) return;
+      if ((tr.started_at_ms || 0) < (started - 10000)) return;
+      var finalSteps = mapBackendTraceSteps(tr, true);
+      if (!finalSteps || !finalSteps.length) return;
+      if (turnEl) cotStateMap.set(turnEl, { done: true, durTxt: durTxt, isImg: isImg, steps: finalSteps });
+      var box = el.querySelector('.ai-cot-steps');
+      if (box) box.innerHTML = renderRealCotStepsHtml(finalSteps);
+    });
   }
 
   function buildCotElement(isImg, startedAt, doneDurTxt, turnEl, savedSteps) {
     var isDone = !!doneDurTxt;
-    var steps = savedSteps || detectRealTurnSteps(turnEl, isImg, isDone);
+    var steps = savedSteps || detectRealTurnSteps(turnEl, isImg, isDone, startedAt);
     var elapsed0 = Math.max(0, Math.floor((Date.now() - (startedAt || Date.now())) / 1000));
     var wrap = document.createElement('div');
     wrap.className = 'affect-thinking-state ai-cot-root' + (isDone ? ' is-done is-collapsed' : ' affect-thinking-live');
@@ -10951,8 +11025,9 @@
       }
       // Refresh real event-driven steps whenever tool/streaming state changes
       var liveIsImg = wrap.getAttribute('data-cot-kind') === 'image';
-      var liveSteps = detectRealTurnSteps(activeTurn, liveIsImg, false);
-      var liveSig = liveSteps.map(function (s) { return s.title + ':' + (s.done ? 1 : 0); }).join('|');
+      var liveStarted = parseInt(wrap.getAttribute('data-started-at') || '0', 10);
+      var liveSteps = detectRealTurnSteps(activeTurn, liveIsImg, false, liveStarted);
+      var liveSig = liveSteps.map(function (s) { return s.title + ':' + s.desc + ':' + (s.done ? 1 : 0); }).join('|');
       if (wrap.getAttribute('data-real-sig') !== liveSig) {
         wrap.setAttribute('data-real-sig', liveSig);
         var stBox = wrap.querySelector('.ai-cot-steps');
@@ -11004,15 +11079,17 @@
         if (elSpan) elSpan.textContent = formatMinSec(sec);
         if (turn) {
           var isImg = live.getAttribute('data-cot-kind') === 'image';
-          var steps = detectRealTurnSteps(turn, isImg, false);
-          var sig = steps.map(function (s) { return s.title + ':' + (s.done ? 1 : 0); }).join('|');
-          if (live.getAttribute('data-real-sig') !== sig) {
-            live.setAttribute('data-real-sig', sig);
-            var stepsEl = live.querySelector('.ai-cot-steps');
-            if (stepsEl) stepsEl.innerHTML = renderRealCotStepsHtml(steps);
-          }
+          pollBackendLiveTrace(function () {
+            var steps = detectRealTurnSteps(turn, isImg, false, started);
+            var sig = steps.map(function (s) { return s.title + ':' + s.desc + ':' + (s.done ? 1 : 0); }).join('|');
+            if (live.getAttribute('data-real-sig') !== sig) {
+              live.setAttribute('data-real-sig', sig);
+              var stepsEl = live.querySelector('.ai-cot-steps');
+              if (stepsEl) stepsEl.innerHTML = renderRealCotStepsHtml(steps);
+            }
+          });
         }
-      }, 1000);
+      }, 700);
     }
   }
 

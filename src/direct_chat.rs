@@ -36,8 +36,13 @@ const DIRECT_MODELS: &[&str] = &[
 pub fn direct_chat_router(service: Arc<ArkibService>) -> Router {
     Router::new()
         .route("/v1/models", get(list_models_handler))
+        .route("/v1/live-trace", get(live_trace_handler))
         .route("/v1/chat/completions", post(chat_completions_handler))
         .with_state(service)
+}
+
+async fn live_trace_handler() -> Json<Value> {
+    Json(serde_json::to_value(crate::orchestrator::get_live_trace()).unwrap_or_else(|_| json!({})))
 }
 
 async fn list_models_handler() -> Json<Value> {
@@ -375,19 +380,35 @@ async fn run_direct_pipeline(
         "arkib-jawi-htr" => {
             if !img_arg.is_empty() {
                 // 1. Try fast local Kraken 7.3 (~0.3s) first
+                crate::orchestrator::trace_push(
+                    "Running Jawi HTR (Kraken 7.3)",
+                    "Reading Jawi lines with fine-tuned jawi_arkib_best.safetensors",
+                    "tool",
+                );
                 let mut best_jawi = call_local_kraken_direct(&img_arg).await.unwrap_or_default();
                 let mut needs_qwen_escalation = best_jawi.trim().is_empty();
 
                 if !needs_qwen_escalation {
+                    crate::orchestrator::trace_push(
+                        "Checking DBP accuracy gate",
+                        "Validating Kraken output against DBP Jawi lexicon",
+                        "tool",
+                    );
                     let probe = call_tool(
                         service,
                         "arkib_decode_jawi",
                         json!({ "text": best_jawi }),
                     )
                     .await;
+                    let ratio = unknown_word_ratio(&probe);
                     // If >20% words are unknown in DBP lexicon (e.g. unseen font/handwriting), escalate to jawi-ocr-qwen-v2
-                    if unknown_word_ratio(&probe) > 0.20 {
+                    if ratio > 0.20 {
                         needs_qwen_escalation = true;
+                        crate::orchestrator::trace_push(
+                            "Escalating via accuracy gate",
+                            format!("Kraken had {:.0}% unknown DBP words (>20%) — running jawi-ocr-qwen-v2", ratio * 100.0),
+                            "adapt",
+                        );
                     }
                 }
 
@@ -398,10 +419,20 @@ async fn run_direct_pipeline(
                 }
 
                 if !best_jawi.trim().is_empty() {
+                    crate::orchestrator::trace_push(
+                        "Transliterating via DBP lexicon",
+                        "Formatting Jawi → Rumi (DBP) table & zero-harakat output",
+                        "tool",
+                    );
                     return decode_multiline_jawi_table(service, &best_jawi).await;
                 }
 
                 // Final fallback to full OCR pipeline
+                crate::orchestrator::trace_push(
+                    "Running OCR fallback",
+                    "Calling full archival OCR pipeline (script: jawi)",
+                    "adapt",
+                );
                 let ocr = call_tool(
                     service,
                     "arkib_ocr_document",
@@ -410,12 +441,22 @@ async fn run_direct_pipeline(
                 .await;
                 format_jawi_response(&ocr, None)
             } else if !user_text.trim().is_empty() {
+                crate::orchestrator::trace_push(
+                    "Transliterating Jawi text",
+                    "Decoding via Malaysian DBP Jawi lexicon (zero harakat)",
+                    "tool",
+                );
                 decode_multiline_jawi_table(service, user_text).await
             } else {
                 "Sila muat naik gambar tulisan Jawi atau taip teks Jawi untuk dibaca.".to_string()
             }
         }
         "arkib-document-ocr" => {
+            crate::orchestrator::trace_push(
+                "Running Document OCR",
+                "Extracting printed text (PyMuPDF + ImageMagick + PaddleOCR)",
+                "tool",
+            );
             let ocr = call_tool(
                 service,
                 "arkib_ocr_document",
@@ -451,6 +492,11 @@ async fn run_direct_pipeline(
             } else {
                 cleaned.trim()
             };
+            crate::orchestrator::trace_push(
+                "Translating via DBP Malay gate",
+                format!("Target: {target} · enforcing DBP terminology & anti-Indonesian filter"),
+                "tool",
+            );
             let res = call_tool(
                 service,
                 "arkib_translate_dbp",
@@ -475,6 +521,11 @@ async fn run_direct_pipeline(
             } else {
                 "auto"
             };
+            crate::orchestrator::trace_push(
+                "Enhancing archival image",
+                format!("Running Image Restoration ({mode})"),
+                "tool",
+            );
             let res = call_tool(
                 service,
                 "arkib_enhance_image",
@@ -484,6 +535,11 @@ async fn run_direct_pipeline(
             format_enhance_response(&res)
         }
         "arkib-face-biometrics" => {
+            crate::orchestrator::trace_push(
+                "Running Face Biometrics",
+                "YuNet + MobileFaceNet archival face identification & lookup",
+                "tool",
+            );
             if !img_arg.is_empty() || user_text.trim().is_empty() {
                 let res = call_tool(
                     service,
@@ -523,11 +579,21 @@ async fn run_direct_pipeline(
         }
         "arkib-media-forensics" => {
             if lower.contains("integrit") || lower.contains("checksum") || (img_arg.is_empty() && !user_text.is_empty()) {
+                crate::orchestrator::trace_push(
+                    "Verifying archive SHA-256 integrity",
+                    "Auditing stored checksums across archive records",
+                    "tool",
+                );
                 let res = call_tool(service, "arkib_verify_integrity", json!({})).await;
                 let status = res.get("status").and_then(Value::as_str).unwrap_or("unknown");
                 let verified = res.get("verified_files").and_then(Value::as_u64).unwrap_or(0);
                 format!("**Integriti Arkib (SHA-256):** `{status}` ({verified} fail disahkan).")
             } else {
+                crate::orchestrator::trace_push(
+                    "Running 4-Layer Forensics",
+                    "Inspecting C2PA, EXIF/DQT, ELA & Copy-Move signals",
+                    "tool",
+                );
                 let res = call_tool(
                     service,
                     "arkib_detect_authenticity",
@@ -558,7 +624,9 @@ async fn chat_completions_handler(
         .unwrap_or_default();
 
     let (user_text, image_path) = extract_latest_user_input(&messages);
+    let _run_id = crate::orchestrator::trace_start(&model);
     let content = run_direct_pipeline(&service, &model, &user_text, image_path).await;
+    crate::orchestrator::trace_finish("Answer ready");
     let id = format!("chatcmpl-arkib-{}", unix_now());
     let created = unix_now();
 
