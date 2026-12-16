@@ -479,19 +479,26 @@ async fn call_jawi_qwen_guarded(image_path: &str) -> Option<String> {
 }
 
 /// Lightweight Layer 1 conversational reasoning (`qwen2.5:3b` behind `OLLAMA_TURN_LOCK`)
-/// with top-2 episodic memory recall injected cleanly (~200 tokens max).
+/// with RAG-reranked episodic memory + reflection lessons injected cleanly (~250 tokens max).
 async fn call_layer1_reasoning(base: &Path, user_text: &str) -> String {
+    let eps = crate::rag_router::retrieve_relevant_episodes(base, user_text, 2).await;
+    let refs = crate::rag_router::retrieve_relevant_reflections(base, user_text, 2).await;
     let _guard = acquire_ollama_guard().await;
-    let eps = search_episodes(base, user_text, 2);
-    let mem_ctx = if eps.is_empty() {
-        String::new()
-    } else {
+    let mut mem_ctx = String::new();
+    if !eps.is_empty() {
         let lines: Vec<String> = eps
             .iter()
             .map(|e| format!("- [{}] {}", e.agents_used.join("->"), e.summary))
             .collect();
-        format!("\nEarlier work memory:\n{}\n", lines.join("\n"))
-    };
+        mem_ctx.push_str(&format!("\nEarlier work memory:\n{}\n", lines.join("\n")));
+    }
+    if !refs.is_empty() {
+        let lines: Vec<String> = refs
+            .iter()
+            .map(|r| format!("- [{}] {}", r.agent, r.fix_rule))
+            .collect();
+        mem_ctx.push_str(&format!("\nLearned reflection rules:\n{}\n", lines.join("\n")));
+    }
     let sys = format!(
         "You are ArkibVision Orchestrator (Standard Bahasa Melayu Malaysia DBP & English only; zero Indonesian words). Reply concisely in 1-4 sentences.{}",
         mem_ctx
@@ -855,7 +862,31 @@ pub async fn run_orchestrator_turn(
     if let Some(meta_reply) = try_handle_meta_command(service, user_text, image_path.as_deref()).await {
         return meta_reply;
     }
-    let plan = plan_deterministic(user_text, image_path.as_deref().is_some_and(|p| !p.is_empty()));
+    let has_img = image_path.as_deref().is_some_and(|p| !p.is_empty());
+    let mut plan = plan_deterministic(user_text, has_img);
+
+    // Layer 1A — Tool & Skill RAG + Hybrid BM25/Cosine RRF Rerank (nomic-embed-text, ~25ms)
+    // Automatically routes open-ended/semantic queries to the top matching specialist or saved skill!
+    if plan.steps.is_empty() && !user_text.trim().is_empty() {
+        let data_dir = service.cfg.project_root.join("data");
+        let hits = crate::rag_router::retrieve_top_tools(&data_dir, user_text, has_img, 2).await;
+        if let Some(top) = hits.first()
+            && top.score >= 0.48
+        {
+            if top.kind == "skill"
+                && let Some(sk) = load_skill(&data_dir, &top.agent)
+            {
+                plan.router_layer = format!("layer1a_tool_rag_skill:{} ({:.2})", sk.slug, top.score);
+                plan.steps = sk.steps;
+                plan.reasoning = format!("Tool RAG matched saved skill `{}`", sk.name);
+            } else {
+                plan.router_layer = format!("layer1a_tool_rag ({:.2})", top.score);
+                plan.steps.push(crate::rag_router::hit_to_skill_step(top));
+                plan.reasoning = format!("Tool RAG reranked `{}` (score {:.2})", top.agent, top.score);
+            }
+        }
+    }
+
     execute_plan(service, plan, user_text, image_path).await
 }
 
