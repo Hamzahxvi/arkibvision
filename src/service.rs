@@ -1618,8 +1618,16 @@ impl ArkibService {
                             full_items.push(cap);
                         }
                     }
-                    let sep = if full_items.iter().all(|s| !s.contains(' ')) { ", " } else { " " };
-                    md.push_str(&format!("\n**Bacaan Penuh (Rumi DBP):**\n> {}", full_items.join(sep)));
+                    let full_block = if full_items.len() > 1 {
+                        full_items
+                            .iter()
+                            .map(|s| format!("> {s}"))
+                            .collect::<Vec<_>>()
+                            .join("\n>\n")
+                    } else {
+                        format!("> {}", full_items.join(" "))
+                    };
+                    md.push_str(&format!("\n**Bacaan Penuh (Rumi DBP):**\n{full_block}"));
                     obj.insert("formatted_markdown_table".to_string(), Value::String(md));
                     obj.insert(
                         "display_instruction".to_string(),

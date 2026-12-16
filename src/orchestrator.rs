@@ -577,7 +577,7 @@ async fn call_jawi_qwen_guarded(image_path: &str) -> Option<String> {
             "stream": false,
             "messages": [{
                 "role": "user",
-                "content": "Transcribe all Jawi text in this image line by line. Output ONLY the Jawi lines, no explanation, no Arabic diacritics/harakat.",
+                "content": "Transcribe all Jawi text in this image line by line, putting each visual line on its own separate newline. Keep line breaks exactly as shown in the image. Output ONLY the Jawi lines, no explanation, no Arabic diacritics/harakat.",
                 "images": [b64]
             }]
         }))

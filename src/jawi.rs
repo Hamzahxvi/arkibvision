@@ -1447,10 +1447,24 @@ pub fn decode_jawi_text(text: String) -> Result<Value, String> {
     let mut unknown_words: Vec<String> = Vec::new();
     let (allowlist_valid, rejected_chars) = validate_jawi_char_allowlist(&text);
 
-    for ln in py_splitlines(&text) {
-        if py_trim(ln).is_empty() {
-            continue;
-        }
+    let raw_lines: Vec<String> = py_splitlines(&text)
+        .into_iter()
+        .map(|l| py_trim(l).to_string())
+        .filter(|l| !l.is_empty())
+        .collect();
+    // If a VLM/OCR returned multiple period-separated Jawi lines on a single line, split them line-by-line
+    let effective_lines: Vec<String> = if raw_lines.len() == 1 {
+        let split: Vec<String> = raw_lines[0]
+            .split(['.', '۔'])
+            .map(|s| py_trim(s).to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+        if split.len() > 1 { split } else { raw_lines }
+    } else {
+        raw_lines
+    };
+
+    for ln in &effective_lines {
         let stats = decode_line_with_stats(ln);
         total_jawi += stats.total_jawi_tokens;
         matched_jawi += stats.matched_jawi_tokens;

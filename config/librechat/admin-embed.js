@@ -10676,6 +10676,59 @@
       });
   }
 
+  var COT_HISTORY_KEY = 'arkib_cot_history_v1';
+
+  function cotTurnFingerprint(turnEl) {
+    if (!turnEl) return '';
+    var md = turnEl.querySelector('.markdown.prose.message-content');
+    if (!md) return '';
+    var txt = (md.innerText || '').replace(/\s+/g, ' ').trim();
+    if (txt.length < 12) return '';
+    return txt.slice(0, 100);
+  }
+
+  function savePersistedCot(turnEl, entry) {
+    try {
+      var fp = cotTurnFingerprint(turnEl);
+      if (!fp || !entry || !entry.durTxt) return;
+      var raw = localStorage.getItem(COT_HISTORY_KEY);
+      var map = raw ? JSON.parse(raw) : {};
+      if (!map || typeof map !== 'object') map = {};
+      map[fp] = {
+        durTxt: entry.durTxt,
+        isImg: !!entry.isImg,
+        steps: Array.isArray(entry.steps) ? entry.steps : [],
+        savedAt: Date.now()
+      };
+      // Keep most recent 50 entries
+      var keys = Object.keys(map);
+      if (keys.length > 50) {
+        keys.sort(function (a, b) { return (map[a].savedAt || 0) - (map[b].savedAt || 0); });
+        for (var i = 0; i < keys.length - 50; i++) delete map[keys[i]];
+      }
+      localStorage.setItem(COT_HISTORY_KEY, JSON.stringify(map));
+    } catch (_) {}
+  }
+
+  function loadPersistedCot(turnEl) {
+    try {
+      var fp = cotTurnFingerprint(turnEl);
+      if (!fp) return null;
+      var raw = localStorage.getItem(COT_HISTORY_KEY);
+      if (!raw) return null;
+      var map = JSON.parse(raw);
+      if (!map || !map[fp]) return null;
+      return {
+        done: true,
+        durTxt: map[fp].durTxt,
+        isImg: !!map[fp].isImg,
+        steps: Array.isArray(map[fp].steps) ? map[fp].steps : null
+      };
+    } catch (_) {
+      return null;
+    }
+  }
+
   function detectRealTurnSteps(turnEl, isImg, isDoneAll, startedAt) {
     var refStart = startedAt || 0;
     if (
@@ -10785,7 +10838,11 @@
     var durTxt = formatMinSec(sec);
     var isImg = el.getAttribute('data-cot-kind') === 'image';
     var steps = detectRealTurnSteps(turnEl, isImg, true, started);
-    if (turnEl) cotStateMap.set(turnEl, { done: true, durTxt: durTxt, isImg: isImg, steps: steps });
+    if (turnEl) {
+      var doneObj = { done: true, durTxt: durTxt, isImg: isImg, steps: steps };
+      cotStateMap.set(turnEl, doneObj);
+      savePersistedCot(turnEl, doneObj);
+    }
 
     var icoSlot = el.querySelector('.ai-cot-head-icon');
     if (icoSlot) icoSlot.innerHTML = COT_ICON_BRAIN;
@@ -10811,7 +10868,11 @@
       if ((tr.started_at_ms || 0) < (started - 10000)) return;
       var finalSteps = mapBackendTraceSteps(tr, true);
       if (!finalSteps || !finalSteps.length) return;
-      if (turnEl) cotStateMap.set(turnEl, { done: true, durTxt: durTxt, isImg: isImg, steps: finalSteps });
+      if (turnEl) {
+        var finalObj = { done: true, durTxt: durTxt, isImg: isImg, steps: finalSteps };
+        cotStateMap.set(turnEl, finalObj);
+        savePersistedCot(turnEl, finalObj);
+      }
       var box = el.querySelector('.ai-cot-steps');
       if (box) box.innerHTML = renderRealCotStepsHtml(finalSteps);
     });
@@ -10964,8 +11025,9 @@
       if (t.closest('#rf-admin-stage') || t.closest('#ac-drawer')) return;
       hideRedundantAgentChrome(t, t === activeTurn);
       if (t !== activeTurn) {
-        var saved = cotStateMap.get(t);
+        var saved = cotStateMap.get(t) || loadPersistedCot(t);
         if (saved && saved.done && !t.querySelector('[data-ai-cot="1"]')) {
+          cotStateMap.set(t, saved);
           var tMd = t.querySelector('.markdown.prose.message-content');
           var restored = buildCotElement(saved.isImg, Date.now(), saved.durTxt, t, saved.steps);
           if (tMd && tMd.parentNode) tMd.parentNode.insertBefore(restored, tMd);
