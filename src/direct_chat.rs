@@ -326,7 +326,7 @@ async fn call_local_jawi_qwen_direct(image_path: &str) -> Option<String> {
 
 fn unknown_word_ratio(dec: &Value) -> f64 {
     let rumi = dec
-        .get("rumi_translation")
+        .get("rumi")
         .or_else(|| dec.get("formatted_markdown_table"))
         .and_then(Value::as_str)
         .unwrap_or("");
@@ -342,57 +342,19 @@ fn unknown_word_ratio(dec: &Value) -> f64 {
 }
 
 async fn decode_multiline_jawi_table(service: &Arc<ArkibService>, raw_jawi: &str) -> String {
-    let lines: Vec<&str> = raw_jawi
+    let normalized_lines: String = raw_jawi
         .lines()
         .map(|l| l.trim())
         .filter(|l| !l.is_empty())
-        .collect();
-    if lines.len() <= 1 {
-        let dec = call_tool(service, "arkib_decode_jawi", json!({ "text": raw_jawi })).await;
-        return format_jawi_response(&dec, Some(&dec));
-    }
-
-    let mut table = String::from("| Teks Jawi | Rumi (DBP) |\n| :--- | :--- |\n");
-    let mut full_rumi: Vec<String> = Vec::new();
-    let mut canvas_link = String::new();
-
-    for line in &lines {
-        let dec = call_tool(service, "arkib_decode_jawi", json!({ "text": line })).await;
-        let jawi_clean = dec
-            .get("jawi_normalized")
-            .or_else(|| dec.get("jawi_original"))
-            .and_then(Value::as_str)
-            .unwrap_or(line)
-            .trim()
-            .replace('|', " ");
-        let rumi_line = dec
-            .get("rumi_translation")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .trim()
-            .replace('|', " ");
-        table.push_str(&format!("| {jawi_clean} | {rumi_line} |\n"));
-        if !rumi_line.is_empty() {
-            full_rumi.push(rumi_line);
-        }
-        if canvas_link.is_empty()
-            && let Some(l) = dec.get("canvas_markdown_link").and_then(Value::as_str)
-            && !l.trim().is_empty()
-        {
-            canvas_link = l.trim().to_string();
-        }
-    }
-
-    let mut out = format!(
-        "{}\n**Bacaan Penuh (Rumi DBP):**\n> {}",
-        table,
-        full_rumi.join(" ")
-    );
-    if !canvas_link.is_empty() {
-        out.push_str("\n\n");
-        out.push_str(&canvas_link);
-    }
-    out
+        .collect::<Vec<_>>()
+        .join("\n");
+    let dec = call_tool(
+        service,
+        "arkib_decode_jawi",
+        json!({ "text": normalized_lines }),
+    )
+    .await;
+    format_jawi_response(&dec, Some(&dec))
 }
 
 async fn run_direct_pipeline(
