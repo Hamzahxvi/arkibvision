@@ -1447,8 +1447,12 @@ fn decode_line_with_stats(line: &str) -> LineDecodeStats {
                 continue;
             }
 
-            // 4. Zero-copy FST Levenshtein distance-1 fuzzy DBP lookup (handles 1-char OCR/dot errors)
-            if let Some((j_word, r_word)) = lex.fuzzy_lookup_dist1(&norm_key) {
+            // 4. Safe dot-only (same rasm skeleton) FST dist-1 lookup:
+            // ONLY repairs a missing/extra dot (e.g. ف<->ڤ, ك<->ݢ) — NEVER mutates a different
+            // base letter shape (e.g. ر<->د 'ramai' -> 'damai' or ج<->ل 'tajam' -> 'talam')!
+            if let Some((j_word, r_word)) = lex.fuzzy_lookup_dist1(&norm_key)
+                && jawi_rasm_skeleton(&norm_key) == jawi_rasm_skeleton(j_word)
+            {
                 matched_jawi_tokens += 1;
                 jawi_out.push(format!("{prefix}{j_word}{suffix}"));
                 rumi_out.push(format!("{rumi_prefix}{r_word}{rumi_suffix}"));
