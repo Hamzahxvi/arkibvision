@@ -1761,13 +1761,15 @@ pub fn post_correct_jawi_ocr_guarded(
     let lex = jawi_fst();
     let rasm_idx = jawi_rasm_index();
 
-    let mut search_tokens: Vec<String> = Vec::new();
+    let mut out_lines: Vec<String> = Vec::new();
     let mut repairs: Vec<Value> = Vec::new();
     let mut ambiguous: Vec<Value> = Vec::new();
     let mut max_candidates_seen: usize = 0;
     let mut needs_review = false;
 
-    for raw_tok in normalized.split_whitespace() {
+    for raw_line in normalized.lines() {
+        let mut search_tokens: Vec<String> = Vec::new();
+        for raw_tok in raw_line.split_whitespace() {
         let norm_key = normalize_jawi_key(raw_tok);
         let has_arabic = norm_key
             .chars()
@@ -1848,9 +1850,14 @@ pub fn post_correct_jawi_ocr_guarded(
             }
         }
         search_tokens.push(raw_tok.to_string());
+        }
+        let line_joined = search_tokens.join(" ");
+        if !line_joined.trim().is_empty() {
+            out_lines.push(line_joined);
+        }
     }
 
-    let jawi_normalized = search_tokens.join(" ");
+    let jawi_normalized = out_lines.join("\n");
     json!({
         "jawi_original": jawi_original,
         "jawi_normalized": jawi_normalized,
