@@ -532,10 +532,11 @@ async fn try_handle_meta_command(
 }
 
 /// Deterministic Jawi image preprocessing (Red-channel blue-line removal + contrast stretch + 2x Lanczos3 upscale).
-/// Returns `(preprocessed_path, human_readable_summary)`.
-pub fn preprocess_jawi_image_for_ocr(image_path: &str) -> (String, String) {
+/// Returns `(kraken_cleaned_1x_path, qwen_upscaled_2x_path, human_readable_summary)`.
+pub fn preprocess_jawi_image_for_ocr(image_path: &str) -> (String, String, String) {
     let Ok(dyn_img) = image::open(image_path) else {
         return (
+            image_path.to_string(),
             image_path.to_string(),
             "Used original image (no preprocessing needed)".to_string(),
         );
@@ -561,6 +562,16 @@ pub fn preprocess_jawi_image_for_ocr(image_path: &str) -> (String, String) {
         p[0] = if v > 185 { 255 } else { v };
     }
 
+    let dir = std::path::PathBuf::from("data").join("temp_chat_uploads");
+    let _ = std::fs::create_dir_all(&dir);
+    let ts = unix_now_ms();
+    let path_1x = dir.join(format!("preproc_jawi_1x_{ts}.png"));
+    let kraken_path = if gray.save(&path_1x).is_ok() {
+        path_1x.to_string_lossy().to_string()
+    } else {
+        image_path.to_string()
+    };
+
     let (out_img, out_w, out_h) = if w < 600 {
         let nw = w * 2;
         let nh = h * 2;
@@ -573,30 +584,83 @@ pub fn preprocess_jawi_image_for_ocr(image_path: &str) -> (String, String) {
         (gray, w, h)
     };
 
-    let dir = std::path::PathBuf::from("data").join("temp_chat_uploads");
-    let _ = std::fs::create_dir_all(&dir);
-    let out_path = dir.join(format!("preproc_jawi_{}.png", unix_now_ms()));
+    let out_path = dir.join(format!("preproc_jawi_2x_{ts}.png"));
     if out_img.save(&out_path).is_ok() {
         let summary = format!(
             "Cleaned background lines & upscaled {}×{} → {}×{} (Lanczos3)",
             w, h, out_w, out_h
         );
-        (out_path.to_string_lossy().to_string(), summary)
+        (kraken_path, out_path.to_string_lossy().to_string(), summary)
     } else {
         (
-            image_path.to_string(),
+            kraken_path.clone(),
+            kraken_path,
             format!("Analyzed {}×{} image", w, h),
         )
     }
 }
 
 pub fn normalize_qwen_jawi_lines(raw: &str) -> String {
-    raw.lines()
+    let mut lines: Vec<String> = raw
+        .lines()
+        .map(|l| l.trim().to_string())
+        .filter(|l| !l.is_empty())
+        .collect();
+
+    // If model emitted inline numbered items ("1. ... 2. ... 3. ...") on a single line, split before each number
+    if lines.len() == 1 {
+        let s = lines[0].clone();
+        let mut split_num: Vec<String> = Vec::new();
+        let mut cur = String::new();
+        let chars: Vec<char> = s.chars().collect();
+        let mut i = 0;
+        while i < chars.len() {
+            if i + 2 < chars.len()
+                && chars[i].is_ascii_digit()
+                && (chars[i + 1] == '.' || chars[i + 1] == ')')
+                && chars[i + 2] == ' '
+                && (i == 0 || chars[i - 1].is_whitespace())
+            {
+                if !cur.trim().is_empty() {
+                    split_num.push(cur.trim().to_string());
+                    cur.clear();
+                }
+                i += 3;
+                continue;
+            }
+            cur.push(chars[i]);
+            i += 1;
+        }
+        if !cur.trim().is_empty() {
+            split_num.push(cur.trim().to_string());
+        }
+        if split_num.len() > 1 {
+            lines = split_num;
+        } else {
+            // Also split on sentence-ending periods ('.' or '۔') if all sentences landed on 1 line
+            let split_dot: Vec<String> = s
+                .split(['.', '۔'])
+                .map(|p| p.trim().to_string())
+                .filter(|p| !p.is_empty())
+                .collect();
+            if split_dot.len() > 1 {
+                lines = split_dot;
+            }
+        }
+    }
+
+    lines
+        .into_iter()
         .map(|l| {
             let t = l.trim();
-            // Strip optional leading "1. ", "2) ", "- " numbering if model added it
-            let stripped = t.trim_start_matches(|c: char| c.is_ascii_digit() || c == '.' || c == ')' || c == '-' || c == ' ');
-            if stripped.is_empty() { t } else { stripped }
+            let stripped = t.trim_start_matches(|c: char| {
+                c.is_ascii_digit() || c == '.' || c == ')' || c == '-' || c == ' '
+            });
+            if stripped.is_empty() {
+                t.to_string()
+            } else {
+                stripped.to_string()
+            }
         })
         .filter(|l| !l.is_empty())
         .collect::<Vec<_>>()
@@ -649,11 +713,11 @@ pub async fn call_jawi_qwen_guarded(image_path: &str, expected_lines: usize) -> 
     let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
     let prompt = if expected_lines > 1 {
         let nums: String = (1..=expected_lines)
-            .map(|i| format!("{i}."))
+            .map(|i| format!("{i}. "))
             .collect::<Vec<_>>()
             .join(", ");
         format!(
-            "This image has {expected_lines} visual lines of Jawi text. Transcribe EVERY line from top to bottom, putting each line on its own newline ({nums}). Output ONLY the {expected_lines} Jawi lines, no explanation, no Arabic harakat."
+            "This image has {expected_lines} visual lines of Jawi text. Transcribe EVERY line from top to bottom, prefixing each line with {nums}on its own line. Output ONLY the {expected_lines} numbered Jawi lines, no explanation, no Arabic harakat."
         )
     } else {
         "Transcribe all Jawi text in this image line by line, putting each visual line on its own separate newline. Keep line breaks exactly as shown in the image. Output ONLY the Jawi lines, no explanation, no Arabic diacritics/harakat.".to_string()
@@ -858,7 +922,7 @@ pub async fn execute_plan(
                 }
             }
             "jawi_htr" => {
-                let mut ocr_img = current_image.clone();
+                let mut ocr_img_2x = current_image.clone();
                 let mut expected_lines: usize = 0;
                 let mut raw_jawi = if !current_image.is_empty() {
                     trace_push(
@@ -866,8 +930,8 @@ pub async fn execute_plan(
                         "Removing background notebook lines & sharpening Jawi strokes",
                         "route",
                     );
-                    let (cleaned_path, pre_desc) = preprocess_jawi_image_for_ocr(&current_image);
-                    ocr_img = cleaned_path;
+                    let (cleaned_1x, cleaned_2x, pre_desc) = preprocess_jawi_image_for_ocr(&current_image);
+                    ocr_img_2x = cleaned_2x;
                     trace_update_last("Preprocess · Image cleanup & upscale", pre_desc, "done");
 
                     trace_push(
@@ -875,7 +939,7 @@ pub async fn execute_plan(
                         "Segmenting lines & reading with jawi_arkib_best.safetensors",
                         "tool",
                     );
-                    if let Some((txt, lc)) = call_kraken_fast(&ocr_img).await {
+                    if let Some((txt, lc)) = call_kraken_fast(&cleaned_1x).await {
                         expected_lines = lc;
                         trace_update_last(
                             "Running Jawi HTR (Kraken 7.3)",
@@ -911,7 +975,7 @@ pub async fn execute_plan(
                 let total = raw_jawi.split_whitespace().count().max(1);
                 let unk_ratio = (unk as f64) / (total as f64);
 
-                if !ocr_img.is_empty() && (raw_jawi.trim().is_empty() || unk_ratio > 0.20) {
+                if !ocr_img_2x.is_empty() && (raw_jawi.trim().is_empty() || unk_ratio > 0.20) {
                     trace_push(
                         "Accuracy gate → jawi-ocr-qwen-v2",
                         format!(
@@ -921,7 +985,7 @@ pub async fn execute_plan(
                         ),
                         "adapt",
                     );
-                    if let Some(qwen_jawi) = call_jawi_qwen_guarded(&ocr_img, expected_lines).await {
+                    if let Some(qwen_jawi) = call_jawi_qwen_guarded(&ocr_img_2x, expected_lines).await {
                         trace_push(
                             "Post-process · DBP lexicon & line alignment",
                             "Stripping Arabic harakat, aligning rows & verifying DBP spelling",

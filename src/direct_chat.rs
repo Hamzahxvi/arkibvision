@@ -395,20 +395,20 @@ async fn run_direct_pipeline(
                     "Removing background notebook lines & sharpening Jawi strokes",
                     "route",
                 );
-                let (ocr_img, pre_desc) = crate::orchestrator::preprocess_jawi_image_for_ocr(&img_arg);
+                let (ocr_img_1x, ocr_img_2x, pre_desc) = crate::orchestrator::preprocess_jawi_image_for_ocr(&img_arg);
                 crate::orchestrator::trace_update_last(
                     "Preprocess · Image cleanup & upscale",
                     pre_desc,
                     "done",
                 );
 
-                // 1. Try fast local Kraken 7.3 (~0.3s) first
+                // 1. Try fast local Kraken 7.3 (~0.3s) first on 1x cleaned image for exact line segmentation
                 crate::orchestrator::trace_push(
                     "Running Jawi HTR (Kraken 7.3)",
                     "Segmenting lines & reading with jawi_arkib_best.safetensors",
                     "tool",
                 );
-                let (mut best_jawi, expected_lines) = crate::orchestrator::call_kraken_fast(&ocr_img)
+                let (mut best_jawi, expected_lines) = crate::orchestrator::call_kraken_fast(&ocr_img_1x)
                     .await
                     .unwrap_or_else(|| (String::new(), 0));
                 if expected_lines > 0 {
@@ -449,7 +449,7 @@ async fn run_direct_pipeline(
                 }
 
                 if needs_qwen_escalation
-                    && let Some(qwen_jawi) = crate::orchestrator::call_jawi_qwen_guarded(&ocr_img, expected_lines).await
+                    && let Some(qwen_jawi) = crate::orchestrator::call_jawi_qwen_guarded(&ocr_img_2x, expected_lines).await
                 {
                     best_jawi = qwen_jawi;
                 }
@@ -472,7 +472,7 @@ async fn run_direct_pipeline(
                 let ocr = call_tool(
                     service,
                     "arkib_ocr_document",
-                    json!({ "file_path": ocr_img, "script_hint": "jawi" }),
+                    json!({ "file_path": ocr_img_2x, "script_hint": "jawi" }),
                 )
                 .await;
                 format_jawi_response(&ocr, None)
