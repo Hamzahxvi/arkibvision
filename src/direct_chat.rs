@@ -484,6 +484,21 @@ async fn decode_multiline_jawi_table(
     crate::orchestrator::format_jawi_two_stage(&base, &normalized_lines, &dec)
 }
 
+async fn auto_reroute_to_orchestrator(
+    service: &Arc<ArkibService>,
+    reason_ms: &str,
+    user_text: &str,
+    image_path: Option<String>,
+) -> String {
+    crate::orchestrator::trace_push(
+        "Auto-rerouting → ArkibVision Assistant",
+        reason_ms,
+        "adapt",
+    );
+    let reply = crate::orchestrator::run_orchestrator_turn(service, user_text, image_path).await;
+    format!("> *{reason_ms} — dialihkan secara automatik ke **ArkibVision Assistant**.*\n\n{reply}")
+}
+
 async fn run_direct_pipeline(
     service: &Arc<ArkibService>,
     model: &str,
@@ -587,6 +602,18 @@ async fn run_direct_pipeline(
                 .await;
                 format_jawi_response(&ocr, None)
             } else if !user_text.trim().is_empty() {
+                let has_jawi = user_text
+                    .chars()
+                    .any(|c| ('\u{0600}'..='\u{077F}').contains(&c));
+                if !has_jawi {
+                    return auto_reroute_to_orchestrator(
+                        service,
+                        "Tiada teks Jawi dikesan dalam mesej",
+                        user_text,
+                        None,
+                    )
+                    .await;
+                }
                 crate::orchestrator::trace_push(
                     "Transliterating Jawi text",
                     "Decoding via Malaysian DBP Jawi lexicon (zero harakat)",
@@ -598,6 +625,15 @@ async fn run_direct_pipeline(
             }
         }
         "arkib-document-ocr" => {
+            if img_arg.is_empty() && !user_text.trim().is_empty() {
+                return auto_reroute_to_orchestrator(
+                    service,
+                    "Tiada gambar dokumen dilampirkan",
+                    user_text,
+                    None,
+                )
+                .await;
+            }
             crate::orchestrator::trace_push(
                 "Running Document OCR",
                 "Extracting printed text (PyMuPDF + ImageMagick + PaddleOCR)",
@@ -613,6 +649,15 @@ async fn run_direct_pipeline(
         }
         "arkib-dbp-translator" => {
             if user_text.trim().is_empty() {
+                if !img_arg.is_empty() {
+                    return auto_reroute_to_orchestrator(
+                        service,
+                        "Gambar dilampirkan tanpa teks terjemahan",
+                        "Baca teks atau Jawi dalam gambar ini",
+                        Some(img_arg),
+                    )
+                    .await;
+                }
                 return "Sila tampal teks bahasa Inggeris atau Melayu yang ingin diterjemah ke Bahasa Melayu (DBP).".to_string();
             }
             let target = if lower.contains("to english") || lower.contains("ke bahasa inggeris") {
@@ -693,10 +738,28 @@ async fn run_direct_pipeline(
                     json!({ "image_path": img_arg }),
                 )
                 .await;
+                let count = res.get("faces_detected").and_then(Value::as_u64).unwrap_or(0);
+                if count == 0 && !img_arg.is_empty() {
+                    let next_prompt = if user_text.trim().is_empty()
+                        || lower.contains("siapa")
+                        || lower.contains("cam individu")
+                        || lower.contains("who is")
+                    {
+                        "Baca teks atau Jawi dalam gambar ini"
+                    } else {
+                        user_text
+                    };
+                    return auto_reroute_to_orchestrator(
+                        service,
+                        "Tiada wajah dikesan dalam gambar ini",
+                        next_prompt,
+                        Some(img_arg),
+                    )
+                    .await;
+                }
                 if let Some(md) = res.get("formatted_markdown").and_then(Value::as_str) {
                     return md.to_string();
                 }
-                let count = res.get("faces_detected").and_then(Value::as_u64).unwrap_or(0);
                 let mut out = format!("**Wajah dikesan:** {count}\n");
                 if let Some(matches) = res.get("matches").and_then(Value::as_array) {
                     for m in matches {
