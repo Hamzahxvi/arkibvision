@@ -2,6 +2,8 @@
  * Seed 8 ArkibVision Specialist Agents + Orchestrator into LibreChat's Agent Builder (MongoDB).
  * Runs inside the `LibreChat` container so it uses LibreChat's own Mongoose models & ACL service.
  */
+const moduleAlias = require('module-alias');
+moduleAlias.addAlias('~', '/app/api');
 const mongoose = require('mongoose');
 const { ResourceType, PrincipalType, AccessRoleIds } = require('librechat-data-provider');
 const db = require('/app/api/models');
@@ -149,9 +151,10 @@ const AGENTS = [
   },
 ];
 
+const { connectDb } = require('/app/api/db');
+
 (async () => {
-  const mongoUri = process.env.MONGO_URI || 'mongodb://mongodb:27017/LibreChat';
-  await mongoose.connect(mongoUri);
+  await connectDb();
   const authorOid = new mongoose.Types.ObjectId(USER_ID);
   let created = 0;
   let skipped = 0;
