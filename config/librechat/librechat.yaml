@@ -51,6 +51,7 @@ endpoints:
       baseURL: "http://host.docker.internal:8005/v1/"
       models:
         default:
+          - "arkib-orchestrator"
           - "arkib-jawi-htr"
           - "arkib-document-ocr"
           - "arkib-dbp-translator"
@@ -65,11 +66,20 @@ modelSpecs:
   enforce: true
   prioritize: true
   list:
+    - name: "arkib-orchestrator"
+      label: "ArkibVision Orchestrator"
+      description: "Smart multi-agent router with inter-agent handoffs, runtime adaptation, self-reflection memory, and in-chat Save-as-Skill."
+      default: true
+      softDefault: true
+      hideBadgeRow: true
+      preset:
+        endpoint: "ArkibDirect"
+        model: "arkib-orchestrator"
+        resendFiles: false
+
     - name: "arkib-jawi-htr"
       label: "Jawi HTR (Kraken 7.3)"
       description: "Instant (~1-3s) dedicated Jawi reader powered directly by Kraken 7.3 + DBP Jawi-Rumi morphology (zero harakat, zero LLM delay)."
-      default: true
-      softDefault: true
       hideBadgeRow: true
       preset:
         endpoint: "ArkibDirect"

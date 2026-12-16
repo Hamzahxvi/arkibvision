@@ -24,6 +24,7 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const DIRECT_MODELS: &[&str] = &[
+    "arkib-orchestrator",
     "arkib-jawi-htr",
     "arkib-document-ocr",
     "arkib-dbp-translator",
@@ -367,6 +368,10 @@ async fn run_direct_pipeline(
     let lower = user_text.to_ascii_lowercase();
 
     match model {
+        "arkib-orchestrator" => {
+            let img_opt = if img_arg.is_empty() { None } else { Some(img_arg) };
+            crate::orchestrator::run_orchestrator_turn(service, user_text, img_opt).await
+        }
         "arkib-jawi-htr" => {
             if !img_arg.is_empty() {
                 // 1. Try fast local Kraken 7.3 (~0.3s) first

@@ -10825,7 +10825,7 @@
       if (el.closest('.affect-thinking-live') || el.closest('.affect-thinking-state') || el.closest('.markdown') || el.closest('[data-arkib-flow-card]')) continue;
       var txt = (el.textContent || '').trim();
       if (
-        /^(Enterprise Vision & Identity|Jawi HTR \(Kraken 7\.3\)|Document OCR \(Printed\)|DBP Malay Translator|Image Restoration & Upscale|Face Biometrics & ID|Media Forensics & Authenticity|Scene & Object Vision|Archive Search & Catalog|All-in-One \(Full ArkibVision\))$/.test(txt) ||
+        /^(Enterprise Vision & Identity|ArkibVision Orchestrator|Jawi HTR \(Kraken 7\.3\)|Document OCR \(Printed\)|DBP Malay Translator|Image Restoration & Upscale|Face Biometrics & ID|Media Forensics & Authenticity|Scene & Object Vision|Archive Search & Catalog|All-in-One \(Full ArkibVision\))$/.test(txt) ||
         /^(Ran|Running)\s+arkib-[a-z0-9-]+\b/i.test(txt)
       ) {
         var row = el.closest('h2') || (el.tagName === 'BUTTON' ? el : el.parentElement);

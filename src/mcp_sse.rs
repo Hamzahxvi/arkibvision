@@ -561,6 +561,49 @@ pub(crate) async fn dispatch_tool(
                     &arg_str(&args, "after_path"),
                     &arg_str(&args, "title"),
                 )),
+                "arkib_list_skills" => {
+                    let data_dir = svc.cfg.project_root.join("data");
+                    let skills = crate::memory::list_skills(&data_dir);
+                    Ok(json!({ "count": skills.len(), "skills": skills }))
+                }
+                "arkib_save_skill" => {
+                    let data_dir = svc.cfg.project_root.join("data");
+                    let name = arg_str(&args, "name");
+                    let desc = arg_str(&args, "description");
+                    let confirm = arg_bool(&args, "confirm_overwrite", false);
+                    let steps: Vec<crate::memory::SkillStep> = args
+                        .get("steps")
+                        .and_then(|v| serde_json::from_value(v.clone()).ok())
+                        .unwrap_or_else(|| {
+                            crate::memory::load_recent_episodes(&data_dir, 1)
+                                .into_iter()
+                                .next()
+                                .map(|e| e.steps)
+                                .unwrap_or_default()
+                        });
+                    match crate::memory::save_skill(
+                        &data_dir,
+                        &name,
+                        &desc,
+                        steps,
+                        vec!["no_arabic_harakat".into(), "anti_indonesian_dbp_gate".into()],
+                        confirm,
+                    ) {
+                        Ok((sk, diff)) => Ok(json!({ "skill": sk, "review_diff": diff })),
+                        Err(e) => Err(e),
+                    }
+                }
+                "arkib_review_reflections" => {
+                    let data_dir = svc.cfg.project_root.join("data");
+                    let approve_id = arg_str(&args, "approve_id");
+                    if !approve_id.is_empty() {
+                        crate::memory::approve_reflection(&data_dir, &approve_id)
+                            .map(|n| json!({ "approved": n }))
+                    } else {
+                        let notes = crate::memory::load_all_reflections(&data_dir);
+                        Ok(json!({ "count": notes.len(), "reflections": notes }))
+                    }
+                }
                 _ => Err(format!("Unknown tool: {tool}")),
             })
             .await
@@ -817,6 +860,47 @@ pub fn tool_definitions() -> Vec<Value> {
                         }
                     }
                 }),
+                json!({
+                    "name": "arkib_list_skills",
+                    "description": "List all saved reusable ArkibVision workflow skills (data/skills/*.json).",
+                    "inputSchema": { "type": "object", "properties": {} }
+                }),
+                json!({
+                    "name": "arkib_save_skill",
+                    "description": "Save the last verified multi-step workflow (or custom steps) as a reusable skill with Tier 2 overwrite diff review.",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "name": { "type": "string" },
+                            "description": { "type": "string" },
+                            "confirm_overwrite": { "type": "boolean", "default": false }
+                        },
+                        "required": ["name"]
+                    }
+                }),
+                json!({
+                    "name": "arkib_run_skill",
+                    "description": "Execute a saved reusable ArkibVision workflow skill by name across specialist agents.",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "skill_name": { "type": "string" },
+                            "text": { "type": "string" },
+                            "image_path": { "type": "string" }
+                        },
+                        "required": ["skill_name"]
+                    }
+                }),
+                json!({
+                    "name": "arkib_review_reflections",
+                    "description": "List agent self-reflection lessons learned from past failures, or approve a DRAFT reflection rule by ID.",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "approve_id": { "type": "string" }
+                        }
+                    }
+                }),
             ]
         })
         .clone()
@@ -829,7 +913,7 @@ mod tests {
     #[test]
     fn test_mcp_tool_catalog_and_host_guard() {
         let tools = tool_definitions();
-        assert_eq!(tools.len(), 21);
+        assert_eq!(tools.len(), 25);
         for t in &tools {
             let name = t["name"].as_str().unwrap_or("");
             assert!(name.starts_with("arkib_"));
