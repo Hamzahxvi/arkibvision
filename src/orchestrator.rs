@@ -586,35 +586,61 @@ pub fn preprocess_jawi_image_for_ocr(image_path: &str) -> (String, String, Strin
         }
     }
 
+    // Tight-crop to ink bounding box (+16px white margin) so empty borders don't waste CPU vision tokens
+    let mut bx0 = w;
+    let mut by0 = h;
+    let mut bx1 = 0u32;
+    let mut by1 = 0u32;
+    for y in 0..h {
+        for x in 0..w {
+            if gray.get_pixel(x, y)[0] < 175 {
+                if x < bx0 { bx0 = x; }
+                if y < by0 { by0 = y; }
+                if x > bx1 { bx1 = x; }
+                if y > by1 { by1 = y; }
+            }
+        }
+    }
+    let tight_gray = if bx0 < bx1 && by0 < by1 {
+        let px0 = bx0.saturating_sub(16);
+        let py0 = by0.saturating_sub(16);
+        let px1 = (bx1 + 16).min(w);
+        let py1 = (by1 + 16).min(h);
+        image::imageops::crop_imm(&gray, px0, py0, px1 - px0, py1 - py0).to_image()
+    } else {
+        gray
+    };
+    let (tw, th) = tight_gray.dimensions();
+
     let dir = std::path::PathBuf::from("data").join("temp_chat_uploads");
     let _ = std::fs::create_dir_all(&dir);
     let ts = unix_now_ms();
     let path_1x = dir.join(format!("preproc_jawi_1x_{ts}.png"));
-    let kraken_path = if gray.save(&path_1x).is_ok() {
+    let kraken_path = if tight_gray.save(&path_1x).is_ok() {
         path_1x.to_string_lossy().to_string()
     } else {
         image_path.to_string()
     };
 
-    let (out_img, out_w, out_h) = if w < 600 && h < 600 {
-        let nw = w * 2;
-        let nh = h * 2;
+    let (out_img, out_w, out_h) = if tw < 420 && th < 420 {
+        let nw = tw * 2;
+        let nh = th * 2;
         (
-            image::imageops::resize(&gray, nw, nh, image::imageops::FilterType::Lanczos3),
+            image::imageops::resize(&tight_gray, nw, nh, image::imageops::FilterType::Lanczos3),
             nw,
             nh,
         )
-    } else if w > 1000 || h > 1000 {
-        let scale = 1000.0 / (w.max(h) as f32);
-        let nw = ((w as f32) * scale).round().max(1.0) as u32;
-        let nh = ((h as f32) * scale).round().max(1.0) as u32;
+    } else if tw > 800 || th > 800 {
+        let scale = 800.0 / (tw.max(th) as f32);
+        let nw = ((tw as f32) * scale).round().max(1.0) as u32;
+        let nh = ((th as f32) * scale).round().max(1.0) as u32;
         (
-            image::imageops::resize(&gray, nw, nh, image::imageops::FilterType::Lanczos3),
+            image::imageops::resize(&tight_gray, nw, nh, image::imageops::FilterType::Lanczos3),
             nw,
             nh,
         )
     } else {
-        (gray, w, h)
+        (tight_gray, tw, th)
     };
 
     let out_path = dir.join(format!("preproc_jawi_2x_{ts}.png"));
@@ -905,45 +931,16 @@ pub async fn call_jawi_qwen_guarded(image_path: &str, expected_lines: usize) -> 
         .build()
         .ok()?;
 
-    // Universal 999-image guarantee: crop tight single-line strips via horizontal ink projection
-    // so EVERY visual line is guaranteed to become its own table row!
-    let line_crops = segment_jawi_line_crops(image_path);
-    if line_crops.len() >= 2 && line_crops.len() <= 12 {
-        let total = line_crops.len();
-        let mut out_lines: Vec<String> = Vec::with_capacity(total);
-        let single_prompt = "Transcribe this single line of Jawi text. Output ONLY the Jawi words on one line, no explanation, no Arabic diacritics/harakat.";
-        for (i, crop_path) in line_crops.iter().enumerate() {
-            trace_update_last(
-                "Accuracy gate → jawi-ocr-qwen-v2",
-                format!("Reading segmented line {}/{total} (tight 56px strip)", i + 1),
-                "running",
-            );
-            if let Some(txt) = call_jawi_qwen_single(&client, crop_path, single_prompt).await {
-                let one_line = txt
-                    .lines()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .collect::<Vec<_>>()
-                    .join(" ");
-                let cleaned = normalize_qwen_jawi_lines(&one_line).replace('\n', " ");
-                if !cleaned.trim().is_empty() {
-                    out_lines.push(cleaned.trim().to_string());
-                }
-            }
-        }
-        if !out_lines.is_empty() {
-            return Some(out_lines.join("\n"));
-        }
-    }
-
-    // Fallback for single-line images or >12-line full pages
-    let prompt = if expected_lines > 1 {
-        let nums: String = (1..=expected_lines)
+    // Use 1 fast call on the tight-cropped cleaned image with exact line count (4x faster on CPU than N separate VLM calls!)
+    let seg_lines = segment_jawi_line_crops(image_path).len();
+    let n_lines = if seg_lines >= 2 { seg_lines } else { expected_lines };
+    let prompt = if n_lines > 1 {
+        let nums: String = (1..=n_lines)
             .map(|i| format!("{i}. "))
             .collect::<Vec<_>>()
             .join(", ");
         format!(
-            "This image has {expected_lines} visual lines of Jawi text. Transcribe EVERY line from top to bottom, prefixing each line with {nums}on its own line. Output ONLY the {expected_lines} numbered Jawi lines, no explanation, no Arabic harakat."
+            "This image has {n_lines} visual lines of Jawi text. Transcribe EVERY line from top to bottom, prefixing each line with {nums}on its own line. Output ONLY the {n_lines} numbered Jawi lines, no explanation, no Arabic harakat."
         )
     } else {
         "Transcribe all Jawi text in this image line by line, putting each visual line on its own separate newline. Keep line breaks exactly as shown in the image. Output ONLY the Jawi lines, no explanation, no Arabic diacritics/harakat.".to_string()
