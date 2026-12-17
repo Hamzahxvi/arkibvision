@@ -1450,6 +1450,36 @@ fn decode_line_with_stats(line: &str) -> LineDecodeStats {
                 continue;
             }
 
+            // 2.5. Safe vertical-stroke OCR repair (`ل` <-> `ا`, e.g., جلوي -> جاوي / Jawi)
+            // Runs before speculative suffix morphology so short OCR slips like `جلوي` don't
+            // get mis-parsed as `جلو + ي` ("jelui"). Only accepts an unambiguous single exact
+            // hit in the DBP lexicon.
+            if (4..=6).contains(&norm_key.chars().count())
+                && (norm_key.contains('ل') || norm_key.contains('ا'))
+            {
+                let chars: Vec<char> = norm_key.chars().collect();
+                let mut alif_lam_hits: Vec<(&str, &str)> = Vec::new();
+                for (i, &ch) in chars.iter().enumerate() {
+                    if ch == 'ل' || ch == 'ا' {
+                        let mut swapped = chars.clone();
+                        swapped[i] = if ch == 'ل' { 'ا' } else { 'ل' };
+                        let cand: String = swapped.into_iter().collect();
+                        if let Some((jw, rw)) = lookup_jawi_exact(&cand, lex)
+                            && !alif_lam_hits.iter().any(|(_, r)| r.eq_ignore_ascii_case(rw))
+                        {
+                            alif_lam_hits.push((jw, rw));
+                        }
+                    }
+                }
+                if alif_lam_hits.len() == 1 {
+                    let (j_word, r_word) = alif_lam_hits[0];
+                    matched_jawi_tokens += 1;
+                    jawi_out.push(format!("{prefix}{j_word}{suffix}"));
+                    rumi_out.push(format!("{rumi_prefix}{r_word}{rumi_suffix}"));
+                    continue;
+                }
+            }
+
             // 3. Deterministic morphological prefix/suffix match validated against FST roots
             if let Some(morph_rumi) = lookup_jawi_morphological(&norm_key, lex) {
                 matched_jawi_tokens += 1;
@@ -1471,19 +1501,111 @@ fn decode_line_with_stats(line: &str) -> LineDecodeStats {
             }
 
             // 4.5. Single-candidate dotless rasm skeleton recovery (e.g., قيعكن -> ڤيڠݢن / pinggan)
+            // Guard: short words (< 7 chars) allow at most 1 dot-change; longer words allow at most 2.
             let skel = jawi_rasm_skeleton(&norm_key);
             if let Some(cands) = jawi_rasm_index().get(&skel) {
+                let key_chars: Vec<char> = norm_key.chars().collect();
+                let target_len = key_chars.len();
+                let max_dot_diff = if target_len < 7 { 1 } else { 2 };
                 let mut same_len: Vec<(&str, &str)> = Vec::new();
-                let target_len = norm_key.chars().count();
                 for &(cj, cr) in cands {
-                    if normalize_jawi_key(cj).chars().count() == target_len
-                        && !same_len.iter().any(|(_, r)| r.eq_ignore_ascii_case(cr))
-                    {
-                        same_len.push((cj, cr));
+                    let cand_norm = normalize_jawi_key(cj);
+                    let cand_chars: Vec<char> = cand_norm.chars().collect();
+                    if cand_chars.len() == target_len {
+                        let diff = key_chars
+                            .iter()
+                            .zip(cand_chars.iter())
+                            .filter(|(a, b)| a != b)
+                            .count();
+                        if (1..=max_dot_diff).contains(&diff)
+                            && !same_len.iter().any(|(_, r)| r.eq_ignore_ascii_case(cr))
+                        {
+                            same_len.push((cj, cr));
+                        }
                     }
                 }
                 if same_len.len() == 1 {
                     let (j_word, r_word) = same_len[0];
+                    matched_jawi_tokens += 1;
+                    jawi_out.push(format!("{prefix}{j_word}{suffix}"));
+                    rumi_out.push(format!("{rumi_prefix}{r_word}{rumi_suffix}"));
+                    continue;
+                }
+            }
+
+            // 4.6. Safe vertical-stroke OCR repair (`ل` <-> `ا`, e.g., جلوي -> جاوي / Jawi)
+            // Only accepts an unambiguous single exact hit in the DBP lexicon.
+            if norm_key.chars().count() >= 4 && (norm_key.contains('ل') || norm_key.contains('ا')) {
+                let chars: Vec<char> = norm_key.chars().collect();
+                let mut alif_lam_hits: Vec<(&str, &str)> = Vec::new();
+                for (i, &ch) in chars.iter().enumerate() {
+                    if ch == 'ل' || ch == 'ا' {
+                        let mut swapped = chars.clone();
+                        swapped[i] = if ch == 'ل' { 'ا' } else { 'ل' };
+                        let cand: String = swapped.into_iter().collect();
+                        if let Some((jw, rw)) = lookup_jawi_exact(&cand, lex)
+                            && !alif_lam_hits.iter().any(|(_, r)| r.eq_ignore_ascii_case(rw))
+                        {
+                            alif_lam_hits.push((jw, rw));
+                        }
+                    }
+                }
+                if alif_lam_hits.len() == 1 {
+                    let (j_word, r_word) = alif_lam_hits[0];
+                    matched_jawi_tokens += 1;
+                    jawi_out.push(format!("{prefix}{j_word}{suffix}"));
+                    rumi_out.push(format!("{rumi_prefix}{r_word}{rumi_suffix}"));
+                    continue;
+                }
+            }
+
+            // 4.7. Safe dropped-`ر` in Malay `بر-` prefix + optional classical final `ا`
+            // (e.g., بهركا -> برهرݢ / berharga, برهرݢا -> برهرݢ / berharga)
+            if norm_key.chars().count() >= 4 {
+                let mut ber_candidates: Vec<String> = Vec::new();
+                if let Some(stem_no_a) = norm_key.strip_suffix('ا')
+                    && stem_no_a.chars().count() >= 3
+                {
+                    ber_candidates.push(stem_no_a.to_string());
+                }
+                if norm_key.starts_with('ب') && !norm_key.starts_with("بر") {
+                    let rest = &norm_key['ب'.len_utf8()..];
+                    let with_ber = format!("بر{rest}");
+                    if let Some(stem_no_a) = with_ber.strip_suffix('ا') {
+                        ber_candidates.push(stem_no_a.to_string());
+                    }
+                    ber_candidates.push(with_ber);
+                }
+                let mut ber_hits: Vec<(&str, &str)> = Vec::new();
+                for cand in &ber_candidates {
+                    if let Some((jw, rw)) = lookup_jawi_exact(cand, lex) {
+                        if !ber_hits.iter().any(|(_, r)| r.eq_ignore_ascii_case(rw)) {
+                            ber_hits.push((jw, rw));
+                        }
+                        continue;
+                    }
+                    let c_skel = jawi_rasm_skeleton(cand);
+                    if let Some(rcands) = jawi_rasm_index().get(&c_skel) {
+                        let c_chars: Vec<char> = cand.chars().collect();
+                        for &(cj, cr) in rcands {
+                            let cj_chars: Vec<char> = normalize_jawi_key(cj).chars().collect();
+                            if cj_chars.len() == c_chars.len() {
+                                let diff = c_chars
+                                    .iter()
+                                    .zip(cj_chars.iter())
+                                    .filter(|(a, b)| a != b)
+                                    .count();
+                                if diff == 1
+                                    && !ber_hits.iter().any(|(_, r)| r.eq_ignore_ascii_case(cr))
+                                {
+                                    ber_hits.push((cj, cr));
+                                }
+                            }
+                        }
+                    }
+                }
+                if ber_hits.len() == 1 {
+                    let (j_word, r_word) = ber_hits[0];
                     matched_jawi_tokens += 1;
                     jawi_out.push(format!("{prefix}{j_word}{suffix}"));
                     rumi_out.push(format!("{rumi_prefix}{r_word}{rumi_suffix}"));
@@ -1638,10 +1760,16 @@ pub fn decode_jawi_text(text: String) -> Result<Value, String> {
 /// (*titik*) OCR errors (e.g. ب/ت/ث, ج/چ/ح/خ, ف/ڤ/ق, ك/ݢ, ن/ڽ) collapse to the same key.
 pub fn jawi_rasm_skeleton(s: &str) -> String {
     let norm = normalize_jawi_key(s);
+    let chars: Vec<char> = norm.chars().collect();
+    let last_idx = chars.len().saturating_sub(1);
     let mut out = String::with_capacity(norm.len());
-    for ch in norm.chars() {
+    for (idx, ch) in chars.into_iter().enumerate() {
+        let is_final = idx == last_idx;
         let mapped = match ch {
             'ا' | 'أ' | 'إ' | 'آ' | 'ٱ' => 'A',
+            // Final ي/ى (descending loop) and final ن/ڽ (deep bowl) are visually distinct from final ب/ت/ث
+            'ي' | 'ی' | 'ى' if is_final => 'Y',
+            'ن' | 'ڽ' if is_final => 'N',
             'ب' | 'ت' | 'ث' | 'ن' | 'ڽ' | 'پ' | 'ي' | 'ی' | 'ى' => 'B',
             'ج' | 'چ' | 'ح' | 'خ' => 'H',
             'د' | 'ذ' => 'D',
@@ -1813,6 +1941,7 @@ pub fn post_correct_jawi_ocr_guarded(
             let key_chars: Vec<char> = norm_key.chars().collect();
             let mut matched_cands: Vec<(usize, &str, &str)> = Vec::new();
             let mut seen_norm: Vec<String> = Vec::new();
+            let max_dot_diff = if key_chars.len() < 7 { 1 } else { 2 };
             for &(cand_jawi, cand_rumi) in cands {
                 let cand_norm = normalize_jawi_key(cand_jawi);
                 let cand_chars: Vec<char> = cand_norm.chars().collect();
@@ -1824,7 +1953,7 @@ pub fn post_correct_jawi_ocr_guarded(
                     .zip(cand_chars.iter())
                     .filter(|(a, b)| a != b)
                     .count();
-                if (1..=2).contains(&diff) && !seen_norm.contains(&cand_norm) {
+                if (1..=max_dot_diff).contains(&diff) && !seen_norm.contains(&cand_norm) {
                     seen_norm.push(cand_norm);
                     matched_cands.push((diff, cand_jawi, cand_rumi));
                 }
@@ -2288,5 +2417,15 @@ mod tests {
             .filter_map(Value::as_str)
             .collect();
         assert_eq!(pel_lines, vec!["menulis", "memakai", "mengarang", "menyapu"]);
+    }
+
+    #[test]
+    fn test_kraken_v4_jawi_alif_lam_and_berharga_repair() {
+        let ocr = "توليسن جلوي اداله واريثن بودايا بڠسا ملايو يڠ امت بهركا\nبهاس ملايو دتوليس دالم توليسن جلوي دان رومي سباݢاي بهاس كبڠساءن";
+        let out = decode_jawi_text(ocr.to_string()).unwrap();
+        let rumi = out["standard_malay_rumi_text"].as_str().unwrap_or("");
+        assert!(!rumi.to_ascii_lowercase().contains("celut"), "Must NEVER mutate جلوي into celut: {rumi}");
+        assert!(rumi.to_ascii_lowercase().contains("tulisan jawi adalah warisan budaya bangsa melayu yang amat berharga"), "Line 1 mismatch: {rumi}");
+        assert!(rumi.to_ascii_lowercase().contains("bahasa melayu ditulis dalam tulisan jawi dan rumi sebagai bahasa kebangsaan"), "Line 2 mismatch: {rumi}");
     }
 }
