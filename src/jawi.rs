@@ -1781,8 +1781,18 @@ pub fn decode_jawi_text(text: String) -> Result<Value, String> {
         raw_lines
     };
 
+    let has_any_jawi_line = effective_lines.iter().any(|l| {
+        l.chars()
+            .any(|c| ('\u{0600}'..='\u{06FF}').contains(&c) || ('\u{0750}'..='\u{077F}').contains(&c))
+    });
+
     for ln in &effective_lines {
         let stats = decode_line_with_stats(ln);
+        // On bilingual Jawi+Rumi signboards, ignore Rumi-only subtitle lines when building the
+        // 1-to-1 `| Teks Jawi | Rumi |` alignment so Jawi & Rumi rows NEVER drift out of sync.
+        if has_any_jawi_line && stats.jawi.is_empty() {
+            continue;
+        }
         total_jawi += stats.total_jawi_tokens;
         matched_jawi += stats.matched_jawi_tokens;
         old_hits += stats.old_jawi_hits;
