@@ -312,7 +312,42 @@ pub fn plan_deterministic(user_text: &str, has_image: bool) -> ExecutionPlan {
         reasons.push("assess image quality & conservation");
     }
 
-    // 7. Archive Search / System Health
+    // 7. Archival IDP: Named Entity Recognition (NER), Optical Mark Recognition (OMR), & W3C hOCR
+    let wants_ner = low.contains("ner")
+        || low.contains("named entity")
+        || low.contains("entiti")
+        || low.contains("ekstrak entiti");
+    if wants_ner {
+        steps.push(SkillStep {
+            agent: "idp_ner".into(),
+            action: "extract_entities".into(),
+            params: json!({}),
+        });
+        reasons.push("extract archival named entities (NER)");
+    }
+    let wants_omr = low.contains("omr")
+        || low.contains("checkbox")
+        || low.contains("kotak tanda")
+        || low.contains("borang tanda");
+    if wants_omr && has_image {
+        steps.push(SkillStep {
+            agent: "idp_omr".into(),
+            action: "detect_omr".into(),
+            params: json!({}),
+        });
+        reasons.push("detect checkboxes & form marks (OMR)");
+    }
+    let wants_hocr = low.contains("hocr");
+    if wants_hocr {
+        steps.push(SkillStep {
+            agent: "idp_hocr".into(),
+            action: "export_hocr".into(),
+            params: json!({}),
+        });
+        reasons.push("export W3C hOCR 1.2");
+    }
+
+    // 8. Archive Search / System Health
     let wants_search = low.contains("cari dokumen")
         || low.contains("search document")
         || low.contains("cari rekod")
@@ -1480,6 +1515,52 @@ pub async fn execute_plan(
                     .unwrap_or("Semakan forensik selesai.");
                 sections.push(format!("**Ketulenan / Integriti:** `{verdict}` — {summary}"));
                 bus_msg.payload = res;
+            }
+            "idp_ner" => {
+                trace_push(
+                    "Running Archival NER",
+                    "Extracting PERSON, ORG, LOCATION, DATE_MASIHI, DATE_HIJRI & REF_CODE",
+                    "tool",
+                );
+                let ner = crate::idp::extract_archival_ner(&current_text);
+                sections.push(crate::idp::format_ner_markdown(&ner));
+                bus_msg.payload = serde_json::to_value(&ner).unwrap_or_else(|_| json!({}));
+            }
+            "idp_omr" => {
+                trace_push(
+                    "Running Optical Mark Recognition (OMR)",
+                    "Detecting checked [x] & unchecked [ ] boxes on scanned form",
+                    "tool",
+                );
+                match crate::idp::detect_omr_marks(&current_image) {
+                    Ok(omr) => {
+                        sections.push(crate::idp::format_omr_markdown(&omr));
+                        bus_msg.payload = serde_json::to_value(&omr).unwrap_or_else(|_| json!({}));
+                    }
+                    Err(e) => sections.push(format!("Pengesanan OMR gagal: {e}")),
+                }
+            }
+            "idp_hocr" => {
+                trace_push(
+                    "Generating W3C hOCR 1.2",
+                    "Building standards-compliant hOCR HTML with bounding boxes",
+                    "tool",
+                );
+                let lines: Vec<crate::idp::HocrLine> = current_text
+                    .lines()
+                    .map(str::trim)
+                    .filter(|l| !l.is_empty())
+                    .enumerate()
+                    .map(|(i, l)| crate::idp::HocrLine {
+                        text: l.to_string(),
+                        bbox: [10, (i as u32) * 44, 790, (i as u32) * 44 + 38],
+                        confidence: 0.95,
+                        is_rtl: l.chars().any(|c| ('\u{0600}'..='\u{077F}').contains(&c)),
+                    })
+                    .collect();
+                let html = crate::idp::generate_hocr("1", 800, ((lines.len() as u32) * 48).max(120), &lines);
+                sections.push(format!("### Eksport W3C hOCR 1.2\n```html\n{html}\n```"));
+                bus_msg.payload = json!({ "hocr_lines": lines.len() });
             }
             "archive_catalog" => {
                 trace_push(

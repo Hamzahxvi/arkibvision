@@ -44,6 +44,10 @@ pub fn direct_chat_router(service: Arc<ArkibService>) -> Router {
                 .delete(jawi_feedback_delete_handler)
                 .options(jawi_feedback_options),
         )
+        .route(
+            "/v1/idp/analyze",
+            post(idp_analyze_handler).options(jawi_feedback_options),
+        )
         .route("/v1/chat/completions", post(chat_completions_handler))
         .with_state(service)
 }
@@ -108,6 +112,53 @@ async fn jawi_feedback_delete_handler(
             .into_response(),
         Err(e) => (StatusCode::BAD_REQUEST, Json(json!({ "error": e }))).into_response(),
     };
+    resp.headers_mut()
+        .insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*"));
+    resp
+}
+
+/// Standalone Intelligent Document Processing endpoint (`POST /v1/idp/analyze`):
+/// Returns Archival NER (`PERSON`/`ORG`/`LOCATION`/`DATE_MASIHI`/`DATE_HIJRI`/`REF_CODE`),
+/// W3C hOCR 1.2 HTML, and optional Optical Mark Recognition (`OMR` checkbox detection) when `image_base64` is supplied.
+async fn idp_analyze_handler(Json(body): Json<Value>) -> Response {
+    let text = body.get("text").and_then(Value::as_str).unwrap_or("");
+    let mut img_path: Option<String> = None;
+    let mut width = 800u32;
+    let mut height = 600u32;
+    if let Some(b64_raw) = body.get("image_base64").and_then(Value::as_str)
+        && !b64_raw.trim().is_empty()
+    {
+        let uri = if b64_raw.trim().starts_with("data:image/") {
+            b64_raw.to_string()
+        } else {
+            format!("data:image/png;base64,{}", b64_raw.trim())
+        };
+        if let Some(p) = decode_data_uri_to_temp_file(&uri) {
+            if let Ok(dims) = image::image_dimensions(&p) {
+                width = dims.0;
+                height = dims.1;
+            }
+            img_path = Some(p);
+        }
+    }
+    let hocr_lines: Vec<crate::idp::HocrLine> = text
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .enumerate()
+        .map(|(i, ln)| {
+            let y0 = (i as u32) * 44;
+            let is_rtl = ln.chars().any(|c| ('\u{0600}'..='\u{077F}').contains(&c));
+            crate::idp::HocrLine {
+                text: ln.to_string(),
+                bbox: [10, y0, width.saturating_sub(10).max(20), y0 + 38],
+                confidence: 0.95,
+                is_rtl,
+            }
+        })
+        .collect();
+    let bundle = crate::idp::idp_bundle_json(text, img_path.as_deref(), &hocr_lines, width, height);
+    let mut resp = (StatusCode::OK, Json(bundle)).into_response();
     resp.headers_mut()
         .insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*"));
     resp

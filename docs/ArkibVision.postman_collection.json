@@ -393,6 +393,34 @@
           }
         },
         {
+          "name": "POST IDP Analyze (NER + W3C hOCR + OMR)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "pm.test('Returns NER entities and hOCR', function () {",
+                  "  var j = pm.response.json();",
+                  "  pm.expect(j.ner.total_entities).to.be.above(0);",
+                  "  pm.expect(j.hocr).to.include('ocr_page');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"text\": \"Surat rasmi ANM/1957/001 daripada Tunku Abdul Rahman di Arkib Negara Malaysia, Kuala Lumpur bertarikh 31 Ogos 1957 bersamaan 5 Safar 1377 H.\"\n}"
+            },
+            "url": "{{base_url}}/v1/idp/analyze"
+          }
+        },
+        {
           "name": "POST Save Human Jawi Confirmation (Learning Memory)",
           "event": [
             {

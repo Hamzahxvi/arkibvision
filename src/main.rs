@@ -13,6 +13,7 @@ mod conservation;
 mod direct_chat;
 mod export;
 mod forensics;
+mod idp;
 mod jawi;
 mod mcp_sse;
 mod memory;

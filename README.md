@@ -457,6 +457,7 @@ ArkibVision exposes a standalone HTTP REST & OpenAI-compatible API on **`http://
 | **`GET`** | `http://localhost:8011/health` | Check local Kraken 7.3 Jawi HTR microservice health. |
 | **`POST`** | `http://localhost:8005/v1/chat/completions` | Run Jawi HTR, Document OCR, Malay Translator, Image Restoration, Face Biometrics, Media Forensics, or Multi-Agent Orchestrator directly. |
 | **`POST`** | `http://localhost:3080/api/agents/v1/chat/completions` | Call any of the 8 LibreChat-managed ArkibVision Agents via Bearer Agent API Key (`Authorization: Bearer <key>`). |
+| **`POST`** | `http://localhost:8005/v1/idp/analyze` | Run Intelligent Document Processing bundle: Archival NER (`PERSON`/`ORG`/`LOCATION`/`DATE`/`REF_CODE`), W3C hOCR 1.2 export, and OMR checkbox detection. |
 | **`POST`** | `http://localhost:8005/v1/jawi-feedback` | Save a human-confirmed Jawi/Rumi correction or word-split rule to live memory (`data/memory/jawi_corrections.jsonl`). |
 | **`DELETE`** | `http://localhost:8005/v1/jawi-feedback` | Undo/remove a previously saved Jawi correction (`{"raw_ocr":"..."}`). |
 | **`POST`** | `http://localhost:8005/admin/api/login` | Authenticate an Admin session (`{"username":"admin","password":"..."}`). |
