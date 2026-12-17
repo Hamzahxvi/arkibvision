@@ -611,13 +611,33 @@ pub fn preprocess_jawi_image_for_ocr(image_path: &str) -> (String, String, Strin
             p[0] = if v > 180 { 255 } else { v };
         }
     } else {
-        let lo = sorted[(n * 2) / 100] as f32;
-        let hi = sorted[((n * 98) / 100).min(n - 1)]
-            .max(sorted[(n * 2) / 100].saturating_add(1)) as f32;
+        // Local background illumination flattening (removes yellowed/stained 1960s newsprint shadows
+        // while keeping faint ink sharp): estimate local paper brightness via 1/16 downscale + blur.
+        let mut raw_gray = image::GrayImage::new(w, h);
+        for (idx, p) in raw_gray.pixels_mut().enumerate() {
+            p[0] = r_vals[idx];
+        }
+        let bw = (w / 16).max(8);
+        let bh = (h / 16).max(8);
+        let bg_small = image::imageops::resize(&raw_gray, bw, bh, image::imageops::FilterType::Triangle);
+        let bg_blur = image::imageops::blur(&bg_small, 2.0);
+        let bg_full = image::imageops::resize(&bg_blur, w, h, image::imageops::FilterType::Triangle);
+
+        let mut flat_vals: Vec<u8> = Vec::with_capacity((w * h) as usize);
+        for (raw_p, bg_p) in raw_gray.pixels().zip(bg_full.pixels()) {
+            let bg_v = (bg_p[0] as f32).max(40.0);
+            let norm_v = ((raw_p[0] as f32 / bg_v) * 245.0).clamp(0.0, 255.0) as u8;
+            flat_vals.push(norm_v);
+        }
+        let mut f_sorted = flat_vals.clone();
+        f_sorted.sort_unstable();
+        let lo = f_sorted[(n * 2) / 100] as f32;
+        let hi = f_sorted[((n * 98) / 100).min(n - 1)]
+            .max(f_sorted[(n * 2) / 100].saturating_add(1)) as f32;
         let span = (hi - lo).max(1.0);
         for (idx, p) in gray.pixels_mut().enumerate() {
-            let v = (((r_vals[idx] as f32 - lo) / span) * 255.0).clamp(0.0, 255.0) as u8;
-            p[0] = if v > 185 { 255 } else { v };
+            let v = (((flat_vals[idx] as f32 - lo) / span) * 255.0).clamp(0.0, 255.0) as u8;
+            p[0] = if v > 195 { 255 } else { v };
         }
     }
 

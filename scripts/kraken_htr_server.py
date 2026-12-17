@@ -133,8 +133,38 @@ def _horizontal_projection_lines(im: Image.Image) -> List[BBoxLine]:
         med_h = heights[len(heights) // 2]
         raw_bands = [(y0, y1) for y0, y1 in raw_bands if (y1 - y0) >= max(12, int(med_h * 0.35))]
 
-    bands = [(max(y0_trim, y0 - 10), min(y1_trim, y1 + 10)) for y0, y1 in raw_bands]
-    return [BBoxLine(id=f"line_{i}", bbox=(x0_trim, y0, x1_trim, y1)) for i, (y0, y1) in enumerate(bands)]
+    # Multi-column newspaper fallback: if a tall band (>=110px on wide pages) didn't split
+    # horizontally (e.g. a photo on the left blocking gaps beside a right-side Jawi article),
+    # try splitting the right half (RTL primary column) independently.
+    final_boxes: List[tuple] = []
+    for y0, y1 in raw_bands:
+        band_h = y1 - y0
+        if band_h >= 110 and inner_w >= 450:
+            rx0 = x0_trim + int(inner_w * 0.52)
+            r_dark = dark[y0:y1, rx0:x1_trim]
+            r_w = max(1, x1_trim - rx0)
+            r_ink = r_dark.sum(axis=1)
+            r_min = max(3, int(r_w * 0.02))
+            sub_bands = []
+            s_in = False
+            s_start = 0
+            for sy in range(band_h):
+                if r_ink[sy] >= r_min and not s_in:
+                    s_in = True
+                    s_start = sy
+                elif r_ink[sy] < r_min and s_in:
+                    s_in = False
+                    if sy - s_start >= 10:
+                        sub_bands.append((y0 + s_start, y0 + sy))
+            if s_in and band_h - s_start >= 10:
+                sub_bands.append((y0 + s_start, y1))
+            if len(sub_bands) >= 2:
+                for sy0, sy1 in sub_bands:
+                    final_boxes.append((rx0, max(y0_trim, sy0 - 6), x1_trim, min(y1_trim, sy1 + 6)))
+                continue
+        final_boxes.append((x0_trim, max(y0_trim, y0 - 10), x1_trim, min(y1_trim, y1 + 10)))
+
+    return [BBoxLine(id=f"line_{i}", bbox=box) for i, box in enumerate(final_boxes)]
 
 
 def _to_bbox_segmentation(im_rec: Image.Image, im_seg: Image.Image, text_dir: str) -> Segmentation:
