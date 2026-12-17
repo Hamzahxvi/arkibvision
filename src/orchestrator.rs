@@ -1028,7 +1028,10 @@ pub fn build_human_review_word_table(base: &Path, dec: &Value) -> String {
             } else {
                 crate::jawi::suggest_jawi_candidate(raw_jawi)
                     .map(|(j, r)| (format!("`{j}`"), format!("`{r}`")))
-                    .unwrap_or_else(|| ("—".to_string(), "—".to_string()))
+                    .unwrap_or_else(|| {
+                        let phonetic = crate::jawi::phonetic_rumi_guess(raw_jawi);
+                        ("—".to_string(), format!("`{phonetic}`"))
+                    })
             };
 
             rows.push(format!(

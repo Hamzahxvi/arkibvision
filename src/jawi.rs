@@ -1373,6 +1373,37 @@ fn decode_line_with_stats(line: &str) -> LineDecodeStats {
                 continue;
             }
 
+            // Arabic-Indic percentages & fractions (e.g. "١٠٪" -> "10%", "١٠/١٠" -> "10/10")
+            let digit_pct = digit_trans.replace('٪', "%");
+            if digit_pct
+                .chars()
+                .all(|c| c.is_ascii_digit() || matches!(c, '%' | '/' | '.' | ',' | '(' | ')'))
+                && digit_pct.chars().any(|c| c.is_ascii_digit())
+                && (digit_pct.contains('%') || digit_pct.contains('/'))
+            {
+                jawi_out.push(tok.to_string());
+                rumi_out.push(digit_pct);
+                continue;
+            }
+
+            // Parenthesized Jawi list bullets: (ا) -> (a), (ب) -> (b), (ج) -> (c), (د) -> (d), (ه) -> (e)
+            if tok.starts_with('(') && tok.ends_with(')') {
+                let inner_bullet = normalize_jawi_key(tok.trim_matches(|c| c == '(' || c == ')'));
+                let rumi_bullet = match inner_bullet.as_str() {
+                    "ا" => Some("(a)"),
+                    "ب" => Some("(b)"),
+                    "ج" => Some("(c)"),
+                    "د" => Some("(d)"),
+                    "ه" => Some("(e)"),
+                    _ => None,
+                };
+                if let Some(rb) = rumi_bullet {
+                    jawi_out.push(tok.to_string());
+                    rumi_out.push(rb.to_string());
+                    continue;
+                }
+            }
+
             // Standalone reduplication marker `٢` / `2` following a word (e.g. `تؤراغ ٢`)
             if (tok == "٢" || tok == "2") && !rumi_out.is_empty() {
                 if let Some(last_r) = rumi_out.last_mut() {
@@ -1684,6 +1715,24 @@ fn decode_line_with_stats(line: &str) -> LineDecodeStats {
 fn decode_line_inner(line: &str) -> (String, String) {
     let stats = decode_line_with_stats(line);
     (stats.jawi, stats.rumi)
+}
+
+/// Produces a pure Latin/Rumi phonetic approximation for an unmatched Jawi token so the
+/// Rumi table and red review badges never display raw Arabic/Jawi script.
+pub fn phonetic_rumi_guess(raw_jawi: &str) -> String {
+    let (_, bare, _) = split_outer_punct(raw_jawi);
+    let norm = normalize_jawi_key(bare);
+    let digits = translate_arabic_digits(&norm).replace('٪', "%");
+    let raw = transliterate_jawi_chars(&digits);
+    let cleaned: String = raw
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '\'' | '%' | '/'))
+        .collect();
+    if cleaned.is_empty() {
+        "semak".to_string()
+    } else {
+        cleaned.to_lowercase()
+    }
 }
 
 /// Port of `normalize_rough_rumi_word` (`src/utils/jawi_decoder.py:317`).

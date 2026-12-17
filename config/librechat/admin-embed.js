@@ -11664,7 +11664,9 @@
         var gRaw = gTds[0] ? (gTds[0].textContent || '').trim() : '';
         var gRumi = gTds[2] ? (gTds[2].textContent || '').trim() : '';
         if (gRumi === '—' || gRumi === '-') gRumi = '';
-        rowGuesses.push({ rawOcr: gRaw, guessLabel: gRumi || gRaw || 'semak' });
+        // Never leak raw Jawi/Arabic script into the Rumi column red badge
+        var cleanGuess = (gRumi && !/[\u0600-\u06FF\u0750-\u077F]/.test(gRumi)) ? gRumi : 'semak';
+        rowGuesses.push({ rawOcr: gRaw, guessLabel: cleanGuess });
       }
 
       function upgradeUnknownMarkersInRoot(rootEl) {
