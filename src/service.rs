@@ -1605,7 +1605,6 @@ impl ArkibService {
                     .unwrap_or_default();
                 if !j_lines.is_empty() && !r_lines.is_empty() {
                     let mut md = String::from("| Teks Jawi | Rumi |\n| :--- | :--- |\n");
-                    let mut full_items: Vec<String> = Vec::new();
                     for (idx, jl) in j_lines.iter().enumerate() {
                         let rl = r_lines.get(idx).map(String::as_str).unwrap_or("");
                         let cap = if let Some(first) = rl.chars().next() {
@@ -1614,20 +1613,7 @@ impl ArkibService {
                             String::new()
                         };
                         md.push_str(&format!("| {} | {} |\n", jl.replace('|', " "), cap.replace('|', " ")));
-                        if !cap.is_empty() {
-                            full_items.push(cap);
-                        }
                     }
-                    let full_block = if full_items.len() > 1 {
-                        full_items
-                            .iter()
-                            .map(|s| format!("> {s}"))
-                            .collect::<Vec<_>>()
-                            .join("\n>\n")
-                    } else {
-                        format!("> {}", full_items.join(" "))
-                    };
-                    md.push_str(&format!("\n**Bacaan Rumi:**\n{full_block}"));
                     obj.insert("formatted_markdown_table".to_string(), Value::String(md));
                     obj.insert(
                         "display_instruction".to_string(),

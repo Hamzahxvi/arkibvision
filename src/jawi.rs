@@ -1486,7 +1486,8 @@ fn decode_line_with_stats(line: &str) -> LineDecodeStats {
                 let chars: Vec<char> = norm_key.chars().collect();
                 let mut alif_lam_hits: Vec<(&str, &str)> = Vec::new();
                 for (i, &ch) in chars.iter().enumerate() {
-                    if ch == 'ل' || ch == 'ا' {
+                    // Only swap medial/joined `ل` <-> `ا` (index > 0); initial `ا` (e.g. اتوسن) is never `ل`.
+                    if i > 0 && (ch == 'ل' || ch == 'ا') {
                         let mut swapped = chars.clone();
                         swapped[i] = if ch == 'ل' { 'ا' } else { 'ل' };
                         let cand: String = swapped.into_iter().collect();
@@ -1565,7 +1566,8 @@ fn decode_line_with_stats(line: &str) -> LineDecodeStats {
                 let chars: Vec<char> = norm_key.chars().collect();
                 let mut alif_lam_hits: Vec<(&str, &str)> = Vec::new();
                 for (i, &ch) in chars.iter().enumerate() {
-                    if ch == 'ل' || ch == 'ا' {
+                    // Only swap medial/joined `ل` <-> `ا` (index > 0); initial `ا` (e.g. اتوسن) is never `ل`.
+                    if i > 0 && (ch == 'ل' || ch == 'ا') {
                         let mut swapped = chars.clone();
                         swapped[i] = if ch == 'ل' { 'ا' } else { 'ل' };
                         let cand: String = swapped.into_iter().collect();
