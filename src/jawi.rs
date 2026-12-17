@@ -1450,6 +1450,32 @@ fn decode_line_with_stats(line: &str) -> LineDecodeStats {
                 continue;
             }
 
+            // 2b. Hyphenated Jawi reduplication / compounds (e.g., اوندڠ-اوندڠ -> undang-undang, سكوله-سكوله -> sekolah-sekolah)
+            if bare.contains('-') || bare.contains('–') {
+                let sep = if bare.contains('–') { '–' } else { '-' };
+                let parts: Vec<&str> = bare.split(sep).filter(|s| !s.is_empty()).collect();
+                if parts.len() >= 2 {
+                    let mut j_parts: Vec<String> = Vec::with_capacity(parts.len());
+                    let mut r_parts: Vec<String> = Vec::with_capacity(parts.len());
+                    let mut all_matched = true;
+                    for part in parts {
+                        let sub = decode_line_with_stats(part);
+                        j_parts.push(sub.jawi);
+                        r_parts.push(sub.rumi);
+                        if !sub.unknown_words.is_empty() {
+                            all_matched = false;
+                            unknown_words.extend(sub.unknown_words);
+                        }
+                    }
+                    if all_matched {
+                        matched_jawi_tokens += 1;
+                    }
+                    jawi_out.push(format!("{prefix}{}{suffix}", j_parts.join("-")));
+                    rumi_out.push(format!("{rumi_prefix}{}{rumi_suffix}", r_parts.join("-")));
+                    continue;
+                }
+            }
+
             // 2.5. Safe vertical-stroke OCR repair (`ل` <-> `ا`, e.g., جلوي -> جاوي / Jawi)
             // Runs before speculative suffix morphology so short OCR slips like `جلوي` don't
             // get mis-parsed as `جلو + ي` ("jelui"). Only accepts an unambiguous single exact
@@ -1613,16 +1639,12 @@ fn decode_line_with_stats(line: &str) -> LineDecodeStats {
                 }
             }
 
-            // 5. Strict DBP Lexicon Gate: NEVER output hallucinated gibberish (e.g. "kiakn") as final Rumi!
+            // 5. Strict DBP Lexicon Gate: NEVER run fuzzy `normalize_word_str` on unmatched Jawi tokens
+            // (which previously hallucinated unrelated words like ككاءلان -> "jalan" or اولاماء -> "alam").
+            // Flag honestly for human review instead.
             jawi_out.push(tok.to_string());
-            let rough = transliterate_jawi_chars(&translate_arabic_digits(&norm_key));
-            let norm = normalize_word_str(&rough);
-            if is_known_dbp_rumi_word(&norm) {
-                rumi_out.push(format!("{rumi_prefix}{norm}{rumi_suffix}"));
-            } else {
-                unknown_words.push(tok.to_string());
-                rumi_out.push(format!("{rumi_prefix}[Unknown word - needs human]{rumi_suffix}"));
-            }
+            unknown_words.push(tok.to_string());
+            rumi_out.push(format!("{rumi_prefix}[Unknown word - needs human]{rumi_suffix}"));
         }
 
         return LineDecodeStats {
@@ -2427,5 +2449,13 @@ mod tests {
         assert!(!rumi.to_ascii_lowercase().contains("celut"), "Must NEVER mutate جلوي into celut: {rumi}");
         assert!(rumi.to_ascii_lowercase().contains("tulisan jawi adalah warisan budaya bangsa melayu yang amat berharga"), "Line 1 mismatch: {rumi}");
         assert!(rumi.to_ascii_lowercase().contains("bahasa melayu ditulis dalam tulisan jawi dan rumi sebagai bahasa kebangsaan"), "Line 2 mismatch: {rumi}");
+
+        // Hyphenated reduplication & zero-hallucination gate
+        let hyph = decode_jawi_text("اوندڠ-اوندڠ دان سكوله-سكوله ككاءلان".to_string()).unwrap();
+        let hr = hyph["standard_malay_rumi_text"].as_str().unwrap_or("");
+        assert!(hr.to_ascii_lowercase().contains("undang-undang"), "Must decode hyphenated undang-undang: {hr}");
+        assert!(hr.to_ascii_lowercase().contains("sekolah-sekolah"), "Must decode hyphenated sekolah-sekolah: {hr}");
+        assert!(!hr.to_ascii_lowercase().contains("jalan"), "Must NEVER hallucinate jalan for ككاءلان: {hr}");
+        assert!(hr.contains("[Unknown word - needs human]"), "Must flag ككاءلان honestly: {hr}");
     }
 }
