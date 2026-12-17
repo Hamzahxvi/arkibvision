@@ -74,31 +74,67 @@ def decode_b64_image(b64_str: str) -> Image.Image:
 
 
 def _horizontal_projection_lines(im: Image.Image) -> List[BBoxLine]:
-    """Fast (~5ms) horizontal ink-projection splitter for clean multi-line Jawi pages/cards."""
+    """Fast (~5ms) horizontal ink-projection splitter for clean & framed multi-line Jawi pages/posters."""
     arr = np.array(im)
     h, w = arr.shape
     # Adaptive dark-ink threshold (ignores light paper & blue notebook rules)
     p20 = float(np.percentile(arr, 15))
     p85 = float(np.percentile(arr, 85))
     thresh = min(155.0, p20 + (p85 - p20) * 0.45)
-    ink = (arr < thresh).sum(axis=1)
-    min_px = max(3, int(w * 0.012))
+    dark = arr < thresh
 
-    bands = []
+    # Auto-trim decorative outer borders (e.g. framed posters / illuminated manuscripts):
+    # Skip left/right edge strips (up to 14% width) if they contain vertical border columns (>55% dark rows),
+    # and skip top/bottom horizontal border rows (>55% dark cols).
+    x0_trim, x1_trim = 0, w
+    max_x_margin = int(w * 0.14)
+    col_density = dark.mean(axis=0)
+    if max_x_margin > 8:
+        left_borders = np.where(col_density[:max_x_margin] > 0.50)[0]
+        if len(left_borders) > 0:
+            x0_trim = min(max_x_margin, int(left_borders[-1]) + 6)
+        right_borders = np.where(col_density[w - max_x_margin :] > 0.50)[0]
+        if len(right_borders) > 0:
+            x1_trim = max(w - max_x_margin, (w - max_x_margin) + int(right_borders[0]) - 6)
+
+    y0_trim, y1_trim = 0, h
+    max_y_margin = int(h * 0.10)
+    inner_dark = dark[:, x0_trim:x1_trim]
+    inner_w = max(1, x1_trim - x0_trim)
+    row_density = inner_dark.mean(axis=1)
+    if max_y_margin > 8:
+        top_borders = np.where(row_density[:max_y_margin] > 0.50)[0]
+        if len(top_borders) > 0:
+            y0_trim = min(max_y_margin, int(top_borders[-1]) + 6)
+        bot_borders = np.where(row_density[h - max_y_margin :] > 0.50)[0]
+        if len(bot_borders) > 0:
+            y1_trim = max(h - max_y_margin, (h - max_y_margin) + int(bot_borders[0]) - 6)
+
+    ink = inner_dark.sum(axis=1)
+    min_px = max(3, int(inner_w * 0.012))
+
+    raw_bands = []
     in_band = False
-    start = 0
-    for y in range(h):
+    start = y0_trim
+    for y in range(y0_trim, y1_trim):
         if ink[y] >= min_px and not in_band:
             in_band = True
             start = y
         elif ink[y] < min_px and in_band:
             in_band = False
-            if y - start >= 8:
-                bands.append((max(0, start - 10), min(h, y + 10)))
-    if in_band and h - start >= 8:
-        bands.append((max(0, start - 10), h))
+            if y - start >= 12:
+                raw_bands.append((start, y))
+    if in_band and y1_trim - start >= 12:
+        raw_bands.append((start, y1_trim))
 
-    return [BBoxLine(id=f"line_{i}", bbox=(0, y0, w, y1)) for i, (y0, y1) in enumerate(bands)]
+    # Filter out thin horizontal ornamental divider bars (much thinner than median text line height)
+    if len(raw_bands) >= 3:
+        heights = sorted(y1 - y0 for y0, y1 in raw_bands)
+        med_h = heights[len(heights) // 2]
+        raw_bands = [(y0, y1) for y0, y1 in raw_bands if (y1 - y0) >= max(12, int(med_h * 0.35))]
+
+    bands = [(max(y0_trim, y0 - 10), min(y1_trim, y1 + 10)) for y0, y1 in raw_bands]
+    return [BBoxLine(id=f"line_{i}", bbox=(x0_trim, y0, x1_trim, y1)) for i, (y0, y1) in enumerate(bands)]
 
 
 def _to_bbox_segmentation(im_rec: Image.Image, im_seg: Image.Image, text_dir: str) -> Segmentation:
