@@ -11627,6 +11627,24 @@
       var h2 = (ths[2].textContent || '').trim();
       if (!/Bacaan OCR/i.test(h0) || !/Cadangan Jawi/i.test(h1) || !/Cadangan Rumi/i.test(h2)) continue;
 
+      var mdContainer = tbl.closest('.markdown.prose.message-content');
+      var rows = tbl.querySelectorAll('tbody tr');
+
+      // Wait until streaming has emitted all Semakan Perkataan rows matching the main table's
+      // `[Unknown word - needs human]` count — prevents stamping row[0] onto all 4 slots mid-stream!
+      if (mdContainer) {
+        var expectedUnk = 0;
+        var prevTbls = mdContainer.querySelectorAll('table');
+        for (var pt = 0; pt < prevTbls.length; pt++) {
+          if (prevTbls[pt] === tbl) continue;
+          var matches = (prevTbls[pt].textContent || '').match(/\[Unknown word - needs human\]/g);
+          if (matches) expectedUnk += matches.length;
+        }
+        if (expectedUnk > 0 && rows.length < expectedUnk) {
+          continue;
+        }
+      }
+
       tbl.setAttribute('data-arkib-review-enhanced', '1');
 
       // Add 4th header column: Tindakan
@@ -11637,9 +11655,6 @@
         thAct.style.cssText = 'text-align:right;white-space:nowrap';
         headRow.appendChild(thAct);
       }
-
-      var mdContainer = tbl.closest('.markdown.prose.message-content');
-      var rows = tbl.querySelectorAll('tbody tr');
 
       // Collect per-row guess labels first so we can upgrade every `[Unknown word - needs human]`
       // in both the main table and Bacaan Rumi blockquote into a visible red guess badge!
@@ -11662,6 +11677,11 @@
         while ((tn = walker.nextNode())) {
           if (tn.nodeValue && tn.nodeValue.indexOf(marker) !== -1) textNodes.push(tn);
         }
+        if (textNodes.length > 0 && rootEl.tagName === 'BLOCKQUOTE') {
+          rootEl.setAttribute('dir', 'ltr');
+          rootEl.style.direction = 'ltr';
+          rootEl.style.textAlign = 'left';
+        }
         for (var ni = 0; ni < textNodes.length; ni++) {
           var node = textNodes[ni];
           var parts = node.nodeValue.split(marker);
@@ -11670,12 +11690,16 @@
           for (var pi = 0; pi < parts.length; pi++) {
             if (parts[pi]) frag.appendChild(document.createTextNode(parts[pi]));
             if (pi < parts.length - 1) {
-              var meta = rowGuesses[slotIdx] || rowGuesses[rowGuesses.length - 1] || { guessLabel: 'semak' };
+              var meta = rowGuesses[slotIdx] || { guessLabel: 'semak' };
               var slot = document.createElement('span');
               slot.className = 'arkib-review-slot';
+              slot.setAttribute('dir', 'ltr');
+              slot.style.unicodeBidi = 'isolate';
               slot.setAttribute('data-arkib-unk-slot', String(slotIdx));
               var redBadge = document.createElement('span');
               redBadge.className = 'arkib-unk-badge';
+              redBadge.setAttribute('dir', 'auto');
+              redBadge.style.unicodeBidi = 'isolate';
               redBadge.textContent = meta.guessLabel;
               redBadge.title = 'Cadangan belum disahkan — semak di jadual bawah';
               slot.appendChild(redBadge);
