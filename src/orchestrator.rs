@@ -361,14 +361,14 @@ pub fn plan_deterministic(user_text: &str, has_image: bool) -> ExecutionPlan {
         reasons.push("cross-script archive search");
     }
 
-    // 8. Default image-only fallback: triage via Jawi/OCR if image attached with no prompt
+    // 8. Default image-only fallback: smart visual triage (blur -> restore, face -> ID, Jawi -> HTR, else -> scene)
     if steps.is_empty() && has_image && user_text.trim().is_empty() {
         steps.push(SkillStep {
-            agent: "jawi_htr".into(),
-            action: "decode_jawi".into(),
+            agent: "smart_image_triage".into(),
+            action: "triage".into(),
             params: json!({}),
         });
-        reasons.push("image-only archival Jawi/OCR triage");
+        reasons.push("smart visual triage (blur / face / Jawi / scene)");
     }
 
     ExecutionPlan {
@@ -572,6 +572,41 @@ async fn try_handle_meta_command(
 /// - Contrast stretch + white background cleanup (> 185 -> 255)
 /// - Smart scaling: upscales small scans (< 600px) 2x Lanczos3, downscales huge screenshots (> 1000px) to cap CPU latency
 /// Returns `(kraken_cleaned_1x_path, qwen_ready_path, human_readable_summary)`.
+/// Fast (~3ms) Laplacian variance sharpness estimator to distinguish heavily blurred photos
+/// (e.g. out-of-focus portraits, `var < 55`) from sharp text documents (`var > 200`).
+fn compute_laplacian_blur_variance(image_path: &str) -> f64 {
+    let Ok(dyn_img) = image::open(image_path) else {
+        return 999.0;
+    };
+    let gray = dyn_img.to_luma8();
+    let (w, h) = gray.dimensions();
+    let target_w = w.min(320).max(32);
+    let target_h = ((h as f64 * target_w as f64 / w.max(1) as f64).round() as u32).max(32);
+    let small = image::imageops::resize(&gray, target_w, target_h, image::imageops::FilterType::Triangle);
+    let (sw, sh) = small.dimensions();
+    let mut sum = 0.0f64;
+    let mut sum_sq = 0.0f64;
+    let mut count = 0.0f64;
+    for y in 1..(sh - 1) {
+        for x in 1..(sw - 1) {
+            let c = small.get_pixel(x, y)[0] as f64;
+            let lap = 4.0 * c
+                - small.get_pixel(x - 1, y)[0] as f64
+                - small.get_pixel(x + 1, y)[0] as f64
+                - small.get_pixel(x, y - 1)[0] as f64
+                - small.get_pixel(x, y + 1)[0] as f64;
+            sum += lap;
+            sum_sq += lap * lap;
+            count += 1.0;
+        }
+    }
+    if count <= 1.0 {
+        return 999.0;
+    }
+    let mean = sum / count;
+    (sum_sq / count - mean * mean).max(0.0)
+}
+
 pub fn preprocess_jawi_image_for_ocr(image_path: &str) -> (String, String, String) {
     let Ok(dyn_img) = image::open(image_path) else {
         return (
@@ -1584,6 +1619,117 @@ pub async fn execute_plan(
                 let html = crate::idp::generate_hocr("1", 800, ((lines.len() as u32) * 48).max(120), &lines);
                 sections.push(format!("### Eksport W3C hOCR 1.2\n```html\n{html}\n```"));
                 bus_msg.payload = json!({ "hocr_lines": lines.len() });
+            }
+            "smart_image_triage" => {
+                if !current_image.is_empty() {
+                    trace_push(
+                        "Smart Visual Triage",
+                        "Inspecting image sharpness, faces, script & scene before routing",
+                        "route",
+                    );
+                    let lap_var = compute_laplacian_blur_variance(&current_image);
+                    if lap_var < 55.0 {
+                        trace_update_last(
+                            "Smart Visual Triage",
+                            format!("Blurry photo detected (sharpness={lap_var:.1}) -> routing to Photo Restoration"),
+                            "done",
+                        );
+                        trace_push(
+                            "Enhancing & restoring blurry photo",
+                            "Running adaptive archival sharpening & restoration",
+                            "tool",
+                        );
+                        let res = call_tool(
+                            service,
+                            "arkib_enhance_image",
+                            json!({ "image_path": current_image, "mode": "general" }),
+                        )
+                        .await;
+                        trace_update_last("Enhancing & restoring blurry photo", "Photo restoration complete", "done");
+                        let mut md = String::from("### Pemulihan Imej Kabur (Auto-Triage)\n\n");
+                        if let Some(o) = res.get("original_image_url").and_then(Value::as_str) {
+                            md.push_str(&format!("![Before · Original]({o})\n"));
+                        }
+                        if let Some(e) = res.get("enhanced_image_url").and_then(Value::as_str) {
+                            md.push_str(&format!("![After · Enhanced]({e})\n"));
+                        }
+                        if let Some(link) = res.get("canvas_markdown_link").and_then(Value::as_str) {
+                            md.push_str(&format!("\n{link}"));
+                        }
+                        sections.push(md);
+                        bus_msg.payload = res;
+                    } else {
+                        let face_res = call_tool(
+                            service,
+                            "arkib_recognize_face",
+                            json!({ "image_path": current_image }),
+                        )
+                        .await;
+                        let face_cnt = face_res
+                            .get("faces_detected")
+                            .and_then(Value::as_u64)
+                            .or_else(|| face_res.get("faces").and_then(Value::as_array).map(|a| a.len() as u64))
+                            .unwrap_or(0);
+                        if face_cnt > 0 {
+                            trace_update_last(
+                                "Smart Visual Triage",
+                                format!("Detected {face_cnt} face(s) -> routed to Face Biometrics"),
+                                "done",
+                            );
+                            let mut md = format!("### Pengecaman Wajah ({face_cnt} wajah dikesan)\n\n");
+                            if let Some(s) = face_res.get("formatted_markdown").and_then(Value::as_str) {
+                                md.push_str(s);
+                            } else {
+                                md.push_str(&serde_json::to_string_pretty(&face_res).unwrap_or_default());
+                            }
+                            sections.push(md);
+                            bus_msg.payload = face_res;
+                        } else {
+                            let (cleaned_1x, _, _) = preprocess_jawi_image_for_ocr(&current_image);
+                            let mut accepted_jawi = false;
+                            if let Some((txt, _)) = call_kraken_fast(&cleaned_1x).await {
+                                let arabic_chars = txt
+                                    .chars()
+                                    .filter(|c| ('\u{0600}'..='\u{06FF}').contains(c) || ('\u{0750}'..='\u{077F}').contains(c))
+                                    .count();
+                                if arabic_chars >= 8 {
+                                    let dec = call_tool(service, "arkib_decode_jawi", json!({ "text": txt })).await;
+                                    let cov = dec.get("coverage_pct").and_then(Value::as_f64).unwrap_or(0.0);
+                                    if cov >= 35.0 {
+                                        trace_update_last(
+                                            "Smart Visual Triage",
+                                            format!("Jawi script confirmed ({arabic_chars} chars, {cov:.0}% DBP match)"),
+                                            "done",
+                                        );
+                                        sections.push(format_jawi_two_stage(base, &txt, &dec));
+                                        bus_msg.payload = dec;
+                                        accepted_jawi = true;
+                                    }
+                                }
+                            }
+                            if !accepted_jawi {
+                                trace_update_last(
+                                    "Smart Visual Triage",
+                                    "Non-Jawi visual scene detected -> routing to Scene Description",
+                                    "done",
+                                );
+                                let sc = call_tool(
+                                    service,
+                                    "arkib_describe_scene",
+                                    json!({ "image_path": current_image, "prompt": "Huraikan imej ini dengan jelas dan tepat dalam Bahasa Melayu standard." }),
+                                )
+                                .await;
+                                let desc = sc
+                                    .get("description")
+                                    .or_else(|| sc.get("formatted_markdown"))
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("Imej telah dianalisis.");
+                                sections.push(desc.to_string());
+                                bus_msg.payload = sc;
+                            }
+                        }
+                    }
+                }
             }
             "archive_catalog" => {
                 trace_push(
