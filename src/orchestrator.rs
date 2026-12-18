@@ -1685,20 +1685,37 @@ pub async fn execute_plan(
                             sections.push(md);
                             bus_msg.payload = face_res;
                         } else {
-                            let (cleaned_1x, _, _) = preprocess_jawi_image_for_ocr(&current_image);
+                            let (cleaned_1x, cleaned_2x, _) = preprocess_jawi_image_for_ocr(&current_image);
                             let mut accepted_jawi = false;
-                            if let Some((txt, _)) = call_kraken_fast(&cleaned_1x).await {
+                            if let Some((mut txt, lc)) = call_kraken_fast(&cleaned_1x).await {
                                 let arabic_chars = txt
                                     .chars()
                                     .filter(|c| ('\u{0600}'..='\u{06FF}').contains(c) || ('\u{0750}'..='\u{077F}').contains(c))
                                     .count();
                                 if arabic_chars >= 8 {
-                                    let dec = call_tool(service, "arkib_decode_jawi", json!({ "text": txt })).await;
+                                    let mut dec = call_tool(service, "arkib_decode_jawi", json!({ "text": txt })).await;
                                     let cov = dec.get("coverage_pct").and_then(Value::as_f64).unwrap_or(0.0);
                                     if cov >= 35.0 {
+                                        // Same accuracy gate as `jawi_htr`: if Kraken coverage < 80%, escalate to jawi-ocr-qwen-v2
+                                        if cov < 80.0 && !cleaned_2x.is_empty() {
+                                            trace_push(
+                                                "Accuracy gate → jawi-ocr-qwen-v2",
+                                                format!("Kraken DBP coverage {cov:.0}% (<80%) · escalating to jawi-ocr-qwen-v2"),
+                                                "adapt",
+                                            );
+                                            if let Some(qwen_txt) = call_jawi_qwen_guarded(&cleaned_2x, lc).await {
+                                                let qwen_dec = call_tool(service, "arkib_decode_jawi", json!({ "text": qwen_txt })).await;
+                                                let qwen_cov = qwen_dec.get("coverage_pct").and_then(Value::as_f64).unwrap_or(0.0);
+                                                if qwen_cov >= cov {
+                                                    txt = qwen_txt;
+                                                    dec = qwen_dec;
+                                                }
+                                            }
+                                            trace_update_last("Accuracy gate → jawi-ocr-qwen-v2", "VLM escalation complete", "done");
+                                        }
                                         trace_update_last(
                                             "Smart Visual Triage",
-                                            format!("Jawi script confirmed ({arabic_chars} chars, {cov:.0}% DBP match)"),
+                                            format!("Jawi script confirmed ({arabic_chars} chars)"),
                                             "done",
                                         );
                                         sections.push(format_jawi_two_stage(base, &txt, &dec));
