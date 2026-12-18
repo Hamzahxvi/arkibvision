@@ -1087,6 +1087,331 @@ async fn call_jawi_qwen_single(client: &reqwest::Client, image_path: &str, promp
     if txt.is_empty() { None } else { Some(txt) }
 }
 
+/// Detect multi-column Jawi newspaper layouts (2..=6 columns, with optional full-width top headline)
+/// and return cropped PNG paths strictly in RTL reading order:
+/// `[("Tajuk", headline_path)?, ("Kolum 1 (RTL)", rightmost_path), ..., ("Kolum N (RTL)", leftmost_path)]`.
+/// Returns an empty `Vec` for single-column pages so callers use the fast single-image path.
+pub fn split_multicolumn_jawi_crops_rtl(image_path: &str) -> Vec<(String, String)> {
+    let Ok(dyn_img) = image::open(image_path) else {
+        return Vec::new();
+    };
+    let gray = dyn_img.to_luma8();
+    let (w, h) = gray.dimensions();
+    if w < 600 || h < 250 {
+        return Vec::new();
+    }
+
+    // Adaptive dark-ink threshold (robust for both clean white scans and slightly toned newsprint)
+    let mut sum_luma = 0u64;
+    let mut sample_cnt = 0u64;
+    let step_x = (w / 120).max(1);
+    let step_y = (h / 120).max(1);
+    let mut y = 0;
+    while y < h {
+        let mut x = 0;
+        while x < w {
+            sum_luma += gray.get_pixel(x, y)[0] as u64;
+            sample_cnt += 1;
+            x += step_x;
+        }
+        y += step_y;
+    }
+    let mean_luma = if sample_cnt > 0 {
+        (sum_luma / sample_cnt) as i32
+    } else {
+        220
+    };
+    let dark_thr = (mean_luma - 32).clamp(110, 195) as u8;
+
+    // Step 1: Detect optional full-width top headline band separated by a clean horizontal white gap
+    // within y in [8%..32%] of page height.
+    let top_scan_end = ((h as f32) * 0.34).round() as u32;
+    let min_head_y = ((h as f32) * 0.07).round() as u32;
+    let min_gap_h = ((h as f32) * 0.014).max(8.0).round() as u32;
+    let row_white_max = ((w as f32) * 0.012).max(2.0) as u32;
+
+    let mut body_y0 = 0u32;
+    let mut gap_start: Option<u32> = None;
+    for ry in min_head_y..top_scan_end.min(h) {
+        let mut dark = 0u32;
+        for rx in 0..w {
+            if gray.get_pixel(rx, ry)[0] < dark_thr {
+                dark += 1;
+            }
+        }
+        if dark <= row_white_max {
+            if gap_start.is_none() {
+                gap_start = Some(ry);
+            }
+        } else {
+            if let Some(gs) = gap_start
+                && ry.saturating_sub(gs) >= min_gap_h
+            {
+                // Verify the region above this gap actually spans >= 42% of width (full-width headline)
+                let mut hx_min = w;
+                let mut hx_max = 0u32;
+                for hy in 0..gs {
+                    for hx in 0..w {
+                        if gray.get_pixel(hx, hy)[0] < dark_thr {
+                            if hx < hx_min {
+                                hx_min = hx;
+                            }
+                            if hx > hx_max {
+                                hx_max = hx;
+                            }
+                        }
+                    }
+                }
+                if hx_max > hx_min && (hx_max - hx_min) as f32 >= (w as f32) * 0.42 {
+                    body_y0 = gs + (ry - gs) / 2;
+                    break;
+                }
+            }
+            gap_start = None;
+        }
+    }
+
+    // Helper: detect vertical white-gutter midpoints inside [x_start..x_end) over vertical band [y_start..y_end)
+    let find_gutters_in_band =
+        |x_start: u32, x_end: u32, y_start: u32, y_end: u32, max_dark_frac: f32, min_gw: u32| -> Vec<u32> {
+            let bh = y_end.saturating_sub(y_start);
+            if bh < 30 || x_end <= x_start {
+                return Vec::new();
+            }
+            let dark_max = ((bh as f32) * max_dark_frac).max(2.0) as u32;
+            let mut mids = Vec::new();
+            let mut run_start: Option<u32> = None;
+            for x in x_start..x_end.min(w) {
+                let mut dark = 0u32;
+                for py in y_start..y_end.min(h) {
+                    if gray.get_pixel(x, py)[0] < dark_thr {
+                        dark += 1;
+                    }
+                }
+                if dark <= dark_max {
+                    if run_start.is_none() {
+                        run_start = Some(x);
+                    }
+                } else {
+                    if let Some(rs) = run_start
+                        && x.saturating_sub(rs) >= min_gw
+                    {
+                        mids.push(rs + (x - rs) / 2);
+                    }
+                    run_start = None;
+                }
+            }
+            if let Some(rs) = run_start
+                && x_end.saturating_sub(rs) >= min_gw
+            {
+                mids.push(rs + (x_end - rs) / 2);
+            }
+            mids
+        };
+
+    // Step 2: Vertical ink projection on the body region [body_y0..h) to find full-height column gutters
+    let body_h = h.saturating_sub(body_y0);
+    if body_h < 120 {
+        return Vec::new();
+    }
+    let mut col_ink = vec![0u32; w as usize];
+    for py in body_y0..h {
+        for px in 0..w {
+            if gray.get_pixel(px, py)[0] < dark_thr {
+                col_ink[px as usize] += 1;
+            }
+        }
+    }
+
+    let min_gutter_w = ((w as f32) * 0.012).max(8.0).round() as u32;
+    let x_inner_start = ((w as f32) * 0.12).round() as u32;
+    let x_inner_end = ((w as f32) * 0.88).round() as u32;
+    let gutter_mids = find_gutters_in_band(x_inner_start, x_inner_end, body_y0, h, 0.018, min_gutter_w);
+
+    // Build initial column X intervals left-to-right
+    let mut bounds: Vec<u32> = Vec::with_capacity(gutter_mids.len() + 2);
+    bounds.push(0);
+    bounds.extend(gutter_mids);
+    bounds.push(w);
+
+    let min_col_w = ((w as f32) * 0.13).max(80.0) as u32;
+    let wide_col_thr = ((w as f32) * 0.36).max(200.0) as u32;
+    let sub_min_gutter_w = ((w as f32) * 0.010).max(6.0).round() as u32;
+    let lower_band_y0 = body_y0 + ((body_h as f32) * 0.62).round() as u32;
+    let upper_band_y1 = body_y0 + ((body_h as f32) * 0.38).round() as u32;
+
+    // Step 2B: Photo-aware sub-splitting for wide column chunks where an embedded portrait/photo
+    // bridges the vertical gutter (e.g., Columns 2 & 3 bridged by a center portrait).
+    // Scans the lower 38% band (below top/center photos) and upper 38% band (above bottom photos).
+    let mut refined_intervals: Vec<(u32, u32)> = Vec::new();
+    for pair in bounds.windows(2) {
+        let (x0, x1) = (pair[0], pair[1]);
+        let cw = x1.saturating_sub(x0);
+        if cw >= wide_col_thr {
+            let margin = ((cw as f32) * 0.16).max(min_col_w as f32 * 0.75) as u32;
+            let sx0 = (x0 + margin).min(x1);
+            let sx1 = x1.saturating_sub(margin).max(sx0);
+            let low_mids = find_gutters_in_band(sx0, sx1, lower_band_y0, h, 0.025, sub_min_gutter_w);
+            let high_mids = find_gutters_in_band(sx0, sx1, body_y0, upper_band_y1, 0.025, sub_min_gutter_w);
+            let best_sub = if low_mids.len() >= high_mids.len() {
+                low_mids
+            } else {
+                high_mids
+            };
+            if !best_sub.is_empty() {
+                let mut sub_bounds = Vec::with_capacity(best_sub.len() + 2);
+                sub_bounds.push(x0);
+                sub_bounds.extend(best_sub);
+                sub_bounds.push(x1);
+                for sp in sub_bounds.windows(2) {
+                    refined_intervals.push((sp[0], sp[1]));
+                }
+                continue;
+            }
+        }
+        refined_intervals.push((x0, x1));
+    }
+
+    let mut valid_cols_ltr: Vec<(u32, u32)> = Vec::new();
+    for (x0, x1) in refined_intervals {
+        let cw = x1.saturating_sub(x0);
+        if cw < min_col_w {
+            continue;
+        }
+        let ink_sum: u64 = col_ink[x0 as usize..x1 as usize]
+            .iter()
+            .map(|&v| v as u64)
+            .sum();
+        let area = (cw as u64) * (body_h as u64);
+        let density = (ink_sum as f64) / (area.max(1) as f64);
+        if density >= 0.005 {
+            valid_cols_ltr.push((x0, x1));
+        }
+    }
+
+    if valid_cols_ltr.len() < 2 || valid_cols_ltr.len() > 6 {
+        return Vec::new();
+    }
+
+    // Step 3: Suppress large solid dark photo blocks on a working body copy so embedded portraits
+    // and white-on-black photo captions do not leak into adjacent newspaper columns.
+    let mut body_clean = gray.clone();
+    let tile = 16u32;
+    let gx_cnt = w.div_ceil(tile) as usize;
+    let gy_cnt = body_h.div_ceil(tile) as usize;
+    let mut dense = vec![false; gx_cnt * gy_cnt];
+    for ty in 0..gy_cnt {
+        let py0 = body_y0 + (ty as u32) * tile;
+        let py1 = (py0 + tile).min(h);
+        for tx in 0..gx_cnt {
+            let px0 = (tx as u32) * tile;
+            let px1 = (px0 + tile).min(w);
+            let mut dark = 0u32;
+            let mut tot = 0u32;
+            for py in py0..py1 {
+                for px in px0..px1 {
+                    if gray.get_pixel(px, py)[0] < dark_thr {
+                        dark += 1;
+                    }
+                    tot += 1;
+                }
+            }
+            if tot > 0 && (dark as f32) / (tot as f32) >= 0.82 {
+                dense[ty * gx_cnt + tx] = true;
+            }
+        }
+    }
+    let mut visited = vec![false; gx_cnt * gy_cnt];
+    for ty in 0..gy_cnt {
+        for tx in 0..gx_cnt {
+            let idx = ty * gx_cnt + tx;
+            if !dense[idx] || visited[idx] {
+                continue;
+            }
+            let mut stack = vec![(tx, ty)];
+            visited[idx] = true;
+            let (mut min_tx, mut max_tx, mut min_ty, mut max_ty) = (tx, tx, ty, ty);
+            let mut tiles_n = 0usize;
+            while let Some((cx, cy)) = stack.pop() {
+                tiles_n += 1;
+                min_tx = min_tx.min(cx);
+                max_tx = max_tx.max(cx);
+                min_ty = min_ty.min(cy);
+                max_ty = max_ty.max(cy);
+                for (dx, dy) in [(-1isize, 0), (1, 0), (0, -1), (0, 1)] {
+                    let nx = cx as isize + dx;
+                    let ny = cy as isize + dy;
+                    if nx >= 0 && ny >= 0 && (nx as usize) < gx_cnt && (ny as usize) < gy_cnt {
+                        let nidx = (ny as usize) * gx_cnt + (nx as usize);
+                        if dense[nidx] && !visited[nidx] {
+                            visited[nidx] = true;
+                            stack.push((nx as usize, ny as usize));
+                        }
+                    }
+                }
+            }
+            let bx0 = (min_tx as u32) * tile;
+            let bx1 = (((max_tx + 1) as u32) * tile).min(w);
+            let by0 = body_y0 + (min_ty as u32) * tile;
+            let by1 = (body_y0 + ((max_ty + 1) as u32) * tile).min(h);
+            let bw = bx1.saturating_sub(bx0);
+            let bh_box = by1.saturating_sub(by0);
+            // Large dark photo/portrait block (never normal Jawi text lines)
+            if tiles_n >= 16 && bw >= 64 && bh_box >= 64 {
+                for py in by0..by1 {
+                    for px in bx0..bx1 {
+                        body_clean.put_pixel(px, py, image::Luma([255u8]));
+                    }
+                }
+            }
+        }
+    }
+
+    let dir = std::path::PathBuf::from("data").join("temp_chat_uploads");
+    let _ = std::fs::create_dir_all(&dir);
+    let ts = unix_now_ms();
+    let pad = 10u32;
+
+    let save_padded_crop = |src: &image::GrayImage, rx0: u32, ry0: u32, rx1: u32, ry1: u32, tag: &str| -> Option<String> {
+        let cw = rx1.saturating_sub(rx0).max(1);
+        let ch = ry1.saturating_sub(ry0).max(1);
+        let cropped = image::imageops::crop_imm(src, rx0, ry0, cw, ch).to_image();
+        let mut canvas = image::GrayImage::from_pixel(
+            cropped.width() + pad * 2,
+            cropped.height() + pad * 2,
+            image::Luma([255u8]),
+        );
+        image::imageops::overlay(&mut canvas, &cropped, pad as i64, pad as i64);
+        let p = dir.join(format!("jawi_rtl_{ts}_{tag}.png"));
+        if canvas.save(&p).is_ok() {
+            Some(p.to_string_lossy().to_string())
+        } else {
+            None
+        }
+    };
+
+    let mut out: Vec<(String, String)> = Vec::new();
+
+    // 1. Optional full-width top headline first (from original unmasked gray image)
+    if body_y0 > 0
+        && let Some(hp) = save_padded_crop(&gray, 0, 0, w, body_y0, "00_headline")
+    {
+        out.push(("Tajuk".to_string(), hp));
+    }
+
+    // 2. Body columns strictly Right-to-Left (RTL) for Jawi newspapers (with dark photo blocks suppressed)
+    for (idx, &(x0, x1)) in valid_cols_ltr.iter().rev().enumerate() {
+        let col_num = idx + 1;
+        let px0 = x0.saturating_sub(4);
+        let px1 = (x1 + 4).min(w);
+        if let Some(cp) = save_padded_crop(&body_clean, px0, body_y0, px1, h, &format!("col{col_num:02}_rtl")) {
+            out.push((format!("Kolum {col_num} (RTL)"), cp));
+        }
+    }
+
+    out
+}
+
 pub async fn call_jawi_qwen_guarded(image_path: &str, expected_lines: usize) -> Option<String> {
     let _guard = acquire_ollama_guard().await;
     let client = reqwest::Client::builder()
@@ -1095,8 +1420,60 @@ pub async fn call_jawi_qwen_guarded(image_path: &str, expected_lines: usize) -> 
         .build()
         .ok()?;
 
-    // Use 1 fast call on the tight-cropped cleaned image with exact line count (4x faster on CPU than N separate VLM calls!)
-    let seg_lines = segment_jawi_line_crops(image_path).len();
+    // Multi-column RTL newspaper escalation: split into [Headline?, Col 1 (rightmost) .. Col N (leftmost)]
+    // so Columns 1 & 2 are never skipped and adjacent columns never merge horizontally.
+    let img_owned = image_path.to_string();
+    let rtl_crops = crate::biometrics::run_heavy_blocking(move || {
+        split_multicolumn_jawi_crops_rtl(&img_owned)
+    })
+    .await
+    .unwrap_or_default();
+
+    if rtl_crops.len() >= 2 {
+        let total_regions = rtl_crops.len();
+        trace_push(
+            "Per-column RTL escalation",
+            format!(
+                "Detected {total_regions} RTL regions — transcribing right-to-left via jawi-ocr-qwen-v2"
+            ),
+            "running",
+        );
+        let mut combined_lines: Vec<String> = Vec::new();
+        for (idx, (label, crop_path)) in rtl_crops.iter().enumerate() {
+            trace_update_last(
+                "Per-column RTL escalation",
+                format!("Transcribing {label} ({}/{total_regions}) via jawi-ocr-qwen-v2", idx + 1),
+                "running",
+            );
+            let col_prompt = if label == "Tajuk" {
+                "Transcribe the large Jawi headline in this image accurately from right to left. Output ONLY the Jawi headline line(s), no explanation, no Arabic diacritics/harakat.".to_string()
+            } else {
+                "Transcribe all Jawi text in this single newspaper column from top to bottom, putting each visual line on its own separate newline. Keep line breaks exactly as shown. Output ONLY the Jawi lines, no explanation, no Arabic diacritics/harakat.".to_string()
+            };
+            if let Some(raw_col) = call_jawi_qwen_single(&client, crop_path, &col_prompt).await {
+                let cleaned_col = normalize_qwen_jawi_lines(&raw_col);
+                if !cleaned_col.is_empty() {
+                    combined_lines.push(cleaned_col);
+                }
+            }
+        }
+        trace_update_last(
+            "Per-column RTL escalation",
+            format!("Completed {}/{} RTL regions", combined_lines.len(), total_regions),
+            "done",
+        );
+        if !combined_lines.is_empty() {
+            return Some(combined_lines.join("\n"));
+        }
+    }
+
+    // Single-column fast path: 1 call on the tight-cropped cleaned image with exact line count
+    let img_for_seg = image_path.to_string();
+    let seg_lines = crate::biometrics::run_heavy_blocking(move || {
+        segment_jawi_line_crops(&img_for_seg).len()
+    })
+    .await
+    .unwrap_or(0);
     let n_lines = if seg_lines >= 2 { seg_lines } else { expected_lines };
     let prompt = if n_lines > 1 {
         let nums: String = (1..=n_lines)
@@ -2078,5 +2455,136 @@ mod tests {
         let plan = plan_deterministic("Apa perbezaan antara arkib dan muzium?", false);
         assert_eq!(plan.router_layer, "layer1_reasoning");
         assert!(plan.steps.is_empty());
+    }
+
+    #[test]
+    fn test_split_multicolumn_jawi_crops_rtl_order() {
+        // Build a synthetic 800x400 white page with:
+        // - Full-width top headline (y: 15..55, x: 80..720)
+        // - Clean horizontal gap (y: 55..85)
+        // - 3 body columns separated by clean vertical white gutters:
+        //   Left col: x 30..230 (marked with thin ink), Middle col: x 290..490, Right col: x 550..760 (marked with heavy ink)
+        let mut img = image::GrayImage::from_pixel(800, 400, image::Luma([255u8]));
+        for y in 18..52 {
+            for x in 80..720 {
+                img.put_pixel(x, y, image::Luma([30u8]));
+            }
+        }
+        // Leftmost column (Col 3 RTL): lighter ink density
+        for y in 100..360 {
+            if y % 12 < 4 {
+                for x in 30..230 {
+                    img.put_pixel(x, y, image::Luma([40u8]));
+                }
+            }
+        }
+        // Middle column (Col 2 RTL): medium ink density
+        for y in 100..360 {
+            if y % 10 < 5 {
+                for x in 290..490 {
+                    img.put_pixel(x, y, image::Luma([40u8]));
+                }
+            }
+        }
+        // Rightmost column (Col 1 RTL): heaviest ink density
+        for y in 100..360 {
+            if y % 8 < 6 {
+                for x in 550..760 {
+                    img.put_pixel(x, y, image::Luma([40u8]));
+                }
+            }
+        }
+
+        let tmp = std::env::temp_dir().join(format!("arkib_test_rtl_{}.png", unix_now_ms()));
+        img.save(&tmp).unwrap();
+        let crops = split_multicolumn_jawi_crops_rtl(tmp.to_string_lossy().as_ref());
+        let _ = std::fs::remove_file(&tmp);
+
+        // Expect Headline + 3 RTL columns = 4 crops
+        assert_eq!(crops.len(), 4, "Expected headline + 3 RTL columns, got: {crops:?}");
+        assert_eq!(crops[0].0, "Tajuk");
+        assert_eq!(crops[1].0, "Kolum 1 (RTL)");
+        assert_eq!(crops[2].0, "Kolum 2 (RTL)");
+        assert_eq!(crops[3].0, "Kolum 3 (RTL)");
+
+        // Verify Col 1 (RTL) really came from the rightmost column (heaviest dark pixel count)
+        let dark_count = |p: &str| -> u64 {
+            let g = image::open(p).unwrap().to_luma8();
+            g.pixels().filter(|px| px[0] < 120).count() as u64
+        };
+        let d_col1 = dark_count(&crops[1].1);
+        let d_col2 = dark_count(&crops[2].1);
+        let d_col3 = dark_count(&crops[3].1);
+        assert!(
+            d_col1 > d_col2 && d_col2 > d_col3,
+            "Columns must be ordered strictly RTL (rightmost > middle > leftmost): col1={d_col1}, col2={d_col2}, col3={d_col3}"
+        );
+
+        for (_, p) in &crops {
+            let _ = std::fs::remove_file(p);
+        }
+
+        // Single-column image must return empty Vec (no false split)
+        let mut single = image::GrayImage::from_pixel(800, 400, image::Luma([255u8]));
+        for y in 50..350 {
+            if y % 20 < 8 {
+                for x in 60..740 {
+                    single.put_pixel(x, y, image::Luma([40u8]));
+                }
+            }
+        }
+        let tmp_single = std::env::temp_dir().join(format!("arkib_test_single_{}.png", unix_now_ms()));
+        single.save(&tmp_single).unwrap();
+        let single_crops = split_multicolumn_jawi_crops_rtl(tmp_single.to_string_lossy().as_ref());
+        let _ = std::fs::remove_file(&tmp_single);
+        assert!(single_crops.is_empty(), "Single-column page must not be split: {single_crops:?}");
+    }
+
+    #[test]
+    fn test_split_multicolumn_photo_bridged_4_columns_rtl() {
+        // Simulate the 4-column Utusan Melayu newspaper layout (800x600):
+        // - Full-width top headline (y: 20..70, x: 60..740)
+        // - 4 body columns separated by gutters at x~200, x~400, x~600
+        // - A large dark center portrait photo (x: 290..510, y: 120..360) bridging the gutter at x~400!
+        let mut img = image::GrayImage::from_pixel(800, 600, image::Luma([255u8]));
+        for y in 20..70 {
+            for x in 60..740 {
+                img.put_pixel(x, y, image::Luma([30u8]));
+            }
+        }
+        // 4 text columns (thin horizontal text strokes so tiles stay < 55% dark)
+        let col_ranges = [(20u32, 185u32), (215, 385), (415, 585), (615, 780)];
+        for &(cx0, cx1) in &col_ranges {
+            for y in 110..570 {
+                if y % 14 < 4 {
+                    for x in cx0..cx1 {
+                        img.put_pixel(x, y, image::Luma([35u8]));
+                    }
+                }
+            }
+        }
+        // Dark portrait photo bridging Columns 2 & 3 across x=400 in the upper/middle body
+        for y in 120..360 {
+            for x in 290..510 {
+                img.put_pixel(x, y, image::Luma([25u8]));
+            }
+        }
+
+        let tmp = std::env::temp_dir().join(format!("arkib_test_photo4col_{}.png", unix_now_ms()));
+        img.save(&tmp).unwrap();
+        let crops = split_multicolumn_jawi_crops_rtl(tmp.to_string_lossy().as_ref());
+        let _ = std::fs::remove_file(&tmp);
+
+        // Must recover Headline + all 4 RTL columns despite the center portrait photo!
+        assert_eq!(crops.len(), 5, "Expected Tajuk + 4 RTL columns, got: {crops:?}");
+        assert_eq!(crops[0].0, "Tajuk");
+        assert_eq!(crops[1].0, "Kolum 1 (RTL)");
+        assert_eq!(crops[2].0, "Kolum 2 (RTL)");
+        assert_eq!(crops[3].0, "Kolum 3 (RTL)");
+        assert_eq!(crops[4].0, "Kolum 4 (RTL)");
+
+        for (_, p) in &crops {
+            let _ = std::fs::remove_file(p);
+        }
     }
 }

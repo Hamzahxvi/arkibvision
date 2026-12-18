@@ -20,7 +20,8 @@
 
   // Centralized LibreChat DOM selectors for resilience across LibreChat UI upgrades
   var DOM_SELECTORS = {
-    markdownMessage: '.markdown.prose.message-content',
+    markdownMessage: '.agent-turn .markdown.prose.message-content, .markdown.prose.message-content, .markdown.prose, [data-testid="message-content"] .markdown',
+    reviewTableCandidates: '.agent-turn .markdown.prose.message-content table, .markdown.prose.message-content table, .markdown.prose table',
     reviewSlot: '[data-arkib-unk-slot]',
     unkBadge: '.arkib-unk-badge',
     verifiedBadge: '.arkib-verified-badge',
@@ -57,6 +58,10 @@
             }
             SERVER_JAWI_FEEDBACK = nextMap;
             SERVER_JAWI_HYDRATED = true;
+            if (window.__arkibShared) {
+              window.__arkibShared.serverJawiFeedback = SERVER_JAWI_FEEDBACK;
+              window.__arkibShared.serverJawiHydrated = true;
+            }
             try {
               localStorage.setItem('arkib_jawi_verified_v1', JSON.stringify(nextMap));
             } catch (_) {}
@@ -69,6 +74,16 @@
       SERVER_JAWI_HYDRATING = false;
     }
   }
+
+  // Expose shared runtime primitives across all IIFEs in admin-embed.js
+  window.__arkibShared = {
+    API_BASE: API_BASE,
+    arkibAuthHeaders: arkibAuthHeaders,
+    DOM_SELECTORS: DOM_SELECTORS,
+    serverJawiFeedback: SERVER_JAWI_FEEDBACK,
+    serverJawiHydrated: SERVER_JAWI_HYDRATED,
+    hydrateJawiFeedbackFromServer: hydrateJawiFeedbackFromServer
+  };
 
   function rfSvg(d, size) {
     var s = size || 14;
@@ -4807,6 +4822,7 @@
   var API_ORIGIN = (window.location.hostname === '127.0.0.1' || window.location.hostname === 'localhost')
     ? ('http://' + window.location.hostname + ':8005')
     : 'http://127.0.0.1:8005';
+  var API_BASE = (window.__arkibShared && window.__arkibShared.API_BASE) || API_ORIGIN;
   var DRAWER_ID = 'ac-drawer';
   var RAIL_BTN_ID = 'ac-canvas-rail-btn';
 
@@ -10156,6 +10172,22 @@
   if (window.__arkibShadcnInitialized) return;
   window.__arkibShadcnInitialized = true;
 
+  var __shared = window.__arkibShared || {};
+  var API_BASE = __shared.API_BASE || ('http://' + (window.location.hostname || 'localhost') + ':8005');
+  var arkibAuthHeaders = __shared.arkibAuthHeaders || function (extra) { return Object.assign({}, extra || {}); };
+  var DOM_SELECTORS = __shared.DOM_SELECTORS || {
+    markdownMessage: '.agent-turn .markdown.prose.message-content, .markdown.prose.message-content, .markdown.prose, [data-testid="message-content"] .markdown',
+    reviewTableCandidates: '.agent-turn .markdown.prose.message-content table, .markdown.prose.message-content table, .markdown.prose table',
+    reviewSlot: '[data-arkib-unk-slot]',
+    unkBadge: '.arkib-unk-badge',
+    verifiedBadge: '.arkib-verified-badge',
+    jawiReviewInput: '[data-jawi-review-input="1"]',
+    composerForm: 'form',
+    composerTextarea: 'textarea, [contenteditable="true"]',
+    sendButton: 'button[data-testid="send-button"], button[aria-label*="Send" i]'
+  };
+  var hydrateJawiFeedbackFromServer = __shared.hydrateJawiFeedbackFromServer || function () {};
+
   var SH_CSS = [
     /* 1. shadcn/ui Theme Tokens (Light default + .dark override) */
     ':root {',
@@ -11678,7 +11710,7 @@
   }
 
   function enhanceHumanReviewWordTables() {
-    var tables = document.querySelectorAll('.agent-turn .markdown.prose.message-content table');
+    var tables = document.querySelectorAll(DOM_SELECTORS.reviewTableCandidates);
     for (var i = 0; i < tables.length; i++) {
       var tbl = tables[i];
       if (tbl.getAttribute('data-arkib-review-enhanced') === '1') continue;
@@ -11692,9 +11724,11 @@
 
       var mdContainer = tbl.closest(DOM_SELECTORS.markdownMessage);
       var rows = tbl.querySelectorAll('tbody tr');
+      if (rows.length === 0) continue;
 
-      // Wait until streaming has emitted all Semakan Perkataan rows matching the main table's
-      // `[Unknown word - needs human]` count — prevents stamping row[0] onto all 4 slots mid-stream!
+      // Wait briefly while streaming emits Semakan Perkataan rows matching the main table's
+      // `[Unknown word - needs human]` count — but never deadlock permanently if counts differ
+      // (e.g. when a Jawi token expands into multiple Rumi words or duplicates are deduplicated).
       if (mdContainer) {
         var expectedUnk = 0;
         var prevTbls = mdContainer.querySelectorAll('table');
@@ -11704,7 +11738,16 @@
           if (matches) expectedUnk += matches.length;
         }
         if (expectedUnk > 0 && rows.length < expectedUnk) {
-          continue;
+          var firstSeen = parseInt(tbl.getAttribute('data-arkib-first-seen') || '0', 10);
+          var nowMs = Date.now();
+          if (!firstSeen) {
+            tbl.setAttribute('data-arkib-first-seen', String(nowMs));
+            setTimeout(enhanceHumanReviewWordTables, 1600);
+            continue;
+          }
+          if (nowMs - firstSeen < 1500) {
+            continue;
+          }
         }
       }
 
@@ -11974,9 +12017,10 @@
           localStorage.setItem(JAWI_VERIFIED_STORAGE_KEY, JSON.stringify(map));
         } catch (_) {}
       }
-      var savedVerifMap = Object.assign({}, loadSavedJawiVerifications(), SERVER_JAWI_FEEDBACK);
+      var sharedFeedback = (window.__arkibShared && window.__arkibShared.serverJawiFeedback) || {};
+      var savedVerifMap = Object.assign({}, loadSavedJawiVerifications(), sharedFeedback);
       var rowHydrators = [];
-      if (!SERVER_JAWI_HYDRATED) {
+      if (!(window.__arkibShared && window.__arkibShared.serverJawiHydrated)) {
         hydrateJawiFeedbackFromServer(function (serverMap) {
           for (var hi = 0; hi < rowHydrators.length; hi++) {
             rowHydrators[hi](serverMap);
@@ -12148,8 +12192,10 @@
                 if (!data) return;
                 var st = data.verification_status || 'staged';
                 var conf = data.confirmations || 1;
-                SERVER_JAWI_FEEDBACK[rawOcr] = { jawi: newJawi, rumi: newRumi, status: st, confirmations: conf };
-                saveJawiVerificationLocal(rawOcr, SERVER_JAWI_FEEDBACK[rawOcr]);
+                var fbStore = (window.__arkibShared && window.__arkibShared.serverJawiFeedback) || {};
+                fbStore[rawOcr] = { jawi: newJawi, rumi: newRumi, status: st, confirmations: conf };
+                if (window.__arkibShared) window.__arkibShared.serverJawiFeedback = fbStore;
+                saveJawiVerificationLocal(rawOcr, fbStore[rawOcr]);
                 if (newRumi) setSlotVerified(newRumi, st);
                 if (st === 'verified') {
                   applyBtn.textContent = '✓ Disahkan';
@@ -12171,7 +12217,9 @@
             appliedPrevJawi = rawOcr;
             setSlotVerified('', null);
             delete appliedEdits[String(rowIdx)];
-            delete SERVER_JAWI_FEEDBACK[rawOcr];
+            if (window.__arkibShared && window.__arkibShared.serverJawiFeedback) {
+              delete window.__arkibShared.serverJawiFeedback[rawOcr];
+            }
             refreshUnifiedDiff();
             saveJawiVerificationLocal(rawOcr, null);
             applyBtn.textContent = 'Guna';

@@ -2666,4 +2666,19 @@ mod tests {
         assert!(!hr.to_ascii_lowercase().contains("jalan"), "Must NEVER hallucinate jalan for ككاءلان: {hr}");
         assert!(hr.contains("[Unknown word - needs human]"), "Must flag ككاءلان honestly: {hr}");
     }
+
+    #[test]
+    fn test_profesor_korea_jawi_headline() {
+        let out = decode_jawi_text("ڤروفيسور كوريا يڠ ݢيلا جاوي".to_string()).unwrap();
+        let rumi = out["standard_malay_rumi_text"].as_str().unwrap_or("");
+        assert_eq!(
+            rumi.to_ascii_lowercase(),
+            "profesor korea yang gila jawi",
+            "Expected Profesor Korea yang gila Jawi, got: {rumi}"
+        );
+        assert!(
+            rumi.contains("Korea"),
+            "Expected capitalized proper noun 'Korea' from DBP lexicon, got: {rumi}"
+        );
+    }
 }
