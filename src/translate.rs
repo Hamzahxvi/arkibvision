@@ -81,6 +81,28 @@ const BM_VALID_ALLOWLIST: &[&str] = &[
     "berbisa",
 ];
 
+/// Classical / Archival Malay terms (Hikayat, Surat Diraja, 19th–20th c. ANM manuscripts)
+/// explicitly exempted from the Anti-Indonesian leakage gate so historical Malay vocabulary
+/// is never falsely flagged or rewritten.
+pub const CLASSICAL_ARCHIVAL_EXEMPTIONS: &[&str] = &[
+    "bahwa",
+    "tiada",
+    "maka",
+    "syahdan",
+    "syahadan",
+    "shahadan",
+    "arakian",
+    "hatta",
+    "warkah",
+    "titah",
+    "alkisah",
+    "bermula",
+    "adapun",
+    "tatkala",
+    "sebermula",
+    "barang siapa",
+];
+
 fn glossary_version_string() -> &'static str {
     static VER: OnceLock<String> = OnceLock::new();
     VER.get_or_init(|| {
@@ -407,6 +429,9 @@ pub fn apply_dbp_lexical_gate(text: &str) -> (String, Vec<String>, Vec<String>) 
         if BM_VALID_ALLOWLIST
             .iter()
             .any(|&ok| ok.eq_ignore_ascii_case(id_word))
+            || CLASSICAL_ARCHIVAL_EXEMPTIONS
+                .iter()
+                .any(|&ok| ok.eq_ignore_ascii_case(id_word))
         {
             continue;
         }
@@ -421,6 +446,12 @@ pub fn apply_dbp_lexical_gate(text: &str) -> (String, Vec<String>, Vec<String>) 
     auto_fixes.extend(spell_fixes);
     let mut context_flags: Vec<String> = Vec::new();
     for &marker in ID_CONTEXT_MARKERS {
+        if CLASSICAL_ARCHIVAL_EXEMPTIONS
+            .iter()
+            .any(|&ok| ok.eq_ignore_ascii_case(marker))
+        {
+            continue;
+        }
         if marker == "bisa"
             && (contains_whole_phrase_ci(&current, "bisa ular")
                 || contains_whole_phrase_ci(&current, "berbisa"))
@@ -840,5 +871,23 @@ mod tests {
         assert_eq!(kr, "Kereta api tiba pada tengah hari.");
         let (pj, _) = apply_false_friends_gate("The government official spoke.", "Pejabat kerajaan berucap.");
         assert_eq!(pj, "Pegawai kerajaan berucap.");
+    }
+
+    #[test]
+    fn test_classical_archival_exemptions_and_modern_id_block() {
+        let classical = "Alkisah bermula maka syahdan arakian hatta tiada warkah titah bahwa negeri ini berdaulat.";
+        let (clean_classical, classical_fixes, classical_flags) = apply_dbp_lexical_gate(classical);
+        assert_eq!(clean_classical, classical);
+        assert!(classical_fixes.is_empty(), "Classical Malay must not be altered: {classical_fixes:?}");
+        assert!(classical_flags.is_empty(), "Classical Malay must not trigger flags: {classical_flags:?}");
+
+        let mixed = "Maka warkah ini menyatakan informasi arsip di kantor dengan kualitas tinggi.";
+        let (clean_mixed, mixed_fixes, _) = apply_dbp_lexical_gate(mixed);
+        assert!(clean_mixed.contains("Maka warkah"), "Classical words must remain untouched: {clean_mixed}");
+        assert!(clean_mixed.contains("maklumat"), "Modern ID 'informasi' must be rewritten: {clean_mixed}");
+        assert!(clean_mixed.contains("arkib"), "Modern ID 'arsip' must be rewritten: {clean_mixed}");
+        assert!(clean_mixed.contains("pejabat"), "Modern ID 'kantor' must be rewritten: {clean_mixed}");
+        assert!(clean_mixed.contains("kualiti"), "Modern ID 'kualitas' must be rewritten: {clean_mixed}");
+        assert!(!mixed_fixes.is_empty());
     }
 }

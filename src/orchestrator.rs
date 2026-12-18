@@ -850,32 +850,77 @@ pub fn normalize_qwen_jawi_lines(raw: &str) -> String {
         .join("\n")
 }
 
+/// Configured timeout (seconds) for local Kraken 7.3 HTR HTTP calls
+/// (`ARKIB_KRAKEN_TIMEOUT_SECS`, default `30`s, clamped `3..=180`).
+pub fn configured_kraken_timeout_secs() -> u64 {
+    std::env::var("ARKIB_KRAKEN_TIMEOUT_SECS")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .unwrap_or(30)
+        .clamp(3, 180)
+}
+
 pub async fn call_kraken_fast(image_path: &str) -> Option<(String, usize)> {
-    let bytes = std::fs::read(image_path).ok()?;
+    let p_owned = image_path.to_string();
+    let bytes = tokio::task::spawn_blocking(move || std::fs::read(&p_owned))
+        .await
+        .ok()?
+        .ok()?;
     let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
     let url = std::env::var("ARKIB_KRAKEN_URL")
         .ok()
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| "http://127.0.0.1:8011/htr".to_string());
+    let timeout_secs = configured_kraken_timeout_secs();
     let client = reqwest::Client::builder()
         .no_proxy()
-        .timeout(std::time::Duration::from_secs(30))
+        .timeout(std::time::Duration::from_secs(timeout_secs))
         .build()
         .ok()?;
-    let resp = client
-        .post(&url)
-        .json(&json!({
-            "image_base64": b64,
-            "text_direction": "horizontal-rl",
-            "bidi_reordering": "R"
-        }))
-        .send()
-        .await
-        .ok()?;
-    if !resp.status().is_success() {
-        return None;
-    }
-    let body: Value = resp.json().await.ok()?;
+    let body: Value = match tokio::time::timeout(
+        std::time::Duration::from_secs(timeout_secs),
+        async {
+            let resp = client
+                .post(&url)
+                .json(&json!({
+                    "image_base64": b64,
+                    "text_direction": "horizontal-rl",
+                    "bidi_reordering": "R"
+                }))
+                .send()
+                .await
+                .map_err(|e| format!("connection/request error: {e}"))?;
+            let status = resp.status();
+            if !status.is_success() {
+                return Err(format!("HTTP {status}"));
+            }
+            resp.json::<Value>()
+                .await
+                .map_err(|e| format!("JSON decode error: {e}"))
+        },
+    )
+    .await
+    {
+        Ok(Ok(val)) => val,
+        Ok(Err(reason)) => {
+            eprintln!("[WARN][kraken_fallback] Kraken :8011 ({url}) failed ({reason}); escalating to jawi-ocr-qwen-v2");
+            trace_push(
+                "kraken_fallback",
+                format!("Kraken :8011 unavailable ({reason}) — escalating to local jawi-ocr-qwen-v2"),
+                "adapt",
+            );
+            return None;
+        }
+        Err(_) => {
+            eprintln!("[WARN][kraken_fallback] Kraken :8011 ({url}) timed out after {timeout_secs}s; escalating to jawi-ocr-qwen-v2");
+            trace_push(
+                "kraken_fallback",
+                format!("Kraken :8011 timed out after {timeout_secs}s — escalating to local jawi-ocr-qwen-v2"),
+                "adapt",
+            );
+            return None;
+        }
+    };
     let line_count = body
         .get("lines")
         .and_then(Value::as_array)
@@ -1350,7 +1395,6 @@ pub async fn execute_plan(
                 }
             }
             "jawi_htr" => {
-                let mut ocr_img_1x = current_image.clone();
                 let mut ocr_img_2x = current_image.clone();
                 let mut expected_lines: usize = 0;
                 let mut raw_jawi = if !current_image.is_empty() {
@@ -1359,8 +1403,18 @@ pub async fn execute_plan(
                         "Removing background notebook lines & sharpening Jawi strokes",
                         "route",
                     );
-                    let (cleaned_1x, cleaned_2x, pre_desc) = preprocess_jawi_image_for_ocr(&current_image);
-                    ocr_img_1x = cleaned_1x.clone();
+                    let img_for_prep = current_image.clone();
+                    let (cleaned_1x, cleaned_2x, pre_desc) = crate::biometrics::run_heavy_blocking(move || {
+                        preprocess_jawi_image_for_ocr(&img_for_prep)
+                    })
+                    .await
+                    .unwrap_or_else(|_| {
+                        (
+                            current_image.clone(),
+                            current_image.clone(),
+                            "Used original image (preprocessing unavailable)".to_string(),
+                        )
+                    });
                     ocr_img_2x = cleaned_2x;
                     trace_update_last("Preprocess · Image cleanup & upscale", pre_desc, "done");
 
@@ -1652,111 +1706,171 @@ pub async fn execute_plan(
             "smart_image_triage" => {
                 if !current_image.is_empty() {
                     trace_push(
-                        "Smart Visual Triage",
-                        "Inspecting image sharpness, faces, script & scene before routing",
+                        "Smart Visual Triage (Layout-First)",
+                        "Running layout detection before blur/face/scene routing",
                         "route",
                     );
-                    let lap_var = compute_laplacian_blur_variance(&current_image);
-                    if lap_var < 55.0 {
+                    // 1. Layout-First Check (DocLayout-YOLO / text-band detector) BEFORE Laplacian blur!
+                    // Prevents soft/low-contrast archival newsprint from being misrouted to Photo Restoration.
+                    let cfg_cl = service.cfg.clone();
+                    let layout_img = std::path::PathBuf::from(&current_image);
+                    let (is_doc_dominant, text_zones, text_ratio, layout_engine) =
+                        crate::biometrics::run_heavy_blocking(move || {
+                            crate::ocr_pipeline::detect_document_layout_ratio(&cfg_cl, &layout_img)
+                        })
+                        .await
+                        .unwrap_or((false, 0, 0.0, "unavailable"));
+
+                    if is_doc_dominant {
                         trace_update_last(
-                            "Smart Visual Triage",
-                            format!("Blurry photo detected (sharpness={lap_var:.1}) -> routing to Photo Restoration"),
+                            "Smart Visual Triage (Layout-First)",
+                            format!(
+                                "Document layout dominant ({layout_engine}: {text_zones} text zones, {:.0}% area) -> routing to OCR/HTR",
+                                text_ratio * 100.0
+                            ),
                             "done",
                         );
-                        trace_push(
-                            "Enhancing & restoring blurry photo",
-                            "Running adaptive archival sharpening & restoration",
-                            "tool",
-                        );
-                        let res = call_tool(
-                            service,
-                            "arkib_enhance_image",
-                            json!({ "image_path": current_image, "mode": "general" }),
-                        )
-                        .await;
-                        trace_update_last("Enhancing & restoring blurry photo", "Photo restoration complete", "done");
-                        let mut md = String::from("### Pemulihan Imej Kabur (Auto-Triage)\n\n");
-                        if let Some(o) = res.get("original_image_url").and_then(Value::as_str) {
-                            md.push_str(&format!("![Before · Original]({o})\n"));
-                        }
-                        if let Some(e) = res.get("enhanced_image_url").and_then(Value::as_str) {
-                            md.push_str(&format!("![After · Enhanced]({e})\n"));
-                        }
-                        if let Some(link) = res.get("canvas_markdown_link").and_then(Value::as_str) {
-                            md.push_str(&format!("\n{link}"));
-                        }
-                        sections.push(md);
-                        bus_msg.payload = res;
-                    } else {
-                        let face_res = call_tool(
-                            service,
-                            "arkib_recognize_face",
-                            json!({ "image_path": current_image }),
-                        )
-                        .await;
-                        let face_cnt = face_res
-                            .get("faces_detected")
-                            .and_then(Value::as_u64)
-                            .or_else(|| face_res.get("faces").and_then(Value::as_array).map(|a| a.len() as u64))
-                            .unwrap_or(0);
-                        if face_cnt > 0 {
-                            trace_update_last(
-                                "Smart Visual Triage",
-                                format!("Detected {face_cnt} face(s) -> routed to Face Biometrics"),
-                                "done",
-                            );
-                            let mut md = format!("### Pengecaman Wajah ({face_cnt} wajah dikesan)\n\n");
-                            if let Some(s) = face_res.get("formatted_markdown").and_then(Value::as_str) {
-                                md.push_str(s);
-                            } else {
-                                md.push_str(&serde_json::to_string_pretty(&face_res).unwrap_or_default());
+                        let img_for_prep = current_image.clone();
+                        let (cleaned_1x, cleaned_2x, _) = crate::biometrics::run_heavy_blocking(move || {
+                            preprocess_jawi_image_for_ocr(&img_for_prep)
+                        })
+                        .await
+                        .unwrap_or_else(|_| (current_image.clone(), current_image.clone(), String::new()));
+
+                        let mut handled_jawi = false;
+                        if let Some((mut txt, lc)) = call_kraken_fast(&cleaned_1x).await {
+                            let arabic_chars = txt
+                                .chars()
+                                .filter(|c| ('\u{0600}'..='\u{06FF}').contains(c) || ('\u{0750}'..='\u{077F}').contains(c))
+                                .count();
+                            if arabic_chars >= 8 {
+                                let mut dec = call_tool(service, "arkib_decode_jawi", json!({ "text": txt })).await;
+                                let cov = dec.get("coverage_pct").and_then(Value::as_f64).unwrap_or(0.0);
+                                if cov >= 35.0 {
+                                    if cov < 80.0 && !cleaned_2x.is_empty() {
+                                        trace_push(
+                                            "Accuracy gate → jawi-ocr-qwen-v2",
+                                            format!("Kraken DBP coverage {cov:.0}% (<80%) · escalating to jawi-ocr-qwen-v2"),
+                                            "adapt",
+                                        );
+                                        if let Some(qwen_txt) = call_jawi_qwen_guarded(&cleaned_2x, lc).await {
+                                            let qwen_dec = call_tool(service, "arkib_decode_jawi", json!({ "text": qwen_txt })).await;
+                                            let qwen_cov = qwen_dec.get("coverage_pct").and_then(Value::as_f64).unwrap_or(0.0);
+                                            if qwen_cov >= cov {
+                                                txt = qwen_txt;
+                                                dec = qwen_dec;
+                                            }
+                                        }
+                                        trace_update_last("Accuracy gate → jawi-ocr-qwen-v2", "VLM escalation complete", "done");
+                                    }
+                                    sections.push(format_jawi_two_stage(base, &txt, &dec));
+                                    bus_msg.payload = dec;
+                                    handled_jawi = true;
+                                }
                             }
-                            sections.push(md);
-                            bus_msg.payload = face_res;
-                        } else {
-                            let (cleaned_1x, cleaned_2x, _) = preprocess_jawi_image_for_ocr(&current_image);
-                            let mut accepted_jawi = false;
-                            if let Some((mut txt, lc)) = call_kraken_fast(&cleaned_1x).await {
-                                let arabic_chars = txt
+                        } else if !cleaned_2x.is_empty() {
+                            // Kraken failed/timed out -> graceful escalation to jawi-ocr-qwen-v2
+                            if let Some(qwen_txt) = call_jawi_qwen_guarded(&cleaned_2x, 0).await {
+                                let arabic_chars = qwen_txt
                                     .chars()
                                     .filter(|c| ('\u{0600}'..='\u{06FF}').contains(c) || ('\u{0750}'..='\u{077F}').contains(c))
                                     .count();
                                 if arabic_chars >= 8 {
-                                    let mut dec = call_tool(service, "arkib_decode_jawi", json!({ "text": txt })).await;
-                                    let cov = dec.get("coverage_pct").and_then(Value::as_f64).unwrap_or(0.0);
-                                    if cov >= 35.0 {
-                                        // Same accuracy gate as `jawi_htr`: if Kraken coverage < 80%, escalate to jawi-ocr-qwen-v2
-                                        if cov < 80.0 && !cleaned_2x.is_empty() {
-                                            trace_push(
-                                                "Accuracy gate → jawi-ocr-qwen-v2",
-                                                format!("Kraken DBP coverage {cov:.0}% (<80%) · escalating to jawi-ocr-qwen-v2"),
-                                                "adapt",
-                                            );
-                                            if let Some(qwen_txt) = call_jawi_qwen_guarded(&cleaned_2x, lc).await {
-                                                let qwen_dec = call_tool(service, "arkib_decode_jawi", json!({ "text": qwen_txt })).await;
-                                                let qwen_cov = qwen_dec.get("coverage_pct").and_then(Value::as_f64).unwrap_or(0.0);
-                                                if qwen_cov >= cov {
-                                                    txt = qwen_txt;
-                                                    dec = qwen_dec;
-                                                }
-                                            }
-                                            trace_update_last("Accuracy gate → jawi-ocr-qwen-v2", "VLM escalation complete", "done");
-                                        }
-                                        trace_update_last(
-                                            "Smart Visual Triage",
-                                            format!("Jawi script confirmed ({arabic_chars} chars)"),
-                                            "done",
-                                        );
-                                        sections.push(format_jawi_two_stage(base, &txt, &dec));
-                                        bus_msg.payload = dec;
-                                        accepted_jawi = true;
-                                    }
+                                    let dec = call_tool(service, "arkib_decode_jawi", json!({ "text": qwen_txt })).await;
+                                    sections.push(format_jawi_two_stage(base, &qwen_txt, &dec));
+                                    bus_msg.payload = dec;
+                                    handled_jawi = true;
                                 }
                             }
-                            if !accepted_jawi {
+                        }
+
+                        if !handled_jawi {
+                            // Printed Rumi / English document layout -> route to Document OCR
+                            let ocr_res = call_tool(
+                                service,
+                                "arkib_ocr_document",
+                                json!({ "image_path": current_image }),
+                            )
+                            .await;
+                            let md = ocr_res
+                                .get("formatted_markdown")
+                                .or_else(|| ocr_res.get("extracted_text"))
+                                .and_then(Value::as_str)
+                                .map(str::to_string)
+                                .unwrap_or_else(|| serde_json::to_string_pretty(&ocr_res).unwrap_or_default());
+                            sections.push(md);
+                            bus_msg.payload = ocr_res;
+                        }
+                    } else {
+                        // 2. Non-document photo region: NOW apply Laplacian blur gate -> Photo Restoration
+                        let blur_img = current_image.clone();
+                        let lap_var = crate::biometrics::run_heavy_blocking(move || {
+                            compute_laplacian_blur_variance(&blur_img)
+                        })
+                        .await
+                        .unwrap_or(999.0);
+
+                        if lap_var < 55.0 {
+                            trace_update_last(
+                                "Smart Visual Triage (Layout-First)",
+                                format!("Non-document blurry photo detected (sharpness={lap_var:.1}) -> routing to Photo Restoration"),
+                                "done",
+                            );
+                            trace_push(
+                                "Enhancing & restoring blurry photo",
+                                "Running adaptive archival sharpening & restoration",
+                                "tool",
+                            );
+                            let res = call_tool(
+                                service,
+                                "arkib_enhance_image",
+                                json!({ "image_path": current_image, "mode": "general" }),
+                            )
+                            .await;
+                            trace_update_last("Enhancing & restoring blurry photo", "Photo restoration complete", "done");
+                            let mut md = String::from("### Pemulihan Imej Kabur (Auto-Triage)\n\n");
+                            if let Some(o) = res.get("original_image_url").and_then(Value::as_str) {
+                                md.push_str(&format!("![Before · Original]({o})\n"));
+                            }
+                            if let Some(e) = res.get("enhanced_image_url").and_then(Value::as_str) {
+                                md.push_str(&format!("![After · Enhanced]({e})\n"));
+                            }
+                            if let Some(link) = res.get("canvas_markdown_link").and_then(Value::as_str) {
+                                md.push_str(&format!("\n{link}"));
+                            }
+                            sections.push(md);
+                            bus_msg.payload = res;
+                        } else {
+                            // 3. Sharp non-document photo: check faces -> Jawi fallback -> Scene Description
+                            let face_res = call_tool(
+                                service,
+                                "arkib_recognize_face",
+                                json!({ "image_path": current_image }),
+                            )
+                            .await;
+                            let face_cnt = face_res
+                                .get("faces_detected")
+                                .and_then(Value::as_u64)
+                                .or_else(|| face_res.get("faces").and_then(Value::as_array).map(|a| a.len() as u64))
+                                .unwrap_or(0);
+                            if face_cnt > 0 {
                                 trace_update_last(
-                                    "Smart Visual Triage",
-                                    "Non-Jawi visual scene detected -> routing to Scene Description",
+                                    "Smart Visual Triage (Layout-First)",
+                                    format!("Detected {face_cnt} face(s) -> routed to Face Biometrics"),
+                                    "done",
+                                );
+                                let mut md = format!("### Pengecaman Wajah ({face_cnt} wajah dikesan)\n\n");
+                                if let Some(s) = face_res.get("formatted_markdown").and_then(Value::as_str) {
+                                    md.push_str(s);
+                                } else {
+                                    md.push_str(&serde_json::to_string_pretty(&face_res).unwrap_or_default());
+                                }
+                                sections.push(md);
+                                bus_msg.payload = face_res;
+                            } else {
+                                trace_update_last(
+                                    "Smart Visual Triage (Layout-First)",
+                                    "Non-document visual scene detected -> routing to Scene Description",
                                     "done",
                                 );
                                 let sc = call_tool(

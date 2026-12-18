@@ -9,7 +9,8 @@
 #![allow(dead_code)]
 
 use std::collections::{HashMap, HashSet};
-use std::sync::OnceLock;
+use std::path::Path;
+use std::sync::{OnceLock, RwLock};
 
 use fst::automaton::Levenshtein;
 use fst::{IntoStreamer, Map as FstMap, Streamer};
@@ -94,6 +95,84 @@ fn jawi_fst() -> &'static JawiFstLexicon {
             .collect();
         JawiFstLexicon { map, values }
     })
+}
+
+/// Process-wide hot-reloadable runtime Jawi lexicon overlay sitting on top of the immutable
+/// 45,212-entry build-time FST. Hydrated from SQLite `verified` `jawi_corrections` and optional
+/// `data/lexicon/runtime_additions.tsv` so newly verified ANM/DBP words take effect immediately
+/// without recompiling `arkib-server`.
+fn runtime_lexicon_overlay() -> &'static RwLock<HashMap<String, Vec<String>>> {
+    static OVERLAY: OnceLock<RwLock<HashMap<String, Vec<String>>>> = OnceLock::new();
+    OVERLAY.get_or_init(|| RwLock::new(HashMap::new()))
+}
+
+/// Reloads the in-memory `RwLock` runtime lexicon overlay from:
+/// 1. Optional `data/lexicon/runtime_additions.tsv` (`jawi\trumi` or `raw\tjawi\trumi`)
+/// 2. SQLite `verified` (`deleted_at IS NULL`) entries in `data/memory/arkib_memory.db`
+/// Returns the total number of normalized Jawi keys loaded into the overlay.
+pub fn reload_jawi_lexicon_overlay(base: &Path) -> usize {
+    let mut next_map: HashMap<String, Vec<String>> = HashMap::new();
+
+    // 1. Optional runtime TSV additions (`data/lexicon/runtime_additions.tsv`)
+    let tsv_path = base.join("lexicon").join("runtime_additions.tsv");
+    if let Ok(raw) = std::fs::read_to_string(&tsv_path) {
+        for line in raw.lines() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() || trimmed.starts_with('#') {
+                continue;
+            }
+            let cols: Vec<&str> = trimmed.split('\t').collect();
+            let (j_raw, r_raw) = if cols.len() >= 3 {
+                (cols[0].trim(), cols[2].trim())
+            } else if cols.len() == 2 {
+                (cols[0].trim(), cols[1].trim())
+            } else {
+                continue;
+            };
+            let k = normalize_jawi_key(j_raw);
+            if !k.is_empty() && !r_raw.is_empty() {
+                let entry = next_map.entry(k).or_default();
+                if !entry.iter().any(|v| v.eq_ignore_ascii_case(r_raw)) {
+                    entry.push(r_raw.to_string());
+                }
+            }
+        }
+    }
+
+    // 2. SQLite `verified` HITL corrections (takes priority at index 0)
+    if let Ok(verified) = crate::memory::list_jawi_corrections(base, "verified") {
+        for rec in verified {
+            if rec.rumi.trim().is_empty() {
+                continue;
+            }
+            for key_src in [&rec.raw_ocr, &rec.jawi] {
+                let k = normalize_jawi_key(key_src);
+                if k.is_empty() {
+                    continue;
+                }
+                let entry = next_map.entry(k).or_default();
+                if !entry.iter().any(|v| v.eq_ignore_ascii_case(&rec.rumi)) {
+                    entry.insert(0, rec.rumi.clone());
+                }
+            }
+        }
+    }
+
+    let count = next_map.len();
+    if let Ok(mut guard) = runtime_lexicon_overlay().write() {
+        *guard = next_map;
+    }
+    count
+}
+
+/// Fast in-memory read lookup against the hot-reloaded `RwLock` runtime overlay.
+pub fn lookup_jawi_runtime_overlay(norm_key: &str) -> Option<String> {
+    let k = normalize_jawi_key(norm_key);
+    if k.is_empty() {
+        return None;
+    }
+    let guard = runtime_lexicon_overlay().read().ok()?;
+    guard.get(&k).and_then(|v| v.first()).cloned()
 }
 
 /// Old Classical Jawi (*Jawi Lama*) discourse & orthographic markers.
@@ -814,21 +893,26 @@ fn lookup_root_for_morphology(root: &str, lex: &JawiFstLexicon) -> Option<&'stat
         let r_first = r_norm.chars().next();
         let r_ends_a = r_norm.ends_with('ا');
         let r_len = r_norm.chars().count();
-        let filtered: Vec<&(&str, &str)> = cands
-            .iter()
-            .filter(|&&(cj, cr)| {
-                let cn = normalize_jawi_key(cj);
-                let first_ok = match (r_first, cn.chars().next()) {
-                    (Some('ف' | 'ڤ'), Some('ف' | 'ڤ')) => true,
-                    (Some('پ' | 'ڽ'), Some('پ' | 'ڽ')) => true,
-                    (Some('غ' | 'ڠ'), Some('غ' | 'ڠ')) => true,
-                    (a, b) => a == b,
-                };
-                let len_ok = cn.chars().count().abs_diff(r_len) <= 1;
-                let end_ok = !r_ends_a || cr.to_lowercase().ends_with('a');
-                first_ok && len_ok && end_ok
-            })
-            .collect();
+        let mut filtered: Vec<&(&str, &str)> = Vec::new();
+        for cand in cands {
+            let (cj, cr) = *cand;
+            let cn = normalize_jawi_key(cj);
+            let first_ok = match (r_first, cn.chars().next()) {
+                (Some('ف' | 'ڤ'), Some('ف' | 'ڤ')) => true,
+                (Some('پ' | 'ڽ'), Some('پ' | 'ڽ')) => true,
+                (Some('غ' | 'ڠ'), Some('غ' | 'ڠ')) => true,
+                (a, b) => a == b,
+            };
+            let len_ok = cn.chars().count().abs_diff(r_len) <= 1;
+            let end_ok = !r_ends_a || cr.to_lowercase().ends_with('a');
+            if first_ok
+                && len_ok
+                && end_ok
+                && !filtered.iter().any(|&&(_, prev_r)| prev_r.eq_ignore_ascii_case(cr))
+            {
+                filtered.push(cand);
+            }
+        }
         if filtered.len() == 1 {
             return Some(filtered[0].1);
         }
@@ -1433,8 +1517,16 @@ fn decode_line_with_stats(line: &str) -> LineDecodeStats {
                 old_jawi_hits += 1;
             }
 
-            // 0. Human-confirmed live correction memory (`data/memory/jawi_corrections.jsonl`)
-            // Takes effect immediately in new chats without recompiling (and reverts immediately on `Batal`).
+            // 0. Hot-reloadable runtime `RwLock` lexicon overlay (hydrated from SQLite `verified`
+            // `jawi_corrections` + optional `data/lexicon/runtime_additions.tsv`).
+            if let Some(r_word) = lookup_jawi_runtime_overlay(&norm_key) {
+                matched_jawi_tokens += 1;
+                jawi_out.push(tok.to_string());
+                rumi_out.push(format!("{rumi_prefix}{r_word}{rumi_suffix}"));
+                continue;
+            }
+
+            // 0b. Direct SQLite `verified` lookup fallback (handles tests/CLI invocations before reload)
             if let Some((j_word, r_word)) =
                 crate::memory::lookup_learned_jawi_rumi(std::path::Path::new("data"), &norm_key)
             {
@@ -1546,9 +1638,9 @@ fn decode_line_with_stats(line: &str) -> LineDecodeStats {
                 continue;
             }
 
-            // 4. Safe dot-only (same rasm skeleton) FST dist-1 lookup:
-            // ONLY repairs a missing/extra dot (e.g. ف<->ڤ, ك<->ݢ) — NEVER mutates a different
-            // base letter shape (e.g. ر<->د 'ramai' -> 'damai' or ج<->ل 'tajam' -> 'talam')!
+            // 4. Safe dot-only (same rasm skeleton) FST dist-1 lookup + direct 3-dot Jawi swap
+            // (`ڤ` <-> `ڠ` <-> `چ` <-> `ڽ` on tokens >= 5 chars, e.g. مڤکوق -> مڠکوق / mangkuk).
+            // NEVER mutates unrelated consonants (e.g. ر<->د 'ramai' -> 'damai' or ج<->ل 'tajam' -> 'talam')!
             if let Some((j_word, r_word)) = lex.fuzzy_lookup_dist1(&norm_key)
                 && jawi_rasm_skeleton(&norm_key) == jawi_rasm_skeleton(j_word)
             {
@@ -1556,6 +1648,34 @@ fn decode_line_with_stats(line: &str) -> LineDecodeStats {
                 jawi_out.push(format!("{prefix}{j_word}{suffix}"));
                 rumi_out.push(format!("{rumi_prefix}{r_word}{rumi_suffix}"));
                 continue;
+            }
+            if norm_key.chars().count() >= 5 {
+                let chars: Vec<char> = norm_key.chars().collect();
+                let mut three_dot_hits: Vec<(&str, &str)> = Vec::new();
+                for (i, &ch) in chars.iter().enumerate() {
+                    if matches!(ch, 'ڤ' | 'ڠ' | 'چ' | 'ڽ' | 'پ') {
+                        for &alt in &['ڤ', 'ڠ', 'چ', 'ڽ'] {
+                            if alt == ch {
+                                continue;
+                            }
+                            let mut swapped = chars.clone();
+                            swapped[i] = alt;
+                            let cand: String = swapped.into_iter().collect();
+                            if let Some((jw, rw)) = lookup_jawi_exact(&cand, lex)
+                                && !three_dot_hits.iter().any(|(_, r)| r.eq_ignore_ascii_case(rw))
+                            {
+                                three_dot_hits.push((jw, rw));
+                            }
+                        }
+                    }
+                }
+                if three_dot_hits.len() == 1 {
+                    let (j_word, r_word) = three_dot_hits[0];
+                    matched_jawi_tokens += 1;
+                    jawi_out.push(format!("{prefix}{j_word}{suffix}"));
+                    rumi_out.push(format!("{rumi_prefix}{r_word}{rumi_suffix}"));
+                    continue;
+                }
             }
 
             // 4.5. Single-candidate dotless rasm skeleton recovery (e.g., قيعكن -> ڤيڠݢن / pinggan)
@@ -2213,33 +2333,60 @@ mod tests {
         // corrupt one dot so it is not an exact match, and verify FST refuses to auto-repair.
         let rasm_idx = jawi_rasm_index();
         let lex = jawi_fst();
-        let multi = rasm_idx
+        // Find a multi-candidate rasm skeleton where at least 2 distinct lexicon words differ at
+        // the exact same tooth position (so replacing that position with `ث` is distance 1 from both).
+        let probe = rasm_idx
             .iter()
             .find_map(|(_, v)| {
                 let mut uniq: Vec<String> = Vec::new();
                 for &(j, _) in v {
                     let nk = normalize_jawi_key(j);
-                    if nk.chars().count() >= 3 && !uniq.contains(&nk) {
+                    if nk.chars().count() >= 4 && !uniq.contains(&nk) {
                         uniq.push(nk);
                     }
                 }
-                if uniq.len() >= 2 && uniq[0].chars().count() == uniq[1].chars().count() {
-                    Some(uniq)
-                } else {
-                    None
+                for a in &uniq {
+                    let ac: Vec<char> = a.chars().collect();
+                    for b in &uniq {
+                        if a == b {
+                            continue;
+                        }
+                        let bc: Vec<char> = b.chars().collect();
+                        if ac.len() != bc.len() {
+                            continue;
+                        }
+                        let diffs: Vec<usize> = ac
+                            .iter()
+                            .zip(bc.iter())
+                            .enumerate()
+                            .filter(|(_, (x, y))| x != y)
+                            .map(|(idx, _)| idx)
+                            .collect();
+                        if diffs.len() == 1 {
+                            let pos = diffs[0];
+                            if matches!(ac[pos], 'ب' | 'ت' | 'ن' | 'ي')
+                                && matches!(bc[pos], 'ب' | 'ت' | 'ن' | 'ي')
+                            {
+                                let mut cand = ac.clone();
+                                cand[pos] = 'ث';
+                                let p: String = cand.into_iter().collect();
+                                if lookup_jawi_exact(&p, lex).is_none()
+                                    && jawi_rasm_skeleton(&p) == jawi_rasm_skeleton(a)
+                                {
+                                    return Some(p);
+                                }
+                            }
+                        }
+                    }
                 }
+                None
             })
-            .expect("DBP lexicon should contain at least one multi-candidate rasm skeleton");
+            .expect("DBP lexicon should contain at least one deterministic multi-candidate rasm probe");
 
-        // Construct a corrupted variant with the same rasm skeleton that is NOT in the lexicon
-        let base = &multi[0];
-        let probe = base.replacen('ب', "ث", 1).replacen('ت', "ث", 1).replacen('ن', "ث", 1);
-        if lookup_jawi_exact(&probe, lex).is_none() && jawi_rasm_skeleton(&probe) == jawi_rasm_skeleton(base) {
-            let out = post_correct_jawi_ocr_guarded(&probe, 0.50, false);
-            assert_eq!(out["fst_repaired"], false, "Multi-candidate skeleton must NOT be auto-repaired: {out}");
-            assert_eq!(out["needs_review"], true, "Multi-candidate skeleton must flag needs_review: {out}");
-            assert!(out["fst_candidates_count"].as_u64().unwrap_or(0) >= 2);
-        }
+        let out = post_correct_jawi_ocr_guarded(&probe, 0.50, false);
+        assert_eq!(out["fst_repaired"], false, "Multi-candidate skeleton must NOT be auto-repaired: {out}");
+        assert_eq!(out["needs_review"], true, "Multi-candidate skeleton must flag needs_review: {out}");
+        assert!(out["fst_candidates_count"].as_u64().unwrap_or(0) >= 2);
     }
 
     #[test]

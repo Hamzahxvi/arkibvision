@@ -7,6 +7,69 @@
   var API_BASE = 'http://' + (window.location.hostname || 'localhost') + ':8005';
   var GUEST_TABS = ['people', 'locations', 'documents', 'test'];
 
+  // Optional API key header forwarding when ARKIB_API_KEY is enabled on the backend
+  function arkibAuthHeaders(extra) {
+    var hdrs = Object.assign({}, extra || {});
+    try {
+      var k = (typeof window.ARKIB_API_KEY === 'string' && window.ARKIB_API_KEY.trim())
+        || (localStorage.getItem('arkib_api_key') || '').trim();
+      if (k) hdrs['x-arkib-api-key'] = k;
+    } catch (_) {}
+    return hdrs;
+  }
+
+  // Centralized LibreChat DOM selectors for resilience across LibreChat UI upgrades
+  var DOM_SELECTORS = {
+    markdownMessage: '.markdown.prose.message-content',
+    reviewSlot: '[data-arkib-unk-slot]',
+    unkBadge: '.arkib-unk-badge',
+    verifiedBadge: '.arkib-verified-badge',
+    jawiReviewInput: '[data-jawi-review-input="1"]',
+    composerForm: 'form',
+    composerTextarea: 'textarea, [contenteditable="true"]',
+    sendButton: 'button[data-testid="send-button"], button[aria-label*="Send" i]'
+  };
+
+  // Server-backed HITL Jawi feedback cache hydrated from GET /v1/jawi-feedback?status=all
+  var SERVER_JAWI_FEEDBACK = {};
+  var SERVER_JAWI_HYDRATED = false;
+  var SERVER_JAWI_HYDRATING = false;
+  function hydrateJawiFeedbackFromServer(onDone) {
+    if (SERVER_JAWI_HYDRATING) return;
+    SERVER_JAWI_HYDRATING = true;
+    try {
+      fetch(API_BASE + '/v1/jawi-feedback?status=all', { headers: arkibAuthHeaders() })
+        .then(function (r) { return r && r.ok ? r.json() : null; })
+        .then(function (data) {
+          if (data && Array.isArray(data.corrections)) {
+            var nextMap = {};
+            for (var i = 0; i < data.corrections.length; i++) {
+              var it = data.corrections[i];
+              var key = (it.raw_ocr || it.jawi || '').trim();
+              if (!key) continue;
+              nextMap[key] = {
+                id: it.id,
+                jawi: it.jawi || '',
+                rumi: it.rumi || '',
+                status: it.status || 'staged',
+                confirmations: it.confirmations || 1
+              };
+            }
+            SERVER_JAWI_FEEDBACK = nextMap;
+            SERVER_JAWI_HYDRATED = true;
+            try {
+              localStorage.setItem('arkib_jawi_verified_v1', JSON.stringify(nextMap));
+            } catch (_) {}
+            if (typeof onDone === 'function') onDone(nextMap);
+          }
+        })
+        .catch(function () {})
+        .finally(function () { SERVER_JAWI_HYDRATING = false; });
+    } catch (_) {
+      SERVER_JAWI_HYDRATING = false;
+    }
+  }
+
   function rfSvg(d, size) {
     var s = size || 14;
     return '<svg xmlns="http://www.w3.org/2000/svg" width="' + s + '" height="' + s + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + d + '</svg>';
@@ -10661,7 +10724,7 @@
       return;
     }
     liveTraceInFlight = true;
-    fetch(LIVE_TRACE_URL, { cache: 'no-store' })
+    fetch(LIVE_TRACE_URL, { cache: 'no-store', headers: arkibAuthHeaders() })
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (data) {
         if (data && Array.isArray(data.steps) && data.steps.length) {
@@ -11627,7 +11690,7 @@
       var h2 = (ths[2].textContent || '').trim();
       if (!/Bacaan OCR/i.test(h0) || !/Cadangan Jawi/i.test(h1) || !/Cadangan Rumi/i.test(h2)) continue;
 
-      var mdContainer = tbl.closest('.markdown.prose.message-content');
+      var mdContainer = tbl.closest(DOM_SELECTORS.markdownMessage);
       var rows = tbl.querySelectorAll('tbody tr');
 
       // Wait until streaming has emitted all Semakan Perkataan rows matching the main table's
@@ -11911,7 +11974,15 @@
           localStorage.setItem(JAWI_VERIFIED_STORAGE_KEY, JSON.stringify(map));
         } catch (_) {}
       }
-      var savedVerifMap = loadSavedJawiVerifications();
+      var savedVerifMap = Object.assign({}, loadSavedJawiVerifications(), SERVER_JAWI_FEEDBACK);
+      var rowHydrators = [];
+      if (!SERVER_JAWI_HYDRATED) {
+        hydrateJawiFeedbackFromServer(function (serverMap) {
+          for (var hi = 0; hi < rowHydrators.length; hi++) {
+            rowHydrators[hi](serverMap);
+          }
+        });
+      }
 
       for (var r = 0; r < rows.length; r++) {
         (function (row, rowIdx) {
@@ -11988,13 +12059,14 @@
             }
           }
 
-          function setSlotVerified(verifiedText) {
+          function setSlotVerified(verifiedText, verifStatus) {
             if (!mdContainer) return;
             var slots = mdContainer.querySelectorAll('[data-arkib-unk-slot="' + rowIdx + '"]');
+            var isStaged = verifStatus === 'staged';
             for (var si = 0; si < slots.length; si++) {
               var slot = slots[si];
-              var red = slot.querySelector('.arkib-unk-badge');
-              var existingGreen = slot.querySelector('.arkib-verified-badge');
+              var red = slot.querySelector(DOM_SELECTORS.unkBadge);
+              var existingGreen = slot.querySelector(DOM_SELECTORS.verifiedBadge);
               if (verifiedText) {
                 if (red) red.classList.add('is-struck');
                 if (!existingGreen) {
@@ -12003,7 +12075,19 @@
                   slot.appendChild(existingGreen);
                 }
                 existingGreen.textContent = verifiedText;
-                existingGreen.title = 'Disahkan oleh manusia';
+                if (isStaged) {
+                  existingGreen.setAttribute('data-arkib-status', 'staged');
+                  existingGreen.style.background = 'rgba(245,158,11,0.18)';
+                  existingGreen.style.borderColor = 'rgba(245,158,11,0.55)';
+                  existingGreen.style.color = '#fbbf24';
+                  existingGreen.title = 'Menunggu pengesahan kedua / pentadbir (staged)';
+                } else {
+                  existingGreen.setAttribute('data-arkib-status', 'verified');
+                  existingGreen.style.background = '';
+                  existingGreen.style.borderColor = '';
+                  existingGreen.style.color = '';
+                  existingGreen.title = 'Disahkan (verified)';
+                }
               } else {
                 if (red) red.classList.remove('is-struck');
                 if (existingGreen) existingGreen.remove();
@@ -12011,19 +12095,20 @@
             }
           }
 
-          function applyChange(skipNetwork) {
+          function applyChange(skipNetwork, forcedStatus) {
             var newJawi = (jawiInp.value || '').trim();
             var newRumi = (rumiInp.value || '').trim();
             if (!newJawi && !newRumi) {
               rumiInp.focus();
               return;
             }
+            var curStatus = forcedStatus || 'staged';
             if (newJawi) {
               updateJawiCell(appliedPrevJawi, newJawi);
               appliedPrevJawi = newJawi;
             }
             if (newRumi) {
-              setSlotVerified(newRumi);
+              setSlotVerified(newRumi, curStatus);
             }
             appliedEdits[String(rowIdx)] = {
               rawOcr: rawOcr,
@@ -12032,29 +12117,50 @@
               newRumi: newRumi
             };
             refreshUnifiedDiff();
-            saveJawiVerificationLocal(rawOcr, { jawi: newJawi, rumi: newRumi });
+            saveJawiVerificationLocal(rawOcr, { jawi: newJawi, rumi: newRumi, status: curStatus });
 
-            applyBtn.textContent = skipNetwork ? '✓ Disimpan' : '✓ Diguna';
-            applyBtn.style.background = '#16a34a';
-            applyBtn.style.borderColor = 'rgba(22,163,74,0.5)';
+            if (curStatus === 'verified') {
+              applyBtn.textContent = '✓ Disahkan';
+              applyBtn.style.background = '#16a34a';
+              applyBtn.style.borderColor = 'rgba(22,163,74,0.5)';
+            } else {
+              applyBtn.textContent = skipNetwork ? '⏳ Staged' : '✓ Disimpan';
+              applyBtn.style.background = '#d97706';
+              applyBtn.style.borderColor = 'rgba(245,158,11,0.55)';
+            }
             undoBtn.style.display = 'inline-block';
 
             if (skipNetwork) return;
-            // Persist human confirmation to ArkibVision's separate OCR-repair/word-split memory
+            // Persist human confirmation to ArkibVision's SQLite WAL HITL store
             try {
-              var fbUrl = 'http://' + (window.location.hostname || 'localhost') + ':8005/v1/jawi-feedback';
+              var fbUrl = API_BASE + '/v1/jawi-feedback';
               fetch(fbUrl, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: arkibAuthHeaders({ 'Content-Type': 'application/json' }),
                 body: JSON.stringify({
                   raw_ocr: rawOcr,
                   corrected_jawi: newJawi,
                   corrected_rumi: newRumi
                 })
               }).then(function (resp) {
-                if (resp && resp.ok) {
-                  applyBtn.textContent = '✓ Disimpan';
-                  applyBtn.title = 'Disimpan ke memori pembaikan OCR untuk semakan akan datang';
+                return resp && resp.ok ? resp.json() : null;
+              }).then(function (data) {
+                if (!data) return;
+                var st = data.verification_status || 'staged';
+                var conf = data.confirmations || 1;
+                SERVER_JAWI_FEEDBACK[rawOcr] = { jawi: newJawi, rumi: newRumi, status: st, confirmations: conf };
+                saveJawiVerificationLocal(rawOcr, SERVER_JAWI_FEEDBACK[rawOcr]);
+                if (newRumi) setSlotVerified(newRumi, st);
+                if (st === 'verified') {
+                  applyBtn.textContent = '✓ Disahkan';
+                  applyBtn.style.background = '#16a34a';
+                  applyBtn.style.borderColor = 'rgba(22,163,74,0.5)';
+                  applyBtn.title = 'Disahkan (' + conf + ' pengesahan) — aktif untuk semua sembang akan datang';
+                } else {
+                  applyBtn.textContent = '⏳ Staged (' + conf + '/2)';
+                  applyBtn.style.background = '#d97706';
+                  applyBtn.style.borderColor = 'rgba(245,158,11,0.55)';
+                  applyBtn.title = 'Disimpan sebagai staged — perlukan 1 lagi pengesahan atau kelulusan pentadbir';
                 }
               }).catch(function () {});
             } catch (_) {}
@@ -12063,8 +12169,9 @@
           function undoChange() {
             updateJawiCell(appliedPrevJawi, rawOcr);
             appliedPrevJawi = rawOcr;
-            setSlotVerified('');
+            setSlotVerified('', null);
             delete appliedEdits[String(rowIdx)];
+            delete SERVER_JAWI_FEEDBACK[rawOcr];
             refreshUnifiedDiff();
             saveJawiVerificationLocal(rawOcr, null);
             applyBtn.textContent = 'Guna';
@@ -12073,10 +12180,10 @@
             applyBtn.title = '';
             undoBtn.style.display = 'none';
             try {
-              var fbUrl = 'http://' + (window.location.hostname || 'localhost') + ':8005/v1/jawi-feedback';
+              var fbUrl = API_BASE + '/v1/jawi-feedback';
               fetch(fbUrl, {
                 method: 'DELETE',
-                headers: { 'Content-Type': 'application/json' },
+                headers: arkibAuthHeaders({ 'Content-Type': 'application/json' }),
                 body: JSON.stringify({ raw_ocr: rawOcr })
               }).catch(function () {});
             } catch (_) {}
@@ -12091,12 +12198,15 @@
           tdAct.appendChild(undoBtn);
           row.appendChild(tdAct);
 
-          // Auto-restore previously saved human verification when returning to this chat or refreshing!
-          if (savedVerifMap[rawOcr]) {
-            if (savedVerifMap[rawOcr].jawi) jawiInp.value = savedVerifMap[rawOcr].jawi;
-            if (savedVerifMap[rawOcr].rumi) rumiInp.value = savedVerifMap[rawOcr].rumi;
-            applyChange(true);
+          function hydrateRowFromMap(srcMap) {
+            if (!srcMap || !srcMap[rawOcr]) return;
+            var rec = srcMap[rawOcr];
+            if (rec.jawi) jawiInp.value = rec.jawi;
+            if (rec.rumi) rumiInp.value = rec.rumi;
+            applyChange(true, rec.status || 'verified');
           }
+          rowHydrators.push(hydrateRowFromMap);
+          hydrateRowFromMap(savedVerifMap);
         })(rows[r], r);
       }
     }

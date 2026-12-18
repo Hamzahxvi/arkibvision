@@ -12,8 +12,6 @@ use crate::vision_ops::{encode_jpeg, load_rgb_image};
 use chrono::Utc;
 use image::imageops::FilterType;
 use image::{DynamicImage, GenericImageView, ImageBuffer, Rgb, RgbImage};
-use ort::session::Session;
-use ort::session::builder::GraphOptimizationLevel;
 use ort::value::Tensor;
 use serde_json::{Value, json};
 use std::fs;
@@ -160,6 +158,7 @@ pub fn detect_glasses_cue_on_face(face_rgb: &RgbImage) -> bool {
 
 /// Pipeline 7: Identity preservation cosine similarity guard (> 0.60 required after face restoration).
 /// Returns `(accepted, cosine_similarity, recommended_next_w)`.
+#[cfg(test)]
 pub fn verify_face_restore_identity_cosine(
     orig_emb: &[f32],
     restored_emb: &[f32],
@@ -707,14 +706,7 @@ fn run_restormer_onnx_deblur(
     orig: &DynamicImage,
 ) -> Result<(DynamicImage, String), String> {
     let env = crate::biometrics::shared_ort_env(&cfg.ort_dylib_path)?;
-    let mut sess = Session::builder(&env)
-        .map_err(|e| format!("ORT Restormer builder error: {e}"))?
-        .with_optimization_level(GraphOptimizationLevel::Level3)
-        .map_err(|e| format!("ORT Restormer opt error: {e}"))?
-        .with_intra_threads(4)
-        .map_err(|e| format!("ORT Restormer threads error: {e}"))?
-        .commit_from_file(model_path)
-        .map_err(|e| format!("ORT Restormer load error: {e}"))?;
+    let mut sess = crate::biometrics::build_hardened_ort_session(&env, model_path, "ORT Restormer")?;
 
     let input_name = sess
         .inputs()
@@ -908,8 +900,8 @@ fn run_vulkan_upscale(
         "realesrgan-x4plus"
     };
 
-    let status = Command::new(bin)
-        .arg("-i")
+    let mut cmd = Command::new(bin);
+    cmd.arg("-i")
         .arg(&in_file)
         .arg("-o")
         .arg(&out_file)
@@ -922,9 +914,16 @@ fn run_vulkan_upscale(
         .arg("-t")
         .arg("200")
         .arg("-g")
-        .arg("0")
-        .output()
-        .map_err(|e| format!("Failed launching Vulkan upscaler: {e}"))?;
+        .arg("0");
+    let status = crate::ocr_pipeline::run_command_with_timeout(
+        cmd,
+        crate::ocr_pipeline::configured_subprocess_timeout_secs(),
+        "Real-ESRGAN Vulkan",
+    )
+    .map_err(|e| {
+        let _ = fs::remove_dir_all(&tmp_dir);
+        format!("Vulkan upscaler failed/timed out: {e}")
+    })?;
 
     if !status.status.success() || !out_file.is_file() {
         let stderr = String::from_utf8_lossy(&status.stderr);
@@ -958,14 +957,7 @@ fn run_onnx_sr_upscale(
     spec: UpscaleSpec,
 ) -> Result<(DynamicImage, String), String> {
     let env = crate::biometrics::shared_ort_env(&cfg.ort_dylib_path)?;
-    let mut sess = Session::builder(&env)
-        .map_err(|e| format!("ORT SR builder error: {e}"))?
-        .with_optimization_level(GraphOptimizationLevel::Level3)
-        .map_err(|e| format!("ORT SR opt error: {e}"))?
-        .with_intra_threads(4)
-        .map_err(|e| format!("ORT SR threads error: {e}"))?
-        .commit_from_file(model_path)
-        .map_err(|e| format!("ORT SR load error: {e}"))?;
+    let mut sess = crate::biometrics::build_hardened_ort_session(&env, model_path, "ORT SR")?;
 
     let input_name = sess
         .inputs()
@@ -2544,14 +2536,7 @@ fn run_codeformer_onnx_face(
     fidelity_w: f64,
 ) -> Result<RgbImage, String> {
     let env = crate::biometrics::shared_ort_env(&cfg.ort_dylib_path)?;
-    let mut sess = Session::builder(&env)
-        .map_err(|e| format!("ORT CodeFormer builder error: {e}"))?
-        .with_optimization_level(GraphOptimizationLevel::Level3)
-        .map_err(|e| format!("ORT CodeFormer opt error: {e}"))?
-        .with_intra_threads(4)
-        .map_err(|e| format!("ORT CodeFormer threads error: {e}"))?
-        .commit_from_file(model_path)
-        .map_err(|e| format!("ORT CodeFormer load error: {e}"))?;
+    let mut sess = crate::biometrics::build_hardened_ort_session(&env, model_path, "ORT CodeFormer")?;
 
     let (orig_w, orig_h) = face_rgb.dimensions();
     let resized = image::imageops::resize(face_rgb, 512, 512, FilterType::Lanczos3);

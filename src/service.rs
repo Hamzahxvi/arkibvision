@@ -1455,7 +1455,7 @@ impl ArkibService {
         // Stage 1 (Layout Analysis) + Stage 2 (Script & Modality Track Router: Track A / B / C)
         let p_layout = resolved.clone();
         let override_owned = track_override.to_string();
-        let layout_routing = tokio::task::spawn_blocking(move || {
+        let layout_routing = crate::biometrics::run_heavy_blocking(move || {
             analyze_layout_and_route(&p_layout, &override_owned)
         })
         .await
@@ -2007,7 +2007,7 @@ impl ArkibService {
         let face_boxes: Vec<[i32; 4]> = if is_face_restore {
             let fe = self.engine.clone();
             let p_det = resolved.clone();
-            tokio::task::spawn_blocking(move || {
+            crate::biometrics::run_heavy_blocking(move || {
                 fe.extract_features_from_path(&p_det)
                     .map(|dets| dets.into_iter().map(|d| d.box_xywh).collect())
                     .unwrap_or_default()
@@ -2017,11 +2017,11 @@ impl ArkibService {
         } else {
             Vec::new()
         };
-        let enh_result = tokio::task::spawn_blocking(move || {
+        let enh_result = crate::biometrics::run_heavy_blocking(move || {
             enhance_archival_image_with_faces(&cfg_cl, &res_path, &mode_owned, &face_boxes)
         })
         .await
-        .unwrap_or_else(|e| Err(format!("Enhancement task panicked: {e}")));
+        .unwrap_or_else(|e| Err(format!("Enhancement task error: {e}")));
 
         match enh_result {
             Ok(mut res) => {

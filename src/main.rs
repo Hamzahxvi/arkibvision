@@ -127,6 +127,14 @@ async fn main() {
             std::process::exit(1);
         }
     };
+    let _overlay_cnt = crate::jawi::reload_jawi_lexicon_overlay(&cfg.project_root.join("data"));
+    if std::env::var("ARKIB_API_KEY")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .is_none()
+    {
+        eprintln!("[WARN][security] ARKIB_API_KEY not set; running in local-dev unauthenticated mode");
+    }
 
     // CLI mode: `--verify-face <image_path>` for instant biometric smoke-testing.
     if args.len() >= 3 && args[1] == "--verify-face" {
@@ -194,6 +202,7 @@ async fn main() {
         .merge(admin_routes)
         .merge(canvas_routes)
         .merge(health_route)
+        .layer(middleware::from_fn(direct_chat::security_cors_and_auth_middleware))
         .layer(middleware::from_fn_with_state(
             service.clone(),
             monitor_middleware,

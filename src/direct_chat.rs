@@ -10,8 +10,9 @@
 
 use crate::mcp_sse::dispatch_tool;
 use crate::service::ArkibService;
-use axum::extract::{Path as AxumPath, State};
-use axum::http::{HeaderValue, StatusCode, header};
+use axum::extract::{Path as AxumPath, Request, State};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::middleware::Next;
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -33,95 +34,378 @@ const DIRECT_MODELS: &[&str] = &[
     "arkib-media-forensics",
 ];
 
+const DEFAULT_ALLOWED_ORIGINS: &str =
+    "http://localhost:3080,http://127.0.0.1:3080,http://localhost:8005,http://127.0.0.1:8005";
+
+/// Reads allowed CORS origins from `ARKIB_ALLOWED_ORIGINS` (comma-separated).
+pub fn configured_allowed_origins() -> Vec<String> {
+    let raw = std::env::var("ARKIB_ALLOWED_ORIGINS")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| DEFAULT_ALLOWED_ORIGINS.to_string());
+    raw.split(',')
+        .map(|s| s.trim().trim_end_matches('/').to_string())
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
+/// Applies strict origin-locked CORS headers: echoes `Access-Control-Allow-Origin` ONLY when
+/// `req_origin` matches `allowed_origins` and always sets `Vary: Origin` (never wildcard `*`).
+pub fn apply_strict_cors_headers(
+    resp: &mut Response,
+    req_origin: Option<&str>,
+    allowed_origins: &[String],
+    is_preflight: bool,
+) {
+    let headers = resp.headers_mut();
+    headers.insert(header::VARY, HeaderValue::from_static("Origin"));
+    if let Some(origin) = req_origin {
+        let norm = origin.trim().trim_end_matches('/');
+        if allowed_origins.iter().any(|a| a.eq_ignore_ascii_case(norm))
+            && let Ok(hv) = HeaderValue::from_str(norm)
+        {
+            headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, hv);
+            if is_preflight {
+                headers.insert(
+                    header::ACCESS_CONTROL_ALLOW_METHODS,
+                    HeaderValue::from_static("GET, POST, DELETE, OPTIONS"),
+                );
+                headers.insert(
+                    header::ACCESS_CONTROL_ALLOW_HEADERS,
+                    HeaderValue::from_static("Content-Type, Authorization, x-arkib-api-key"),
+                );
+            }
+        }
+    }
+}
+
+/// Constant-time byte comparison (`#![forbid(unsafe_code)]`) for API / Admin keys.
+pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    let max_len = a.len().max(b.len());
+    let mut diff: u8 = (a.len() != b.len()) as u8;
+    for i in 0..max_len {
+        let ba = a.get(i).copied().unwrap_or(0);
+        let bb = b.get(i).copied().unwrap_or(0);
+        diff |= ba ^ bb;
+    }
+    diff == 0
+}
+
+fn extract_auth_token(headers: &HeaderMap) -> Option<&str> {
+    if let Some(auth) = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()) {
+        let trimmed = auth.trim();
+        if let Some(rest) = trimmed
+            .strip_prefix("Bearer ")
+            .or_else(|| trimmed.strip_prefix("bearer "))
+        {
+            let tok = rest.trim();
+            if !tok.is_empty() {
+                return Some(tok);
+            }
+        }
+    }
+    headers
+        .get("x-arkib-api-key")
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+}
+
+/// Pure auth check helper for protected mutating, trace, audit, and MCP routes.
+/// Returns `Ok(actor_label)` on authorization or `Err((401, reason))` on rejection.
+pub fn check_route_auth(
+    method: &str,
+    path: &str,
+    headers: &HeaderMap,
+    api_key: Option<&str>,
+    admin_key: Option<&str>,
+) -> Result<String, (StatusCode, &'static str)> {
+    if method.eq_ignore_ascii_case("OPTIONS") {
+        return Ok("preflight".to_string());
+    }
+
+    let is_verify_route = method.eq_ignore_ascii_case("POST") && path == "/v1/jawi-feedback/verify";
+    let is_protected = is_verify_route
+        || ((method.eq_ignore_ascii_case("POST") || method.eq_ignore_ascii_case("DELETE"))
+            && path == "/v1/jawi-feedback")
+        || (method.eq_ignore_ascii_case("GET") && path == "/v1/live-trace")
+        || (method.eq_ignore_ascii_case("POST") && path == "/v1/idp/analyze")
+        || (method.eq_ignore_ascii_case("GET") && path == "/v1/audit/custody")
+        || (path.starts_with("/mcp/") && (path.ends_with("/sse") || path.contains("/messages")));
+
+    if !is_protected {
+        return Ok("public".to_string());
+    }
+
+    if is_verify_route && let Some(ak) = admin_key.filter(|s| !s.trim().is_empty()) {
+        let provided = extract_auth_token(headers)
+            .ok_or((StatusCode::UNAUTHORIZED, "Unauthorized: missing admin API key"))?;
+        if constant_time_eq(provided.as_bytes(), ak.trim().as_bytes()) {
+            return Ok("admin_key_client".to_string());
+        }
+        return Err((StatusCode::UNAUTHORIZED, "Unauthorized: invalid admin API key"));
+    }
+
+    let Some(expected) = api_key.filter(|s| !s.trim().is_empty()) else {
+        return Ok("local_dev".to_string());
+    };
+
+    let provided = extract_auth_token(headers)
+        .ok_or((StatusCode::UNAUTHORIZED, "Unauthorized: missing API key"))?;
+    if constant_time_eq(provided.as_bytes(), expected.trim().as_bytes()) {
+        Ok("api_key_client".to_string())
+    } else {
+        Err((StatusCode::UNAUTHORIZED, "Unauthorized: invalid API key"))
+    }
+}
+
+/// Axum middleware enforcing constant-time API key auth on protected `/v1/*` & `/mcp/*/sse`
+/// routes and strict origin-locked CORS on `/v1/*` responses.
+pub async fn security_cors_and_auth_middleware(req: Request, next: Next) -> Response {
+    let method = req.method().as_str().to_string();
+    let path = req.uri().path().to_string();
+    let req_origin = req
+        .headers()
+        .get(header::ORIGIN)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
+    let is_v1 = path.starts_with("/v1/");
+    let is_preflight = method.eq_ignore_ascii_case("OPTIONS");
+
+    let api_key = std::env::var("ARKIB_API_KEY").ok();
+    let admin_key = std::env::var("ARKIB_ADMIN_KEY").ok();
+
+    let mut resp = match check_route_auth(
+        &method,
+        &path,
+        req.headers(),
+        api_key.as_deref(),
+        admin_key.as_deref(),
+    ) {
+        Ok(_) => next.run(req).await,
+        Err((code, msg)) => (code, Json(json!({ "error": msg }))).into_response(),
+    };
+
+    if is_v1 {
+        let allowed = configured_allowed_origins();
+        apply_strict_cors_headers(&mut resp, req_origin.as_deref(), &allowed, is_preflight);
+    }
+    resp
+}
+
 pub fn direct_chat_router(service: Arc<ArkibService>) -> Router {
     Router::new()
         .route("/v1/models", get(list_models_handler))
-        .route("/v1/live-trace", get(live_trace_handler))
+        .route("/v1/live-trace", get(live_trace_handler).options(cors_preflight_handler))
         .route("/v1/word-crop/{filename}", get(word_crop_handler))
         .route(
             "/v1/jawi-feedback",
-            post(jawi_feedback_handler)
+            get(jawi_feedback_list_handler)
+                .post(jawi_feedback_handler)
                 .delete(jawi_feedback_delete_handler)
-                .options(jawi_feedback_options),
+                .options(cors_preflight_handler),
+        )
+        .route(
+            "/v1/jawi-feedback/verify",
+            post(jawi_feedback_verify_handler).options(cors_preflight_handler),
         )
         .route(
             "/v1/idp/analyze",
-            post(idp_analyze_handler).options(jawi_feedback_options),
+            post(idp_analyze_handler).options(cors_preflight_handler),
         )
-        .route("/v1/chat/completions", post(chat_completions_handler))
+        .route(
+            "/v1/audit/custody",
+            get(custody_audit_list_handler).options(cors_preflight_handler),
+        )
+        .route(
+            "/v1/chat/completions",
+            post(chat_completions_handler).options(cors_preflight_handler),
+        )
         .with_state(service)
 }
 
-async fn jawi_feedback_options() -> Response {
-    let mut resp = StatusCode::NO_CONTENT.into_response();
-    resp.headers_mut()
-        .insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*"));
-    resp.headers_mut().insert(
-        header::ACCESS_CONTROL_ALLOW_METHODS,
-        HeaderValue::from_static("POST, DELETE, OPTIONS"),
-    );
-    resp.headers_mut().insert(
-        header::ACCESS_CONTROL_ALLOW_HEADERS,
-        HeaderValue::from_static("Content-Type"),
-    );
-    resp
+async fn cors_preflight_handler() -> Response {
+    StatusCode::NO_CONTENT.into_response()
+}
+
+#[derive(serde::Deserialize, Default)]
+struct JawiFeedbackQuery {
+    status: Option<String>,
+}
+
+async fn jawi_feedback_list_handler(
+    State(service): State<Arc<ArkibService>>,
+    axum::extract::Query(q): axum::extract::Query<JawiFeedbackQuery>,
+) -> Response {
+    let filter = q.status.unwrap_or_else(|| "all".to_string());
+    let filter_cl = filter.clone();
+    let base = service.cfg.project_root.join("data");
+    let res = tokio::task::spawn_blocking(move || crate::memory::list_jawi_corrections(&base, &filter_cl))
+        .await
+        .unwrap_or_else(|e| Err(format!("SQLite task error: {e}")));
+    match res {
+        Ok(items) => (
+            StatusCode::OK,
+            Json(json!({
+                "status": "ok",
+                "filter": filter,
+                "count": items.len(),
+                "corrections": items,
+            })),
+        )
+            .into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e }))).into_response(),
+    }
 }
 
 async fn jawi_feedback_handler(
     State(service): State<Arc<ArkibService>>,
     Json(body): Json<Value>,
 ) -> Response {
-    let raw_ocr = body.get("raw_ocr").and_then(Value::as_str).unwrap_or("");
-    let corrected_jawi = body.get("corrected_jawi").and_then(Value::as_str).unwrap_or("");
-    let corrected_rumi = body.get("corrected_rumi").and_then(Value::as_str).unwrap_or("");
+    let raw_ocr = body.get("raw_ocr").and_then(Value::as_str).unwrap_or("").to_string();
+    let corrected_jawi = body.get("corrected_jawi").and_then(Value::as_str).unwrap_or("").to_string();
+    let corrected_rumi = body.get("corrected_rumi").and_then(Value::as_str).unwrap_or("").to_string();
+    let submitted_by = body.get("submitted_by").and_then(Value::as_str).map(str::to_string);
+    let admin_approve = body.get("admin_approve").and_then(Value::as_bool).unwrap_or(false);
     let base = service.cfg.project_root.join("data");
-    let mut resp = match crate::memory::record_jawi_correction(
-        &base,
-        raw_ocr,
-        corrected_jawi,
-        corrected_rumi,
-    ) {
-        Ok((rec, total)) => (
+    let base_reload = base.clone();
+    let res = tokio::task::spawn_blocking(move || {
+        let out = crate::memory::record_jawi_correction_v2(
+            &base,
+            &raw_ocr,
+            &corrected_jawi,
+            &corrected_rumi,
+            submitted_by.as_deref(),
+            admin_approve,
+        );
+        if let Ok((ref entry, _)) = out
+            && entry.status == "verified"
+        {
+            crate::jawi::reload_jawi_lexicon_overlay(&base_reload);
+        }
+        out
+    })
+    .await
+    .unwrap_or_else(|e| Err(format!("SQLite task error: {e}")));
+    match res {
+        Ok((entry, total)) => (
             StatusCode::OK,
             Json(json!({
                 "status": "saved",
-                "is_word_split": rec.is_word_split,
+                "verification_status": entry.status,
+                "confirmations": entry.confirmations,
+                "is_word_split": entry.is_word_split,
                 "total_corrections": total,
-                "record": rec,
+                "record": entry,
             })),
         )
             .into_response(),
         Err(e) => (StatusCode::BAD_REQUEST, Json(json!({ "error": e }))).into_response(),
-    };
-    resp.headers_mut()
-        .insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*"));
-    resp
+    }
+}
+
+async fn jawi_feedback_verify_handler(
+    State(service): State<Arc<ArkibService>>,
+    Json(body): Json<Value>,
+) -> Response {
+    let id = body.get("id").and_then(Value::as_i64);
+    let raw_ocr = body.get("raw_ocr").and_then(Value::as_str).map(str::to_string);
+    let jawi = body.get("jawi").and_then(Value::as_str).map(str::to_string);
+    let base = service.cfg.project_root.join("data");
+    let base_reload = base.clone();
+    let res = tokio::task::spawn_blocking(move || {
+        let out = crate::memory::verify_jawi_correction(&base, id, raw_ocr.as_deref(), jawi.as_deref());
+        if out.is_ok() {
+            crate::jawi::reload_jawi_lexicon_overlay(&base_reload);
+        }
+        out
+    })
+    .await
+    .unwrap_or_else(|e| Err(format!("SQLite task error: {e}")));
+    match res {
+        Ok(entry) => (
+            StatusCode::OK,
+            Json(json!({
+                "status": "verified",
+                "record": entry,
+            })),
+        )
+            .into_response(),
+        Err(e) => (StatusCode::BAD_REQUEST, Json(json!({ "error": e }))).into_response(),
+    }
 }
 
 async fn jawi_feedback_delete_handler(
     State(service): State<Arc<ArkibService>>,
     Json(body): Json<Value>,
 ) -> Response {
-    let raw_ocr = body.get("raw_ocr").and_then(Value::as_str).unwrap_or("");
+    let raw_ocr = body.get("raw_ocr").and_then(Value::as_str).unwrap_or("").to_string();
     let base = service.cfg.project_root.join("data");
-    let mut resp = match crate::memory::remove_jawi_correction(&base, raw_ocr) {
+    let base_reload = base.clone();
+    let res = tokio::task::spawn_blocking(move || {
+        let out = crate::memory::remove_jawi_correction(&base, &raw_ocr);
+        if out.is_ok() {
+            crate::jawi::reload_jawi_lexicon_overlay(&base_reload);
+        }
+        out
+    })
+        .await
+        .unwrap_or_else(|e| Err(format!("SQLite task error: {e}")));
+    match res {
         Ok(total) => (
             StatusCode::OK,
             Json(json!({ "status": "reverted", "total_corrections": total })),
         )
             .into_response(),
         Err(e) => (StatusCode::BAD_REQUEST, Json(json!({ "error": e }))).into_response(),
-    };
-    resp.headers_mut()
-        .insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*"));
-    resp
+    }
+}
+
+#[derive(serde::Deserialize, Default)]
+struct CustodyAuditQuery {
+    limit: Option<usize>,
+}
+
+/// Read-only chain-of-custody audit log endpoint (`GET /v1/audit/custody?limit=50`)
+/// for ANM QC reviewers (`UC-PBA-M-DS-DT-03`).
+async fn custody_audit_list_handler(
+    State(service): State<Arc<ArkibService>>,
+    axum::extract::Query(q): axum::extract::Query<CustodyAuditQuery>,
+) -> Response {
+    let limit = q.limit.unwrap_or(50).clamp(1, 500);
+    let base = service.cfg.project_root.join("data");
+    let res = tokio::task::spawn_blocking(move || crate::memory::list_custody_audit(&base, limit))
+        .await
+        .unwrap_or_else(|e| Err(format!("SQLite custody query error: {e}")));
+    match res {
+        Ok(records) => (
+            StatusCode::OK,
+            Json(json!({
+                "status": "ok",
+                "count": records.len(),
+                "records": records,
+            })),
+        )
+            .into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e }))).into_response(),
+    }
 }
 
 /// Standalone Intelligent Document Processing endpoint (`POST /v1/idp/analyze`):
 /// Returns Archival NER (`PERSON`/`ORG`/`LOCATION`/`DATE_MASIHI`/`DATE_HIJRI`/`REF_CODE`),
 /// W3C hOCR 1.2 HTML, and optional Optical Mark Recognition (`OMR` checkbox detection) when `image_base64` is supplied.
-async fn idp_analyze_handler(Json(body): Json<Value>) -> Response {
+async fn idp_analyze_handler(
+    State(service): State<Arc<ArkibService>>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
     let text = body.get("text").and_then(Value::as_str).unwrap_or("");
+    let actor = if extract_auth_token(&headers).is_some() {
+        "api_key_client"
+    } else {
+        "local_dev"
+    };
+    let mut input_hash_bytes = text.as_bytes().to_vec();
     let mut img_path: Option<String> = None;
     let mut width = 800u32;
     let mut height = 600u32;
@@ -158,10 +442,34 @@ async fn idp_analyze_handler(Json(body): Json<Value>) -> Response {
         })
         .collect();
     let bundle = crate::idp::idp_bundle_json(text, img_path.as_deref(), &hocr_lines, width, height);
-    let mut resp = (StatusCode::OK, Json(bundle)).into_response();
-    resp.headers_mut()
-        .insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*"));
-    resp
+    if let Some(ref p) = img_path
+        && let Ok(raw_img) = std::fs::read(p)
+    {
+        input_hash_bytes.extend_from_slice(&raw_img);
+    }
+    let out_bytes = serde_json::to_vec(&bundle).unwrap_or_default();
+    let base = service.cfg.project_root.join("data");
+    let actor_owned = actor.to_string();
+    let tool_chain = if img_path.is_some() {
+        "hocr+ner+omr"
+    } else {
+        "hocr+ner"
+    }
+    .to_string();
+    let _ = tokio::task::spawn_blocking(move || {
+        crate::memory::record_custody_audit(
+            &base,
+            &actor_owned,
+            "/v1/idp/analyze",
+            &input_hash_bytes,
+            &out_bytes,
+            "arkib-idp-v2",
+            &tool_chain,
+            "ok",
+        )
+    })
+    .await;
+    (StatusCode::OK, Json(bundle)).into_response()
 }
 
 async fn word_crop_handler(AxumPath(filename): AxumPath<String>) -> Response {
@@ -183,10 +491,6 @@ async fn word_crop_handler(AxumPath(filename): AxumPath<String>) -> Response {
             resp.headers_mut()
                 .insert(header::CONTENT_TYPE, HeaderValue::from_static("image/png"));
             resp.headers_mut().insert(
-                header::ACCESS_CONTROL_ALLOW_ORIGIN,
-                HeaderValue::from_static("*"),
-            );
-            resp.headers_mut().insert(
                 header::CACHE_CONTROL,
                 HeaderValue::from_static("public, max-age=3600"),
             );
@@ -200,10 +504,6 @@ async fn live_trace_handler() -> Response {
     let payload = serde_json::to_value(crate::orchestrator::get_live_trace())
         .unwrap_or_else(|_| json!({}));
     let mut resp = Json(payload).into_response();
-    resp.headers_mut().insert(
-        header::ACCESS_CONTROL_ALLOW_ORIGIN,
-        HeaderValue::from_static("*"),
-    );
     resp.headers_mut().insert(
         header::CACHE_CONTROL,
         HeaderValue::from_static("no-store"),
@@ -432,70 +732,6 @@ async fn call_tool(service: &Arc<ArkibService>, name: &str, args: Value) -> Valu
     }
 }
 
-async fn call_local_kraken_direct(image_path: &str) -> Option<String> {
-    let bytes = std::fs::read(image_path).ok()?;
-    let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
-    let url = std::env::var("ARKIB_KRAKEN_URL")
-        .ok()
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| "http://127.0.0.1:8011/htr".to_string());
-    let client = reqwest::Client::builder()
-        .no_proxy()
-        .timeout(std::time::Duration::from_secs(30))
-        .build()
-        .ok()?;
-    let resp = client
-        .post(&url)
-        .json(&json!({
-            "image_base64": b64,
-            "text_direction": "horizontal-rl",
-            "bidi_reordering": "R"
-        }))
-        .send()
-        .await
-        .ok()?;
-    if !resp.status().is_success() {
-        return None;
-    }
-    let body: Value = resp.json().await.ok()?;
-    let txt = body.get("text").and_then(Value::as_str)?.trim().to_string();
-    if txt.is_empty() { None } else { Some(txt) }
-}
-
-async fn call_local_jawi_qwen_direct(image_path: &str) -> Option<String> {
-    let bytes = std::fs::read(image_path).ok()?;
-    let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
-    let client = reqwest::Client::builder()
-        .no_proxy()
-        .timeout(std::time::Duration::from_secs(180))
-        .build()
-        .ok()?;
-    let resp = client
-        .post("http://127.0.0.1:11434/api/chat")
-        .json(&json!({
-            "model": "jawi-ocr-qwen-v2:latest",
-            "stream": false,
-            "messages": [{
-                "role": "user",
-                "content": "Transcribe all Jawi text in this image line by line, putting each visual line on its own separate newline. Keep line breaks exactly as shown in the image. Output ONLY the Jawi lines, no explanation, no Arabic diacritics/harakat.",
-                "images": [b64]
-            }]
-        }))
-        .send()
-        .await
-        .ok()?;
-    if !resp.status().is_success() {
-        return None;
-    }
-    let body: Value = resp.json().await.ok()?;
-    let txt = body
-        .pointer("/message/content")
-        .and_then(Value::as_str)?
-        .trim()
-        .to_string();
-    if txt.is_empty() { None } else { Some(txt) }
-}
-
 fn unknown_word_ratio(dec: &Value) -> f64 {
     let rumi = dec
         .get("rumi")
@@ -535,15 +771,25 @@ async fn decode_multiline_jawi_table(
     crate::orchestrator::format_jawi_two_stage(&base, &normalized_lines, &dec)
 }
 
+const MAX_REROUTE_HOPS: u8 = 1;
+
 async fn auto_reroute_to_orchestrator(
     service: &Arc<ArkibService>,
+    original_model: &str,
     reason_ms: &str,
     user_text: &str,
     image_path: Option<String>,
+    reroute_hops: &mut u8,
+    rerouted_from: &mut Option<String>,
 ) -> String {
+    if *reroute_hops >= MAX_REROUTE_HOPS {
+        return format!("Pengalihan automatik dihentikan (had maksima {MAX_REROUTE_HOPS} hop dicapai): {reason_ms}");
+    }
+    *reroute_hops += 1;
+    *rerouted_from = Some(original_model.to_string());
     crate::orchestrator::trace_push(
-        "Auto-rerouting → ArkibVision Assistant",
-        reason_ms,
+        "auto_reroute",
+        format!("Auto-rerouted from `{original_model}` → `ArkibVision Assistant` ({reason_ms})"),
         "adapt",
     );
     let reply = crate::orchestrator::run_orchestrator_turn(service, user_text, image_path).await;
@@ -555,6 +801,28 @@ async fn run_direct_pipeline(
     model: &str,
     user_text: &str,
     image_path: Option<String>,
+) -> (String, Option<String>) {
+    let mut reroute_hops: u8 = 0;
+    let mut rerouted_from: Option<String> = None;
+    let reply = run_direct_pipeline_inner(
+        service,
+        model,
+        user_text,
+        image_path,
+        &mut reroute_hops,
+        &mut rerouted_from,
+    )
+    .await;
+    (reply, rerouted_from)
+}
+
+async fn run_direct_pipeline_inner(
+    service: &Arc<ArkibService>,
+    model: &str,
+    user_text: &str,
+    image_path: Option<String>,
+    reroute_hops: &mut u8,
+    rerouted_from: &mut Option<String>,
 ) -> String {
     let img_arg = image_path.unwrap_or_default();
     let lower = user_text.to_ascii_lowercase();
@@ -571,7 +839,18 @@ async fn run_direct_pipeline(
                     "Removing background notebook lines & sharpening Jawi strokes",
                     "route",
                 );
-                let (ocr_img_1x, ocr_img_2x, pre_desc) = crate::orchestrator::preprocess_jawi_image_for_ocr(&img_arg);
+                let img_for_prep = img_arg.clone();
+                let (ocr_img_1x, ocr_img_2x, pre_desc) = crate::biometrics::run_heavy_blocking(move || {
+                    crate::orchestrator::preprocess_jawi_image_for_ocr(&img_for_prep)
+                })
+                .await
+                .unwrap_or_else(|_| {
+                    (
+                        img_arg.clone(),
+                        img_arg.clone(),
+                        "Used original image (preprocessing unavailable)".to_string(),
+                    )
+                });
                 crate::orchestrator::trace_update_last(
                     "Preprocess · Image cleanup & upscale",
                     pre_desc,
@@ -659,9 +938,12 @@ async fn run_direct_pipeline(
                 if !has_jawi {
                     return auto_reroute_to_orchestrator(
                         service,
+                        model,
                         "Tiada teks Jawi dikesan dalam mesej",
                         user_text,
                         None,
+                        reroute_hops,
+                        rerouted_from,
                     )
                     .await;
                 }
@@ -679,9 +961,12 @@ async fn run_direct_pipeline(
             if img_arg.is_empty() && !user_text.trim().is_empty() {
                 return auto_reroute_to_orchestrator(
                     service,
+                    model,
                     "Tiada gambar dokumen dilampirkan",
                     user_text,
                     None,
+                    reroute_hops,
+                    rerouted_from,
                 )
                 .await;
             }
@@ -703,9 +988,12 @@ async fn run_direct_pipeline(
                 if !img_arg.is_empty() {
                     return auto_reroute_to_orchestrator(
                         service,
+                        model,
                         "Gambar dilampirkan tanpa teks terjemahan",
                         "Baca teks atau Jawi dalam gambar ini",
                         Some(img_arg),
+                        reroute_hops,
+                        rerouted_from,
                     )
                     .await;
                 }
@@ -802,9 +1090,12 @@ async fn run_direct_pipeline(
                     };
                     return auto_reroute_to_orchestrator(
                         service,
+                        model,
                         "Tiada wajah dikesan dalam gambar ini",
                         next_prompt,
                         Some(img_arg),
+                        reroute_hops,
+                        rerouted_from,
                     )
                     .await;
                 }
@@ -869,6 +1160,7 @@ async fn run_direct_pipeline(
 
 async fn chat_completions_handler(
     State(service): State<Arc<ArkibService>>,
+    headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> Response {
     let model = body
@@ -884,13 +1176,56 @@ async fn chat_completions_handler(
         .unwrap_or_default();
 
     let (user_text, image_path) = extract_latest_user_input(&messages);
+    let img_for_audit = image_path.clone();
     let _run_id = crate::orchestrator::trace_start(&model);
-    let content = run_direct_pipeline(&service, &model, &user_text, image_path).await;
+    let (content, rerouted_from) = run_direct_pipeline(&service, &model, &user_text, image_path).await;
     crate::orchestrator::trace_finish("Answer ready");
+
+    // Record immutable SHA-256 chain-of-custody entry on Jawi HTR / archival OCR completions
+    let is_archival_ocr_run = matches!(model.as_str(), "arkib-jawi-htr" | "arkib-document-ocr")
+        || (model == "arkib-orchestrator"
+            && (img_for_audit.is_some()
+                || content.contains("Transkripsi Asal")
+                || content.contains("Analisis Dokumen")));
+    if is_archival_ocr_run {
+        let base = service.cfg.project_root.join("data");
+        let actor = if extract_auth_token(&headers).is_some() {
+            "api_key_client".to_string()
+        } else {
+            "local_dev".to_string()
+        };
+        let model_ver = model.clone();
+        let chain = if let Some(ref orig) = rerouted_from {
+            format!("{orig}->arkib-orchestrator")
+        } else {
+            model.clone()
+        };
+        let text_in = user_text.clone();
+        let out_bytes = content.as_bytes().to_vec();
+        let _ = tokio::task::spawn_blocking(move || {
+            let mut in_bytes = text_in.into_bytes();
+            if let Some(ref p) = img_for_audit
+                && let Ok(img_raw) = std::fs::read(p)
+            {
+                in_bytes.extend_from_slice(&img_raw);
+            }
+            crate::memory::record_custody_audit(
+                &base,
+                &actor,
+                "/v1/chat/completions",
+                &in_bytes,
+                &out_bytes,
+                &model_ver,
+                &chain,
+                "ok",
+            )
+        })
+        .await;
+    }
     let id = format!("chatcmpl-arkib-{}", unix_now());
     let created = unix_now();
 
-    if stream {
+    let mut resp = if stream {
         let chunk_role = json!({
             "id": id,
             "object": "chat.completion.chunk",
@@ -938,5 +1273,88 @@ async fn chat_completions_handler(
             })),
         )
             .into_response()
+    };
+    if let Some(orig_model) = rerouted_from
+        && let Ok(hv) = HeaderValue::from_str(&orig_model)
+    {
+        resp.headers_mut()
+            .insert(header::HeaderName::from_static("x-arkib-rerouted-from"), hv);
+    }
+    resp
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_strict_cors_origin_allowlist() {
+        let allowed = vec![
+            "http://localhost:3080".to_string(),
+            "http://127.0.0.1:3080".to_string(),
+        ];
+
+        // 1. Allowed origin -> echoed in Access-Control-Allow-Origin + Vary: Origin (never `*`)
+        let mut resp_ok = StatusCode::OK.into_response();
+        apply_strict_cors_headers(&mut resp_ok, Some("http://localhost:3080"), &allowed, false);
+        assert_eq!(
+            resp_ok.headers().get(header::ACCESS_CONTROL_ALLOW_ORIGIN).and_then(|v| v.to_str().ok()),
+            Some("http://localhost:3080")
+        );
+        assert_eq!(
+            resp_ok.headers().get(header::VARY).and_then(|v| v.to_str().ok()),
+            Some("Origin")
+        );
+
+        // 2. Disallowed origin -> Access-Control-Allow-Origin omitted, Vary: Origin still present
+        let mut resp_deny = StatusCode::OK.into_response();
+        apply_strict_cors_headers(&mut resp_deny, Some("https://evil.example.com"), &allowed, false);
+        assert!(resp_deny.headers().get(header::ACCESS_CONTROL_ALLOW_ORIGIN).is_none());
+        assert_eq!(
+            resp_deny.headers().get(header::VARY).and_then(|v| v.to_str().ok()),
+            Some("Origin")
+        );
+    }
+
+    #[test]
+    fn test_auth_middleware_constant_time_enforcement() {
+        let empty = HeaderMap::new();
+
+        // 1. Local dev mode (ARKIB_API_KEY unset) -> allows protected routes
+        assert!(check_route_auth("GET", "/v1/live-trace", &empty, None, None).is_ok());
+        assert!(check_route_auth("POST", "/v1/jawi-feedback", &empty, None, None).is_ok());
+        assert!(check_route_auth("GET", "/v1/audit/custody", &empty, None, None).is_ok());
+
+        // 2. When ARKIB_API_KEY is set -> rejects missing or wrong key with 401
+        let err_missing = check_route_auth("POST", "/v1/jawi-feedback", &empty, Some("secret-123"), None).unwrap_err();
+        assert_eq!(err_missing.0, StatusCode::UNAUTHORIZED);
+
+        let mut wrong_hdrs = HeaderMap::new();
+        wrong_hdrs.insert(header::AUTHORIZATION, HeaderValue::from_static("Bearer wrong-key"));
+        let err_wrong = check_route_auth("GET", "/mcp/jawi/sse", &wrong_hdrs, Some("secret-123"), None).unwrap_err();
+        assert_eq!(err_wrong.0, StatusCode::UNAUTHORIZED);
+
+        // 3. Valid Bearer token passes
+        let mut bearer_hdrs = HeaderMap::new();
+        bearer_hdrs.insert(header::AUTHORIZATION, HeaderValue::from_static("Bearer secret-123"));
+        assert!(check_route_auth("POST", "/v1/idp/analyze", &bearer_hdrs, Some("secret-123"), None).is_ok());
+        assert!(check_route_auth("GET", "/v1/audit/custody", &bearer_hdrs, Some("secret-123"), None).is_ok());
+        assert!(check_route_auth("GET", "/mcp/jawi/sse", &bearer_hdrs, Some("secret-123"), None).is_ok());
+
+        // 4. Valid x-arkib-api-key passes
+        let mut custom_hdrs = HeaderMap::new();
+        custom_hdrs.insert("x-arkib-api-key", HeaderValue::from_static("secret-123"));
+        assert!(check_route_auth("DELETE", "/v1/jawi-feedback", &custom_hdrs, Some("secret-123"), None).is_ok());
+
+        // 5. Admin key enforcement on POST /v1/jawi-feedback/verify
+        assert_eq!(
+            check_route_auth("POST", "/v1/jawi-feedback/verify", &custom_hdrs, Some("secret-123"), Some("admin-999"))
+                .unwrap_err()
+                .0,
+            StatusCode::UNAUTHORIZED
+        );
+        let mut admin_hdrs = HeaderMap::new();
+        admin_hdrs.insert("x-arkib-api-key", HeaderValue::from_static("admin-999"));
+        assert!(check_route_auth("POST", "/v1/jawi-feedback/verify", &admin_hdrs, Some("secret-123"), Some("admin-999")).is_ok());
     }
 }

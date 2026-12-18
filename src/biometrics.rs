@@ -14,6 +14,79 @@ use ort::value::Tensor;
 use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
 
+/// Configured ONNX Runtime intra-op thread count (`ARKIB_ORT_THREADS`, clamped `1..=8`, default <= 4)
+/// so ORT inference does not starve Tokio async worker threads.
+pub fn configured_ort_threads() -> usize {
+    std::env::var("ARKIB_ORT_THREADS")
+        .ok()
+        .and_then(|v| v.trim().parse::<usize>().ok())
+        .map(|n| n.clamp(1, 8))
+        .unwrap_or_else(|| {
+            std::thread::available_parallelism()
+                .map(|n| n.get().clamp(1, 4))
+                .unwrap_or(4)
+        })
+}
+
+/// Process-wide concurrency guard (`ARKIB_MAX_HEAVY_JOBS`, default `2`, clamped `1..=16`)
+/// bounding simultaneous heavy CPU/ONNX/vision jobs (Restormer, Real-ESRGAN, DocLayout-YOLO,
+/// YuNet, MobileFaceNet, and Jawi image preprocessing).
+pub fn heavy_job_semaphore() -> Arc<tokio::sync::Semaphore> {
+    static SEM: OnceLock<Arc<tokio::sync::Semaphore>> = OnceLock::new();
+    SEM.get_or_init(|| {
+        let permits = std::env::var("ARKIB_MAX_HEAVY_JOBS")
+            .ok()
+            .and_then(|v| v.trim().parse::<usize>().ok())
+            .unwrap_or(2)
+            .clamp(1, 16);
+        Arc::new(tokio::sync::Semaphore::new(permits))
+    })
+    .clone()
+}
+
+/// Runs a blocking CPU/ONNX/vision closure on Tokio's blocking pool while holding a permit
+/// from `heavy_job_semaphore()`, guaranteeing Tokio async workers are never blocked.
+pub async fn run_heavy_blocking<F, T>(f: F) -> Result<T, String>
+where
+    F: FnOnce() -> T + Send + 'static,
+    T: Send + 'static,
+{
+    let permit = heavy_job_semaphore()
+        .acquire_owned()
+        .await
+        .map_err(|_| "Heavy job semaphore closed".to_string())?;
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        f()
+    })
+    .await
+    .map_err(|e| format!("Heavy blocking task join error: {e}"))
+}
+
+/// Builds an ONNX Runtime session hardened for concurrent server stability:
+/// - `GraphOptimizationLevel::Level3`
+/// - `intra_op_num_threads` capped via `ARKIB_ORT_THREADS` (default <= 4)
+/// - `inter_op_num_threads = 1` + `with_parallel_execution(false)` (`ORT_SEQUENTIAL`)
+pub fn build_hardened_ort_session(
+    env: &Arc<ort::environment::Environment>,
+    model_path: &Path,
+    label: &str,
+) -> Result<Session, String> {
+    let threads = configured_ort_threads();
+    Session::builder(env)
+        .map_err(|e| format!("{label} session builder error: {e}"))?
+        .with_optimization_level(GraphOptimizationLevel::Level3)
+        .map_err(|e| format!("{label} optimization error: {e}"))?
+        .with_intra_threads(threads)
+        .map_err(|e| format!("{label} intra-threads error: {e}"))?
+        .with_inter_threads(1)
+        .map_err(|e| format!("{label} inter-threads error: {e}"))?
+        .with_parallel_execution(false)
+        .map_err(|e| format!("{label} sequential execution error: {e}"))?
+        .commit_from_file(model_path)
+        .map_err(|e| format!("Failed loading {label} model {}: {e}", model_path.display()))
+}
+
 /// Process-wide singleton ONNX Runtime environment (required by `ort`: only one environment per process).
 pub fn shared_ort_env(dylib_path: &Path) -> Result<Arc<ort::environment::Environment>, String> {
     static ORT_ENV: OnceLock<Arc<ort::environment::Environment>> = OnceLock::new();
@@ -208,28 +281,10 @@ impl FaceEngine {
 
         let env = shared_ort_env(&cfg.ort_dylib_path)?;
 
-        let threads = std::thread::available_parallelism()
-            .map(|n| n.get().clamp(2, 4))
-            .unwrap_or(4);
-
-        let yunet = Session::builder(&env)
-            .map_err(|e| format!("YuNet session builder error: {e}"))?
-            .with_optimization_level(GraphOptimizationLevel::Level3)
-            .map_err(|e| format!("YuNet optimization error: {e}"))?
-            .with_intra_threads(threads)
-            .map_err(|e| format!("YuNet threads error: {e}"))?
-            .commit_from_file(&cfg.yunet_model_path)
-            .map_err(|e| format!("Failed loading YuNet model: {e}"))?;
+        let yunet = build_hardened_ort_session(&env, &cfg.yunet_model_path, "YuNet")?;
 
         let mobilefacenet = if cfg.mobilefacenet_model_path.is_file() {
-            let sess = Session::builder(&env)
-                .map_err(|e| format!("MobileFaceNet session builder error: {e}"))?
-                .with_optimization_level(GraphOptimizationLevel::Level3)
-                .map_err(|e| format!("MobileFaceNet optimization error: {e}"))?
-                .with_intra_threads(threads)
-                .map_err(|e| format!("MobileFaceNet threads error: {e}"))?
-                .commit_from_file(&cfg.mobilefacenet_model_path)
-                .map_err(|e| format!("Failed loading MobileFaceNet model: {e}"))?;
+            let sess = build_hardened_ort_session(&env, &cfg.mobilefacenet_model_path, "MobileFaceNet")?;
             let input_name = sess
                 .inputs()
                 .first()
@@ -240,14 +295,7 @@ impl FaceEngine {
             None
         };
 
-        let clip = Session::builder(&env)
-            .map_err(|e| format!("CLIP session builder error: {e}"))?
-            .with_optimization_level(GraphOptimizationLevel::Level3)
-            .map_err(|e| format!("CLIP optimization error: {e}"))?
-            .with_intra_threads(threads)
-            .map_err(|e| format!("CLIP threads error: {e}"))?
-            .commit_from_file(&cfg.clip_model_path)
-            .map_err(|e| format!("Failed loading CLIP model: {e}"))?;
+        let clip = build_hardened_ort_session(&env, &cfg.clip_model_path, "CLIP")?;
 
         Ok(Self {
             _env: env,

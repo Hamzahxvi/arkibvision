@@ -26,8 +26,6 @@ use crate::vision_ops::{
 };
 use base64::Engine as _;
 use image::{DynamicImage, GenericImageView, RgbImage, imageops};
-use ort::session::Session;
-use ort::session::builder::GraphOptimizationLevel;
 use ort::value::Tensor;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -821,9 +819,10 @@ async fn call_kraken_htr_service(
     })
     .await
     .ok()??;
+    let timeout_secs = crate::orchestrator::configured_kraken_timeout_secs();
     let client = reqwest::Client::builder()
         .no_proxy()
-        .timeout(std::time::Duration::from_secs(120))
+        .timeout(std::time::Duration::from_secs(timeout_secs))
         .build()
         .ok()?;
     let text_direction = if is_rtl {
@@ -846,11 +845,46 @@ async fn call_kraken_htr_service(
         "line_height": line_height,
         "return_alto_xml": true,
     });
-    let resp = client.post(url).json(&payload).send().await.ok()?;
-    if !resp.status().is_success() {
-        return None;
-    }
-    let body: Value = resp.json().await.ok()?;
+    let body: Value = match tokio::time::timeout(
+        std::time::Duration::from_secs(timeout_secs),
+        async {
+            let resp = client
+                .post(url)
+                .json(&payload)
+                .send()
+                .await
+                .map_err(|e| format!("connection/request error: {e}"))?;
+            let status = resp.status();
+            if !status.is_success() {
+                return Err(format!("HTTP {status}"));
+            }
+            resp.json::<Value>()
+                .await
+                .map_err(|e| format!("JSON decode error: {e}"))
+        },
+    )
+    .await
+    {
+        Ok(Ok(val)) => val,
+        Ok(Err(reason)) => {
+            eprintln!("[WARN][kraken_fallback] Kraken HTR service {url} failed ({reason}); escalating to VLM fallback");
+            crate::orchestrator::trace_push(
+                "kraken_fallback",
+                format!("Kraken HTR unavailable ({reason}) — escalating to local jawi-ocr-qwen-v2"),
+                "adapt",
+            );
+            return None;
+        }
+        Err(_) => {
+            eprintln!("[WARN][kraken_fallback] Kraken HTR service {url} timed out after {timeout_secs}s; escalating to VLM fallback");
+            crate::orchestrator::trace_push(
+                "kraken_fallback",
+                format!("Kraken HTR timed out after {timeout_secs}s — escalating to local jawi-ocr-qwen-v2"),
+                "adapt",
+            );
+            return None;
+        }
+    };
     let alto_xml = body
         .get("alto_xml")
         .or_else(|| body.get("pagexml"))
@@ -1032,6 +1066,85 @@ async fn call_dedicated_jawi_vlm(
     call_dedicated_jawi_vlm_b64(cfg, &b64, url, model, false).await
 }
 
+/// Configured timeout (seconds) for external OCR/HTR/vision child processes
+/// (`ARKIB_SUBPROCESS_TIMEOUT_SECS`, default `45`s, clamped `5..=300`).
+pub fn configured_subprocess_timeout_secs() -> u64 {
+    std::env::var("ARKIB_SUBPROCESS_TIMEOUT_SECS")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .unwrap_or(45)
+        .clamp(5, 300)
+}
+
+/// Executes a blocking child process (`ImageMagick`, `PyMuPDF`, `PaddleOCR`, `Real-ESRGAN`, etc.)
+/// with a strict wall-clock timeout. If the child hangs past `timeout_secs`, it is forcibly killed
+/// and reaped so zombie processes never accumulate.
+pub fn run_command_with_timeout(
+    mut cmd: Command,
+    timeout_secs: u64,
+    label: &str,
+) -> Result<std::process::Output, String> {
+    use std::io::Read;
+    use std::process::Stdio;
+    use std::time::{Duration, Instant};
+
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("{label} spawn failed: {e}"))?;
+
+    let mut stdout_pipe = child.stdout.take();
+    let mut stderr_pipe = child.stderr.take();
+    let stdout_handle = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(mut r) = stdout_pipe.take() {
+            let _ = r.read_to_end(&mut buf);
+        }
+        buf
+    });
+    let stderr_handle = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(mut r) = stderr_pipe.take() {
+            let _ = r.read_to_end(&mut buf);
+        }
+        buf
+    });
+
+    let deadline = Instant::now() + Duration::from_secs(timeout_secs.max(1));
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(st)) => break st,
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    let _ = stdout_handle.join();
+                    let _ = stderr_handle.join();
+                    eprintln!("[WARN][subprocess_timeout] {label} exceeded {timeout_secs}s and was killed");
+                    return Err(format!("{label} timed out after {timeout_secs}s and was killed"));
+                }
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("{label} wait error: {e}"));
+            }
+        }
+    };
+
+    let stdout = stdout_handle.join().unwrap_or_default();
+    let stderr = stderr_handle.join().unwrap_or_default();
+    Ok(std::process::Output {
+        status,
+        stdout,
+        stderr,
+    })
+}
+
 /// Fix 1: ImageMagick OCR Pre-Processing Profile split by zone type:
 /// - Printed Rumi (`allow_lat = true`): `-density 300 -colorspace sRGB -alpha off -auto-orient -deskew 40% -lat 25x25-10%`
 /// - Any Jawi zone (`allow_lat = false`): FORBIDDEN to use `-lat`, `-threshold`, or heavy `-sharpen`!
@@ -1070,8 +1183,11 @@ pub fn preprocess_ocr_with_imagemagick(image_path: &Path, allow_lat: bool) -> (P
             .arg("0x0.5")
             .arg(&out_path);
     }
-    if let Ok(output) = cmd.output()
-        && output.status.success()
+    if let Ok(output) = run_command_with_timeout(
+        cmd,
+        configured_subprocess_timeout_secs(),
+        "ImageMagick OCR preprocess",
+    ) && output.status.success()
         && out_path.is_file()
     {
         return (
@@ -1099,7 +1215,8 @@ pub fn prepare_htr_dual_branch_imagemagick(image_path: &Path) -> (PathBuf, PathB
     let branch_a = std::env::temp_dir().join(format!("arkib_im_htr_gray_a_{pid}.png"));
     let branch_b = std::env::temp_dir().join(format!("arkib_im_htr_gray_b_{pid}.png"));
 
-    let ok_a = Command::new(&bin)
+    let mut cmd_a = Command::new(&bin);
+    cmd_a
         .arg(image_path)
         .arg("-colorspace")
         .arg("Gray")
@@ -1109,11 +1226,16 @@ pub fn prepare_htr_dual_branch_imagemagick(image_path: &Path) -> (PathBuf, PathB
         .arg("-normalize")
         .arg("-sharpen")
         .arg("0x0.5")
-        .arg(&branch_a)
-        .output()
-        .is_ok_and(|o| o.status.success() && branch_a.is_file());
+        .arg(&branch_a);
+    let ok_a = run_command_with_timeout(
+        cmd_a,
+        configured_subprocess_timeout_secs(),
+        "ImageMagick HTR Branch A",
+    )
+    .is_ok_and(|o| o.status.success() && branch_a.is_file());
 
-    let ok_b = Command::new(&bin)
+    let mut cmd_b = Command::new(&bin);
+    cmd_b
         .arg(image_path)
         .arg("-colorspace")
         .arg("Gray")
@@ -1121,9 +1243,13 @@ pub fn prepare_htr_dual_branch_imagemagick(image_path: &Path) -> (PathBuf, PathB
         .arg("-deskew")
         .arg("40%")
         .arg("-normalize")
-        .arg(&branch_b)
-        .output()
-        .is_ok_and(|o| o.status.success() && branch_b.is_file());
+        .arg(&branch_b);
+    let ok_b = run_command_with_timeout(
+        cmd_b,
+        configured_subprocess_timeout_secs(),
+        "ImageMagick HTR Branch B",
+    )
+    .is_ok_and(|o| o.status.success() && branch_b.is_file());
 
     if ok_a && ok_b {
         return (
@@ -1673,6 +1799,113 @@ fn bbox_iou(a: [u32; 4], b: [u32; 4]) -> f64 {
     inter / (area_a + area_b - inter).max(1.0)
 }
 
+/// Layout-first document dominance detector for `smart_image_triage`.
+/// Runs `DocLayout-YOLO` ONNX when available (falling back to a fast horizontal text-band
+/// periodicity estimator if `doclayout_yolo.onnx` is not installed) *before* any Laplacian
+/// blur check so soft archival newsprint is never misrouted to Photo Restoration.
+///
+/// Returns `(is_document_dominant, text_zone_count, text_area_ratio, detector_label)`.
+pub fn detect_document_layout_ratio(
+    cfg: &AppConfig,
+    image_path: &Path,
+) -> (bool, usize, f64, &'static str) {
+    let Ok(orig) = image::open(image_path) else {
+        return (false, 0, 0.0, "open_failed");
+    };
+    let (w, h) = orig.dimensions();
+    let img_area = (f64::from(w) * f64::from(h)).max(1.0);
+
+    // 1. Prefer DocLayout-YOLO ONNX if present
+    if let Some(model_path) = find_doclayout_yolo_onnx(cfg)
+        && let Ok(zones) = run_doclayout_yolo_onnx(cfg, &model_path, &orig, false)
+        && !zones.is_empty()
+    {
+        let mut text_zones = 0usize;
+        let mut text_area = 0.0f64;
+        for z in &zones {
+            let is_text_zone = !matches!(z.zone_type, "figure" | "photo" | "seal" | "image");
+            if is_text_zone {
+                text_zones += 1;
+                let zw = f64::from(z.bbox[2].saturating_sub(z.bbox[0]));
+                let zh = f64::from(z.bbox[3].saturating_sub(z.bbox[1]));
+                text_area += zw * zh;
+            }
+        }
+        let ratio = (text_area / img_area).clamp(0.0, 1.0);
+        let is_doc = text_zones >= 2 || ratio >= 0.18;
+        return (is_doc, text_zones, ratio, "DocLayout-YOLO ONNX");
+    }
+
+    // 2. Deterministic horizontal text-band fallback (~2ms, works even on soft yellowed newsprint)
+    let small_w = w.min(400).max(32);
+    let small_h = ((f64::from(h) * f64::from(small_w) / f64::from(w.max(1))).round() as u32).max(32);
+    let gray = orig
+        .resize_exact(small_w, small_h, imageops::FilterType::Triangle)
+        .to_luma8();
+    let mut vals: Vec<u8> = gray.as_raw().to_vec();
+    vals.sort_unstable();
+    let n = vals.len().max(1);
+    let p15 = f32::from(vals[(n * 15) / 100]);
+    let p85 = f32::from(vals[((n * 85) / 100).min(n - 1)]);
+    // Need clear ink-vs-paper contrast span
+    if (p85 - p15) < 35.0 {
+        return (false, 0, 0.0, "text_band_heuristic");
+    }
+    let median = f32::from(vals[n / 2]);
+    let is_dark_bg = median < 120.0;
+    let thresh = if is_dark_bg {
+        p85 - (p85 - p15) * 0.35
+    } else {
+        p15 + (p85 - p15) * 0.42
+    };
+
+    let mut band_rows = 0u32;
+    let mut bands = 0usize;
+    let mut in_band = false;
+    let mut band_start = 0u32;
+    for y in 0..small_h {
+        let mut ink = 0u32;
+        let mut transitions = 0u32;
+        let mut prev_ink = false;
+        for x in 0..small_w {
+            let px = f32::from(gray.get_pixel(x, y)[0]);
+            let cur = if is_dark_bg { px > thresh } else { px < thresh };
+            if cur {
+                ink += 1;
+            }
+            if cur != prev_ink {
+                transitions += 1;
+                prev_ink = cur;
+            }
+        }
+        let ink_ratio = f64::from(ink) / f64::from(small_w);
+        // Text lines have moderate ink density (2%..65%) AND high horizontal stroke transitions (>= 10)
+        let is_text_row = (0.02..=0.65).contains(&ink_ratio) && transitions >= 10;
+        if is_text_row {
+            band_rows += 1;
+            if !in_band {
+                in_band = true;
+                band_start = y;
+            }
+        } else if in_band {
+            in_band = false;
+            let bh = y.saturating_sub(band_start);
+            if (3..=64).contains(&bh) {
+                bands += 1;
+            }
+        }
+    }
+    if in_band {
+        let bh = small_h.saturating_sub(band_start);
+        if (3..=64).contains(&bh) {
+            bands += 1;
+        }
+    }
+    let ratio = (f64::from(band_rows) / f64::from(small_h)).clamp(0.0, 1.0);
+    let is_doc = bands >= 3 && ratio >= 0.14;
+    (is_doc, bands, ratio, "text_band_heuristic")
+}
+
 /// Runs DocLayout-YOLO / YOLOv8n ONNX (`640x640` or `1024x1024`) on CPU via ONNX Runtime (`ort`).
 fn run_doclayout_yolo_onnx(
     cfg: &AppConfig,
@@ -1681,14 +1914,7 @@ fn run_doclayout_yolo_onnx(
     is_jawi_track: bool,
 ) -> Result<Vec<DetectedZone>, String> {
     let env = crate::biometrics::shared_ort_env(&cfg.ort_dylib_path)?;
-    let mut sess = Session::builder(&env)
-        .map_err(|e| format!("ORT YOLO builder error: {e}"))?
-        .with_optimization_level(GraphOptimizationLevel::Level3)
-        .map_err(|e| format!("ORT YOLO opt error: {e}"))?
-        .with_intra_threads(4)
-        .map_err(|e| format!("ORT YOLO threads error: {e}"))?
-        .commit_from_file(model_path)
-        .map_err(|e| format!("ORT YOLO load error: {e}"))?;
+    let mut sess = crate::biometrics::build_hardened_ort_session(&env, model_path, "ORT DocLayout-YOLO")?;
 
     let in_name = sess
         .inputs()
@@ -1854,14 +2080,7 @@ pub fn detect_objects_yolov8n(
         return Ok(Vec::new());
     };
     let env = crate::biometrics::shared_ort_env(&cfg.ort_dylib_path)?;
-    let mut sess = Session::builder(&env)
-        .map_err(|e| format!("ORT YOLOv8n builder error: {e}"))?
-        .with_optimization_level(GraphOptimizationLevel::Level3)
-        .map_err(|e| format!("ORT YOLOv8n opt error: {e}"))?
-        .with_intra_threads(4)
-        .map_err(|e| format!("ORT YOLOv8n threads error: {e}"))?
-        .commit_from_file(&model_path)
-        .map_err(|e| format!("ORT YOLOv8n load error: {e}"))?;
+    let mut sess = crate::biometrics::build_hardened_ort_session(&env, &model_path, "ORT YOLOv8n")?;
 
     let in_name = sess
         .inputs()
