@@ -183,7 +183,14 @@ async fn call_tool(service: &Arc<ArkibService>, name: &str, args: Value) -> Valu
 /// Builds a 1-step or multi-step ordered `ExecutionPlan` directly from user text + attachment state.
 pub fn plan_deterministic(user_text: &str, has_image: bool) -> ExecutionPlan {
     let task_id = format!("task_{}", unix_now());
-    let low = user_text.to_ascii_lowercase();
+    // Separate the user's actual instruction from LibreChat's injected `Attached document(s):` body
+    // so keywords inside an English PDF/DOCX (like "Jawi" or "Kraken" on a resume) NEVER hijack routing!
+    let (prompt_only, attached_doc_body) = if let Some(idx) = user_text.find("Attached document(s):") {
+        (user_text[..idx].trim(), Some(user_text[idx..].trim()))
+    } else {
+        (user_text.trim(), None)
+    };
+    let low = prompt_only.to_ascii_lowercase();
     let mut steps: Vec<SkillStep> = Vec::new();
     let mut reasons: Vec<&str> = Vec::new();
 
@@ -216,10 +223,22 @@ pub fn plan_deterministic(user_text: &str, has_image: bool) -> ExecutionPlan {
     }
 
     // 2. Jawi HTR / Document OCR
-    let has_jawi_chars = user_text
+    let has_jawi_chars = prompt_only
         .chars()
         .any(|c| ('\u{0600}'..='\u{077F}').contains(&c));
-    let wants_jawi = low.contains("jawi") || low.contains("manuskrip") || low.contains("manuscript") || has_jawi_chars;
+    let attached_has_jawi = attached_doc_body
+        .map(|doc| {
+            doc.chars()
+                .filter(|c| ('\u{0600}'..='\u{077F}').contains(c))
+                .count()
+                >= 10
+        })
+        .unwrap_or(false);
+    let wants_jawi = low.contains("jawi")
+        || low.contains("manuskrip")
+        || low.contains("manuscript")
+        || has_jawi_chars
+        || (attached_has_jawi && prompt_only.is_empty());
     let wants_ocr = low.contains("ocr")
         || low.contains("read")
         || low.contains("baca")
@@ -361,8 +380,18 @@ pub fn plan_deterministic(user_text: &str, has_image: bool) -> ExecutionPlan {
         reasons.push("cross-script archive search");
     }
 
-    // 8. Default image-only fallback: smart visual triage (blur -> restore, face -> ID, Jawi -> HTR, else -> scene)
-    if steps.is_empty() && has_image && user_text.trim().is_empty() {
+    // 8. Default attached PDF/DOCX fallback (non-Jawi printed document -> clean IDP + Archival NER)
+    if steps.is_empty() && attached_doc_body.is_some() && !has_image {
+        steps.push(SkillStep {
+            agent: "document_idp".into(),
+            action: "analyze_attached_doc".into(),
+            params: json!({}),
+        });
+        reasons.push("attached printed document IDP & Archival NER");
+    }
+
+    // 9. Default image-only fallback: smart visual triage (blur -> restore, face -> ID, Jawi -> HTR, else -> scene)
+    if steps.is_empty() && has_image && prompt_only.is_empty() {
         steps.push(SkillStep {
             agent: "smart_image_triage".into(),
             action: "triage".into(),
@@ -1747,6 +1776,40 @@ pub async fn execute_plan(
                         }
                     }
                 }
+            }
+            "document_idp" => {
+                trace_push(
+                    "Analyzing Attached Document (IDP + NER)",
+                    "Cleaning extracted text & running Malaysian Archival NER",
+                    "tool",
+                );
+                // Strip LibreChat's `Attached document(s):` and fenced ```md wrapper
+                let raw_doc = current_text
+                    .split_once("Attached document(s):")
+                    .map(|(_, body)| body.trim())
+                    .unwrap_or(current_text.trim());
+                let clean_doc = raw_doc
+                    .trim_start_matches("```md")
+                    .trim_start_matches("```markdown")
+                    .trim_start_matches("```")
+                    .trim_end_matches("```")
+                    .trim();
+                let word_count = clean_doc.split_whitespace().count();
+                let ner = crate::idp::extract_archival_ner(clean_doc);
+                let mut md = format!(
+                    "### Analisis Dokumen (IDP)\n\n*Dokumen berjaya diekstrak ({word_count} patah perkataan).*\n\n"
+                );
+                md.push_str(&crate::idp::format_ner_markdown(&ner));
+                md.push_str("\n\n<details>\n<summary>Lihat Teks Penuh Dokumen</summary>\n\n");
+                md.push_str(clean_doc);
+                md.push_str("\n\n</details>");
+                sections.push(md);
+                trace_update_last(
+                    "Analyzing Attached Document (IDP + NER)",
+                    format!("Extracted {word_count} words & {} archival entities", ner.entities.len()),
+                    "done",
+                );
+                bus_msg.payload = json!({ "word_count": word_count, "ner": ner });
             }
             "archive_catalog" => {
                 trace_push(

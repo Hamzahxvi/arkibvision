@@ -91,9 +91,16 @@ fn push_unique(
     label: &str,
     text: &str,
 ) {
-    let cleaned = text
+    let mut cleaned_buf = text
         .trim()
-        .trim_matches(|c: char| matches!(c, ',' | '.' | ';' | ':' | '(' | ')' | '"' | '\''));
+        .trim_matches(|c: char| matches!(c, ',' | '.' | ';' | ':' | '"' | '\''))
+        .trim_start_matches('(')
+        .to_string();
+    // Preserve balanced closing `)` when the entity contains an opening `(` (e.g. `Universiti Teknologi MARA (UiTM)`)
+    if !cleaned_buf.contains('(') {
+        cleaned_buf = cleaned_buf.trim_end_matches(')').to_string();
+    }
+    let cleaned = cleaned_buf.as_str();
     if cleaned.len() < 2 {
         return;
     }
@@ -134,10 +141,12 @@ pub fn extract_archival_ner(text: &str) -> NerResult {
             if low_clean == "tan" && tokens[i + 1].to_lowercase().starts_with("sri") {
                 end = (i + 2).min(tokens.len());
             }
-            while end < tokens.len() && end - i <= 5 {
+            while end < tokens.len() && end - i <= 7 {
                 let tw = tokens[end].trim_matches(|c: char| matches!(c, ',' | '.' | ';' | ':'));
                 let tl = tw.to_lowercase();
-                if is_title_word(tw) || matches!(tl.as_str(), "bin" | "binti" | "al-haj" | "ibni") {
+                if is_title_word(tw)
+                    || matches!(tl.as_str(), "bin" | "binti" | "al-haj" | "ibni" | "ts" | "dr" | "madya")
+                {
                     end += 1;
                 } else {
                     break;
