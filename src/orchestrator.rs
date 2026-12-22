@@ -883,6 +883,168 @@ pub fn split_prompt_and_attached_doc(user_text: &str) -> (String, Option<String>
     (user_text.trim().to_string(), None)
 }
 
+/// Returns true when the user uploaded an image with NO prompt or with a general
+/// visual-description / understanding prompt (e.g. `"describe this"`, `"terangkan imej ini"`, `"what is this?"`).
+pub fn is_general_image_prompt(prompt_only: &str) -> bool {
+    let t = prompt_only.trim();
+    if t.is_empty() {
+        return true;
+    }
+    let low = t.to_ascii_lowercase();
+    let explicit_raw_ocr = low.contains("ocr")
+        || low.contains("htr")
+        || low.contains("transkrip")
+        || low.contains("workbench")
+        || low.contains("extract text")
+        || low.contains("jawi");
+    if explicit_raw_ocr {
+        return false;
+    }
+    low.contains("describe")
+        || low.contains("terangkan")
+        || low.contains("jelaskan")
+        || low.contains("what is this")
+        || low.contains("apa ini")
+        || low.contains("apakah ini")
+        || low.contains("explain this")
+        || low.contains("analyze this")
+        || low.contains("analisis imej")
+        || low.contains("analisis gambar")
+        || low.contains("tell me about")
+        || low.contains("what does this")
+        || low.contains("ringkaskan gambar")
+        || low.contains("ringkaskan imej")
+}
+
+/// Returns true when an image prompt is explicitly written in English (otherwise defaults to DBP Bahasa Melayu Malaysia).
+pub fn prefers_english_for_image_prompt(prompt_only: &str) -> bool {
+    let t = prompt_only.trim();
+    if t.is_empty() {
+        return false;
+    }
+    let low = t.to_ascii_lowercase();
+    let has_malay = low.contains("terangkan")
+        || low.contains("jelaskan")
+        || low.contains("imej")
+        || low.contains("gambar")
+        || low.contains("apakah")
+        || low.contains("apa ini")
+        || low.contains("ringkaskan")
+        || low.contains("analisis")
+        || low.contains("bahasa melayu")
+        || low.contains("tulisan")
+        || low.contains("ini");
+    if has_malay {
+        return false;
+    }
+    low.contains("describe")
+        || low.contains("what is")
+        || low.contains("what does")
+        || low.contains("explain")
+        || low.contains("analyze")
+        || low.contains("analyse")
+        || low.contains("tell me")
+        || low.contains("this image")
+        || low.contains("this photo")
+        || low.contains("this picture")
+        || low.contains("summarize")
+        || low.contains("english")
+}
+
+/// Builds the structured multimodal system & user prompts for `qwen3-vl` holistic image breakdown.
+/// Returns `(system_prompt, user_prompt, is_english)`.
+pub fn build_holistic_image_prompt(prompt_only: &str) -> (String, String, bool) {
+    let is_en = prefers_english_for_image_prompt(prompt_only);
+    if is_en {
+        let sys = "You are ArkibVision Visual Analyst. Provide a clean, structured, human-readable multimodal breakdown of the attached image in English.\n\
+            STRICT RULES:\n\
+            1. Ground every transcription, label, and visual detail strictly in what is visibly present in the image—NEVER hallucinate or guess unreadable text.\n\
+            2. NEVER output raw OCR bounding boxes, `<details>` HTML tags, `REF_CODE` tables, or `[Open in Jawi OCR Workbench]` links.\n\
+            3. Use this adaptive Markdown structure:\n\
+            - Opening 1–2 sentences: Immediately identify what the image is (e.g., document type, textbook page, poster, signboard, or photo scene).\n\
+            - `### 1. Topic & Main Text`: Transcribe any main visible printed text cleanly. If the printed text is in Bahasa Melayu, include a natural English translation.\n\
+            - `### 2. Visuals & Script Focus`: Describe key visual elements, illustrations, or layout. If Jawi script appears in the image, display the Jawi text clearly alongside its Rumi reading.\n\
+            - `### 3. Footer & Metadata Details`: Extract any visible footers, notes, dates, reference codes, publishers, or labels (omit this section completely if none exist).".to_string();
+        let usr = if prompt_only.trim().is_empty() {
+            "Analyze this image and provide a clean, structured breakdown following the format above.".to_string()
+        } else {
+            format!(
+                "User request: {}\n\nAnswer the user's request clearly while following the structured breakdown format above.",
+                prompt_only.trim()
+            )
+        };
+        (sys, usr, true)
+    } else {
+        let sys = "Anda ialah Penganalisis Visual ArkibVision. Berikan huraian multimodal yang bersih, tersusun, dan mudah dibaca dalam **Bahasa Melayu Malaysia standard (DBP)** sahaja (SIFAR perkataan Indonesia seperti 'unduh', 'informasi', 'kantor', 'karena', 'bisa', 'terkait', 'berikut ini' — gunakan 'muat turun', 'maklumat', 'pejabat', 'kerana', 'boleh', 'berkaitan', 'berikut').\n\
+            PERATURAN KETAT:\n\
+            1. Setiap transkripsi teks dan perincian visual MESTI bersumberkan apa yang benar-benar kelihatan dalam imej—JANGAN sekali-kali mereka-reka teks yang tidak wujud.\n\
+            2. JANGAN paparkan kotak sempadan OCR mentah, tag HTML `<details>`, jadual `REF_CODE`, atau pautan `[Open in Jawi OCR Workbench]`.\n\
+            3. Gunakan struktur Markdown adaptif berikut:\n\
+            - 1–2 ayat pembukaan: Nyatakan terus jenis dan isi utama imej (contohnya halaman buku teks, poster, papan tanda, dokumen rasmi, atau foto suasana).\n\
+            - `### 1. Tajuk & Teks Utama`: Transkripsikan teks bercetak utama yang kelihatan dengan kemas. Jika teks utama dalam Bahasa Inggeris, sertakan terjemahan Bahasa Melayu (DBP) yang semula jadi.\n\
+            - `### 2. Visual & Fokus Tulisan`: Huraikan elemen visual utama, ilustrasi, atau susun atur. Jika terdapat tulisan Jawi dalam imej, paparkan teks Jawi tersebut dengan jelas bersama bacaan **Rumi**nya.\n\
+            - `### 3. Butiran Tambahan / Metadata`: Senaraikan nota kaki, tarikh, kod rujukan, penerbit, atau label yang kelihatan dalam imej (abaikan bahagian ini sepenuhnya jika tiada).".to_string();
+        let usr = if prompt_only.trim().is_empty() {
+            "Analisis imej ini dan berikan pecahan berstruktur yang bersih mengikut format di atas dalam Bahasa Melayu (DBP).".to_string()
+        } else {
+            format!(
+                "Arahan pengguna: {}\n\nJawab arahan pengguna dengan jelas mengikut format berstruktur di atas dalam Bahasa Melayu (DBP).",
+                prompt_only.trim()
+            )
+        };
+        (sys, usr, false)
+    }
+}
+
+/// Cleans a holistic VLM response (strips any stray `<details>` or Workbench links) and,
+/// if Arabic/Jawi script appears in the response, verifies its Rumi reading via the internal DBP FST helper.
+fn polish_holistic_vlm_reply(raw_reply: &str, is_english: bool) -> String {
+    let cleaned = raw_reply
+        .replace("<details>", "")
+        .replace("</details>", "")
+        .replace("<summary>", "")
+        .replace("</summary>", "")
+        .lines()
+        .filter(|l| !l.contains("Open in Jawi OCR Workbench"))
+        .collect::<Vec<_>>()
+        .join("\n")
+        .trim()
+        .to_string();
+
+    // Extract any Jawi/Arabic tokens present in the VLM reply for deterministic DBP FST verification
+    let jawi_words: Vec<&str> = cleaned
+        .split_whitespace()
+        .map(|w| w.trim_matches(|c: char| matches!(c, '*' | '`' | '"' | '\'' | '(' | ')' | ',' | '.' | ':' | ';' | '“' | '”')))
+        .filter(|w| w.chars().any(|c| ('\u{0600}'..='\u{077F}').contains(&c)))
+        .collect();
+
+    if jawi_words.is_empty() {
+        return cleaned;
+    }
+
+    let jawi_joined = jawi_words.join(" ");
+    if let Ok(dec) = crate::jawi::decode_jawi_text(jawi_joined)
+        && let Some(rumi) = dec.get("rumi").and_then(Value::as_str)
+    {
+        let rumi_clean = rumi.trim();
+        let has_unknown = rumi_clean.contains("[Unknown word");
+        let already_present = !rumi_clean.is_empty()
+            && cleaned
+                .to_ascii_lowercase()
+                .contains(&rumi_clean.to_ascii_lowercase());
+        if !rumi_clean.is_empty() && !has_unknown && !already_present {
+            let label = if is_english {
+                "**DBP Rumi Reading Verification:**"
+            } else {
+                "**Semakan Bacaan Rumi (DBP):**"
+            };
+            return format!("{cleaned}\n\n{label} {rumi_clean}");
+        }
+    }
+
+    cleaned
+}
+
 /// Layer 0 — Deterministic Router (~1ms, 0 LLM tokens).
 /// Builds a 1-step or multi-step ordered `ExecutionPlan` directly from user text + attachment state.
 pub fn plan_deterministic(user_text: &str, has_image: bool) -> ExecutionPlan {
@@ -1153,14 +1315,20 @@ pub fn plan_deterministic(user_text: &str, has_image: bool) -> ExecutionPlan {
         reasons.push("attached printed document IDP & Archival NER");
     }
 
-    // 9. Default image-only fallback: smart visual triage (blur -> restore, face -> ID, Jawi -> HTR, else -> scene)
-    if steps.is_empty() && has_image && prompt_only.is_empty() {
+    // 9. Default / General image breakdown: holistic multimodal analysis via qwen3-vl
+    // (Promptless images or general prompts like "describe this", "terangkan imej ini", "what is this?"
+    // produce a clean, structured breakdown instead of dumping raw OCR/HTR boilerplate.)
+    if steps.is_empty() && has_image {
         steps.push(SkillStep {
-            agent: "smart_image_triage".into(),
-            action: "triage".into(),
+            agent: "holistic_image_analysis".into(),
+            action: "multimodal_breakdown".into(),
             params: json!({}),
         });
-        reasons.push("smart visual triage (blur / face / Jawi / scene)");
+        reasons.push(if is_general_image_prompt(&prompt_only) {
+            "holistic multimodal image breakdown (qwen3-vl)"
+        } else {
+            "multimodal image QA (qwen3-vl)"
+        });
     }
 
     ExecutionPlan {
@@ -2995,6 +3163,105 @@ pub async fn execute_plan(
                 sections.push(format!("### Eksport W3C hOCR 1.2\n```html\n{html}\n```"));
                 bus_msg.payload = json!({ "hocr_lines": lines.len() });
             }
+            "holistic_image_analysis" => {
+                if !current_image.is_empty() {
+                    trace_push(
+                        "Holistic Visual Breakdown (qwen3-vl)",
+                        "Analyzing layout, printed text, Jawi script & visuals via multimodal VLM",
+                        "tool",
+                    );
+                    let (prompt_only, _) = split_prompt_and_attached_doc(&current_text);
+                    let (sys_vlm, user_vlm, is_en) = build_holistic_image_prompt(&prompt_only);
+
+                    let img_b64_opt = std::fs::read(&current_image).ok().map(|bytes| {
+                        crate::vision_ops::encode_image_bytes_b64(&bytes, 1024, 85)
+                            .unwrap_or_else(|_| base64::engine::general_purpose::STANDARD.encode(&bytes))
+                    });
+
+                    let vlm_reply = if let Some(b64_img) = img_b64_opt {
+                        let _guard = acquire_ollama_guard().await;
+                        let body = json!({
+                            "model": service.cfg.vision_model,
+                            "stream": false,
+                            "think": false,
+                            "keep_alive": "30m",
+                            "options": {
+                                "temperature": 0.15,
+                                "num_predict": 2048,
+                                "num_ctx": crate::config::OLLAMA_UNIFORM_NUM_CTX.max(16384)
+                            },
+                            "messages": [
+                                { "role": "system", "content": sys_vlm },
+                                {
+                                    "role": "user",
+                                    "content": user_vlm,
+                                    "images": [b64_img]
+                                }
+                            ]
+                        });
+                        match service
+                            .http
+                            .post(&service.cfg.ollama_url)
+                            .timeout(std::time::Duration::from_secs(120))
+                            .json(&body)
+                            .send()
+                            .await
+                        {
+                            Ok(r) if r.status().is_success() => r
+                                .json::<Value>()
+                                .await
+                                .ok()
+                                .and_then(|v| {
+                                    v.pointer("/message/content")
+                                        .and_then(Value::as_str)
+                                        .map(|s| s.trim().to_string())
+                                })
+                                .filter(|s| !s.is_empty()),
+                            _ => None,
+                        }
+                    } else {
+                        None
+                    };
+
+                    if let Some(reply) = vlm_reply {
+                        let polished = polish_holistic_vlm_reply(&reply, is_en);
+                        sections.push(polished.clone());
+                        trace_update_last(
+                            "Holistic Visual Breakdown (qwen3-vl)",
+                            format!("Generated structured multimodal analysis ({} chars)", polished.chars().count()),
+                            "done",
+                        );
+                        bus_msg.payload = json!({
+                            "engine": service.cfg.vision_model,
+                            "language": if is_en { "en" } else { "ms-MY" },
+                            "chars": polished.chars().count(),
+                        });
+                    } else {
+                        // Graceful fallback to arkib_describe_scene if Ollama VLM is unavailable
+                        let sc = call_tool(
+                            service,
+                            "arkib_describe_scene",
+                            json!({ "image_path": current_image }),
+                        )
+                        .await;
+                        let desc = sc
+                            .get("description")
+                            .or_else(|| sc.get("malay_description"))
+                            .or_else(|| sc.get("formatted_markdown"))
+                            .and_then(Value::as_str)
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or("Analisis visual tidak dapat dijana buat masa ini; sila pastikan model visi tempatan aktif.");
+                        sections.push(desc.to_string());
+                        trace_update_last(
+                            "Holistic Visual Breakdown (qwen3-vl)",
+                            "Fallback scene description complete",
+                            "done",
+                        );
+                        bus_msg.payload = sc;
+                    }
+                }
+            }
             "smart_image_triage" => {
                 if !current_image.is_empty() {
                     trace_push(
@@ -4215,5 +4482,42 @@ mod tests {
             strip_translation_prompt_prefix("Terjemahkan ke Bahasa Inggeris: \"Arkib Negara menyimpan sejarah.\""),
             "Arkib Negara menyimpan sejarah."
         );
+    }
+
+    #[test]
+    fn test_promptless_and_general_images_route_to_holistic_vlm_while_explicit_ocr_keeps_workbench() {
+        // 1. Promptless image -> holistic_image_analysis (qwen3-vl)
+        let plan_empty = plan_deterministic("", true);
+        assert_eq!(plan_empty.steps.len(), 1);
+        assert_eq!(plan_empty.steps[0].agent, "holistic_image_analysis");
+        assert_eq!(plan_empty.steps[0].action, "multimodal_breakdown");
+
+        // 2. General image prompts -> holistic_image_analysis
+        for p in ["describe this", "terangkan imej ini", "what is this?"] {
+            let plan = plan_deterministic(p, true);
+            assert_eq!(plan.steps.len(), 1, "Expected 1 step for '{p}'");
+            assert_eq!(plan.steps[0].agent, "holistic_image_analysis", "Expected holistic_image_analysis for '{p}'");
+        }
+
+        // 3. Explicit Jawi HTR / OCR requests keep specialist workbench routing
+        let plan_jawi = plan_deterministic("Baca tulisan Jawi dalam gambar ini", true);
+        assert_eq!(plan_jawi.steps[0].agent, "jawi_htr");
+
+        let plan_ocr = plan_deterministic("Run OCR and extract text from this document", true);
+        assert_eq!(plan_ocr.steps[0].agent, "document_ocr");
+
+        // 4. Language detection & structured prompt verification
+        let (sys_ms, _, is_en_ms) = build_holistic_image_prompt("");
+        assert!(!is_en_ms);
+        assert!(sys_ms.contains("### 1. Tajuk & Teks Utama"));
+        assert!(sys_ms.contains("### 2. Visual & Fokus Tulisan"));
+        assert!(sys_ms.contains("### 3. Butiran Tambahan / Metadata"));
+        assert!(sys_ms.contains("DBP"));
+
+        let (sys_en, _, is_en_en) = build_holistic_image_prompt("describe this");
+        assert!(is_en_en);
+        assert!(sys_en.contains("### 1. Topic & Main Text"));
+        assert!(sys_en.contains("### 2. Visuals & Script Focus"));
+        assert!(sys_en.contains("### 3. Footer & Metadata Details"));
     }
 }
