@@ -2842,8 +2842,48 @@ pub fn humanize_forensics_verdict(raw_verdict: &str, is_en: bool) -> String {
     }
 }
 
+/// Returns true ONLY when the user explicitly asks to inspect the enhanced/restored output copy
+/// rather than the original uploaded image.
+pub fn wants_enhanced_copy_forensics(prompt_only: &str) -> bool {
+    let low = prompt_only.to_ascii_lowercase();
+    low.contains("salinan dipertingkat")
+        || low.contains("imej dipertingkat")
+        || low.contains("hasil pemulihan")
+        || low.contains("enhanced copy")
+        || low.contains("enhanced image")
+        || low.contains("enhanced output")
+        || low.contains("upscaled image")
+        || low.contains("selepas dipertingkat")
+}
+
+/// Translates a raw English forensic signal description into concise DBP Bahasa Melayu when `!is_en`.
+fn localize_forensic_signal(sig: &str, is_en: bool) -> String {
+    let t = sig.trim();
+    if is_en {
+        return t.to_string();
+    }
+    let low = t.to_ascii_lowercase();
+    if low.contains("double jpeg") || low.contains("quantization") || low.contains("8x8") {
+        "Ralat mampatan JPEG berganda atau ketidaksekataan blok 8×8 dikesan.".to_string()
+    } else if low.contains("ela") || low.contains("splice") || low.contains("error level") {
+        "Skor ralat piksel (ELA) menunjukkan anomali suntingan tempatan.".to_string()
+    } else if low.contains("copy-move") || low.contains("copy_move") || low.contains("cloned") {
+        "Corak salin-alih (copy-move) piksel yang mencurigakan dikesan.".to_string()
+    } else if low.contains("noise") {
+        "Taburan hingar imej tidak sekata antara kawasan imej.".to_string()
+    } else if low.contains("stripped") || low.contains("no exif") || low.contains("missing exif") {
+        "Metadata EXIF kamera tiada atau telah dibuang daripada fail.".to_string()
+    } else if low.contains("c2pa") || low.contains("iptc") || low.contains("ai marker") || low.contains("synthetic") {
+        "Penanda asal-usul atau metadata janaan AI dikesan dalam fail.".to_string()
+    } else if low.contains("recompress") || low.contains("external") {
+        "Imej menunjukkan tanda pemampatan semula daripada sumber luar.".to_string()
+    } else {
+        t.to_string()
+    }
+}
+
 /// Formats a forensics tool JSON response into clean, human-readable Markdown matching the user's language,
-/// never leaking raw uppercase snake_case verdict enums.
+/// surfacing 1–3 concise trigger-evidence bullets and a localized caveat (never leaking raw uppercase enums).
 pub fn format_forensics_verdict_markdown(res: &Value, is_en: bool) -> String {
     if let Some(err) = res.get("error").and_then(Value::as_str) {
         return if is_en {
@@ -2854,68 +2894,143 @@ pub fn format_forensics_verdict_markdown(res: &Value, is_en: bool) -> String {
     }
     let raw_verdict = res
         .get("verdict")
+        .or_else(|| res.get("fraud_risk"))
         .or_else(|| res.get("risk_level"))
         .or_else(|| res.get("status"))
         .and_then(Value::as_str)
         .unwrap_or("NO_AI_MARKERS_FOUND");
     let human_label = humanize_forensics_verdict(raw_verdict, is_en);
-    let plain_summary = res
-        .get("plain_verdict")
-        .or_else(|| res.get("summary"))
-        .or_else(|| res.get("explanation"))
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
 
+    // Collect 1-3 concise evidence bullets from `forensic_signals` / `signals` + structured flags
     let mut signal_lines: Vec<String> = Vec::new();
-    if let Some(signals) = res.get("signals").and_then(Value::as_array) {
-        for s in signals.iter().take(2) {
+    let sig_arr = res
+        .get("forensic_signals")
+        .or_else(|| res.get("signals"))
+        .and_then(Value::as_array);
+    if let Some(signals) = sig_arr {
+        for s in signals.iter().take(3) {
             if let Some(st) = s.as_str() {
                 let t = st.trim();
                 if !t.is_empty() {
-                    signal_lines.push(t.to_string());
+                    let loc = localize_forensic_signal(t, is_en);
+                    if !signal_lines.contains(&loc) {
+                        signal_lines.push(loc);
+                    }
                 }
             } else if let Some(obj) = s.as_object() {
                 let name = obj.get("name").and_then(Value::as_str).unwrap_or("").trim();
                 let detail = obj.get("detail").and_then(Value::as_str).unwrap_or("").trim();
-                if !name.is_empty() && !detail.is_empty() {
-                    signal_lines.push(format!("{name}: {detail}"));
-                } else if !detail.is_empty() {
-                    signal_lines.push(detail.to_string());
+                let combined = if !name.is_empty() && !detail.is_empty() {
+                    format!("{name}: {detail}")
+                } else {
+                    detail.to_string()
+                };
+                if !combined.is_empty() {
+                    let loc = localize_forensic_signal(&combined, is_en);
+                    if !signal_lines.contains(&loc) {
+                        signal_lines.push(loc);
+                    }
                 }
             }
         }
     }
+
+    // Backfill concise layer findings from structured flags if fewer than 3 signals were listed
+    if signal_lines.len() < 3
+        && res.get("stripped_metadata").and_then(Value::as_bool) == Some(true)
+    {
+        let note = if is_en {
+            "Camera EXIF/C2PA metadata is absent or stripped.".to_string()
+        } else {
+            "Metadata EXIF kamera dan C2PA tiada atau telah dibuang.".to_string()
+        };
+        if !signal_lines.contains(&note) {
+            signal_lines.push(note);
+        }
+    }
+    if signal_lines.len() < 3
+        && res.pointer("/pixel_forensics/ela_splice_suspicious").and_then(Value::as_bool) == Some(true)
+    {
+        let note = if is_en {
+            "Elevated pixel Error Level Analysis (ELA) variance suggests localized editing.".to_string()
+        } else {
+            "Skor ralat piksel (ELA) tinggi menunjukkan kemungkinan suntingan tempatan.".to_string()
+        };
+        if !signal_lines.contains(&note) {
+            signal_lines.push(note);
+        }
+    }
+    if signal_lines.len() < 3
+        && res.pointer("/pixel_forensics/copy_move_detected").and_then(Value::as_bool) == Some(true)
+    {
+        let note = if is_en {
+            "Copy-move cloned pixel region detected.".to_string()
+        } else {
+            "Corak salin-alih (copy-move) piksel dikesan dalam imej.".to_string()
+        };
+        if !signal_lines.contains(&note) {
+            signal_lines.push(note);
+        }
+    }
+    if signal_lines.len() < 3
+        && res.pointer("/jpeg_structure/double_jpeg_detected").and_then(Value::as_bool) == Some(true)
+    {
+        let note = if is_en {
+            "Double JPEG compression artifacts detected.".to_string()
+        } else {
+            "Ralat mampatan JPEG berganda dikesan.".to_string()
+        };
+        if !signal_lines.contains(&note) {
+            signal_lines.push(note);
+        }
+    }
+    if signal_lines.is_empty() {
+        signal_lines.push(if is_en {
+            "No strong AI generation markers or localized splice anomalies were detected.".to_string()
+        } else {
+            "Tiada penanda janaan AI yang kukuh atau anomali suntingan tempatan dikesan.".to_string()
+        });
+    }
+    signal_lines.truncate(3);
 
     let heading = if is_en {
         format!("**Authenticity Assessment:** {human_label}")
     } else {
         format!("**Penilaian Ketulenan Imej:** {human_label}")
     };
-    let mut out = heading;
-    if let Some(sum) = plain_summary {
-        out.push_str(&format!("\n\n{sum}"));
-    } else if !is_en {
-        out.push_str("\n\nSemakan 4-lapisan (metadata, mampatan JPEG, analisis ralat piksel, dan tanda suntingan) telah selesai.");
-    } else {
-        out.push_str("\n\n4-layer forensic inspection (metadata, JPEG compression, error level analysis, and edit signals) complete.");
-    }
-    if !signal_lines.is_empty() {
-        let sig_hdr = if is_en {
-            "\n\n**Key Signals:**"
+    let intro = if is_en {
+        if let Some(pv) = res
+            .get("plain_language_verdict")
+            .or_else(|| res.get("plain_verdict"))
+            .or_else(|| res.get("summary"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            pv.to_string()
         } else {
-            "\n\n**Isyarat Utama Dikesan:**"
-        };
-        out.push_str(sig_hdr);
-        for line in signal_lines {
-            out.push_str(&format!("\n- {line}"));
+            "4-layer forensic inspection (metadata, JPEG compression, pixel error analysis, and edit signals) complete.".to_string()
         }
+    } else {
+        "Semakan 4-lapisan (metadata, mampatan JPEG, analisis ralat piksel, dan tanda suntingan) telah selesai.".to_string()
+    };
+
+    let mut out = format!("{heading}\n\n{intro}");
+    for line in &signal_lines {
+        out.push_str(&format!("\n- {line}"));
     }
-    if let Some(disc) = res.get("disclaimer").and_then(Value::as_str)
-        && !disc.trim().is_empty()
-    {
-        out.push_str(&format!("\n\n> {}", disc.trim()));
-    }
+
+    let caveat = if is_en {
+        res.get("disclaimer")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("Cannot prove authentic, only no AI markers found.")
+            .to_string()
+    } else {
+        "Ketulenan mutlak tidak dapat dibuktikan; hanya tiada penanda AI dikesan.".to_string()
+    };
+    out.push_str(&format!("\n\n> {caveat}"));
     out
 }
 
@@ -3196,17 +3311,32 @@ pub async fn execute_plan(
                     })
                     .await
                     .unwrap_or(false);
-                    let mut md = format!("Pemulihan imej selesai (**{mode_applied}**).\n");
+                    let mut md = if is_en {
+                        format!("Image restoration complete (**{mode_applied}**).\n")
+                    } else {
+                        format!("Pemulihan imej selesai (**{mode_applied}**).\n")
+                    };
                     if has_text {
-                        md.push_str("*Jenis imej: Dokumen / Teks — sedia untuk OCR atau transkripsi Jawi.*\n\n");
+                        if is_en {
+                            md.push_str("*Image type: Document / Text — ready for OCR or Jawi transcription.*\n\n");
+                        } else {
+                            md.push_str("*Jenis imej: Dokumen / Teks — sedia untuk OCR atau transkripsi Jawi.*\n\n");
+                        }
+                    } else if is_en {
+                        md.push_str("*Image type: Photo / Visual (no dominant text detected).*\n\n");
                     } else {
                         md.push_str("*Jenis imej: Foto / Visual (tiada teks dominan dikesan).*\n\n");
                     }
+                    let (before_alt, after_alt) = if is_en {
+                        ("Before · Original", "After · Enhanced")
+                    } else {
+                        ("Sebelum · Asal", "Selepas · Dipertingkat")
+                    };
                     if let Some(o) = res.get("original_image_url").and_then(Value::as_str) {
-                        md.push_str(&format!("![Before · Original]({o})\n"));
+                        md.push_str(&format!("![{before_alt}]({o})\n"));
                     }
                     if let Some(e) = res.get("enhanced_image_url").and_then(Value::as_str) {
-                        md.push_str(&format!("![After · Enhanced]({e})\n"));
+                        md.push_str(&format!("![{after_alt}]({e})\n"));
                     }
                     if let Some(link) = res.get("canvas_markdown_link").and_then(Value::as_str) {
                         md.push_str("\n");
@@ -3464,21 +3594,46 @@ pub async fn execute_plan(
             "media_forensics" => {
                 let (prompt_only, _) = split_prompt_and_attached_doc(&current_text);
                 let is_en = prefers_english_for_image_prompt(&prompt_only);
+                let inspect_enhanced = wants_enhanced_copy_forensics(&prompt_only);
                 trace_update_last(
-                    if is_en { "Checking image authenticity..." } else { "Menyemak ketulenan imej..." },
                     if is_en {
-                        "Inspecting metadata, compression & edit signals"
+                        "Checking metadata & JPEG compression..."
                     } else {
-                        "Menyemak metadata, mampatan dan isyarat suntingan"
+                        "Menyemak metadata & mampatan JPEG..."
+                    },
+                    if is_en {
+                        "Inspecting EXIF, C2PA & compression tables"
+                    } else {
+                        "Memeriksa EXIF, C2PA dan struktur mampatan"
                     },
                     "running",
                 );
-                if step.action != "verify_integrity"
-                    && current_image.trim().is_empty()
-                    && let Some(last_img) = resolve_latest_chat_upload_image()
-                {
-                    current_image = last_img;
+                let mut evaluating_enhanced_copy = false;
+                if step.action != "verify_integrity" {
+                    let cur_low = current_image.to_ascii_lowercase();
+                    let cur_is_enhanced = cur_low.contains("_enhanced") || cur_low.contains("_restored");
+                    if !inspect_enhanced && (current_image.trim().is_empty() || cur_is_enhanced) {
+                        // Prefer the original uploaded image from disk/chat history
+                        if let Some(orig_img) = resolve_latest_chat_upload_image() {
+                            current_image = orig_img;
+                        }
+                    } else if cur_is_enhanced && inspect_enhanced {
+                        evaluating_enhanced_copy = true;
+                    }
                 }
+                trace_push(
+                    if is_en {
+                        "Analyzing edit & AI signals..."
+                    } else {
+                        "Menganalisis tanda suntingan..."
+                    },
+                    if is_en {
+                        "Running pixel error & authenticity checks"
+                    } else {
+                        "Menjalankan analisis ralat piksel dan tanda AI"
+                    },
+                    "tool",
+                );
                 let res = if step.action == "verify_integrity" {
                     call_tool(service, "arkib_verify_integrity", json!({})).await
                 } else {
@@ -3489,7 +3644,16 @@ pub async fn execute_plan(
                     )
                     .await
                 };
-                sections.push(format_forensics_verdict_markdown(&res, is_en));
+                let mut md = format_forensics_verdict_markdown(&res, is_en);
+                if evaluating_enhanced_copy {
+                    let note = if is_en {
+                        "*Note: Inspection ran on the enhanced image copy.*\n\n"
+                    } else {
+                        "*Nota: Semakan dijalankan ke atas salinan imej yang telah dipertingkat.*\n\n"
+                    };
+                    md = format!("{note}{md}");
+                }
+                sections.push(md);
                 bus_msg.payload = res;
             }
             "idp_ner" => {
@@ -4996,19 +5160,30 @@ mod tests {
         assert_eq!(plan_forensics.steps[0].agent, "media_forensics");
         assert_eq!(plan_forensics.steps[0].action, "detect_authenticity");
 
-        // 3. Humanized forensics formatting NEVER leaks raw uppercase snake_case enums
+        // 3. Humanized forensics formatting NEVER leaks raw uppercase snake_case enums & localizes caveat + evidence bullets
         let mock_res = json!({
             "verdict": "SUSPECTED_MANIPULATED_OR_COMPOSITE",
-            "plain_verdict": "Localized splice anomaly detected.",
-            "signals": ["ELA block variance mismatch in upper region"]
+            "plain_language_verdict": "Localized splice anomaly detected.",
+            "stripped_metadata": true,
+            "disclaimer": "Cannot prove authentic, only no AI markers found.",
+            "forensic_signals": ["Double JPEG compression signature detected (quantization & 8x8 block boundary mismatch)."]
         });
         let md_ms = format_forensics_verdict_markdown(&mock_res, false);
         assert!(!md_ms.contains("SUSPECTED_MANIPULATED_OR_COMPOSITE"), "Raw enum leaked in BM: {md_ms}");
         assert!(md_ms.contains("Disyaki disunting atau komposit"), "Expected humanized BM verdict: {md_ms}");
-        assert!(md_ms.contains("ELA block variance mismatch"));
+        assert!(md_ms.contains("Ralat mampatan JPEG berganda"), "Expected localized BM signal bullet: {md_ms}");
+        assert!(md_ms.contains("Metadata EXIF kamera"), "Expected stripped metadata bullet: {md_ms}");
+        assert!(md_ms.contains("Ketulenan mutlak tidak dapat dibuktikan"), "Expected localized BM caveat: {md_ms}");
+        assert!(!md_ms.contains("Cannot prove authentic"), "English caveat must NOT leak into BM reply: {md_ms}");
 
         let md_en = format_forensics_verdict_markdown(&mock_res, true);
         assert!(!md_en.contains("SUSPECTED_MANIPULATED_OR_COMPOSITE"), "Raw enum leaked in EN: {md_en}");
         assert!(md_en.contains("Suspected edited or composite"), "Expected humanized EN verdict: {md_en}");
+        assert!(md_en.contains("Cannot prove authentic"));
+
+        // 4. Forensics defaults to original upload unless user explicitly asks to inspect enhanced copy
+        assert!(!wants_enhanced_copy_forensics("Semak ketulenan dan tanda AI pada imej ini."));
+        assert!(wants_enhanced_copy_forensics("Semak ketulenan salinan dipertingkat ini."));
+        assert!(wants_enhanced_copy_forensics("Check authenticity of the enhanced image copy."));
     }
 }

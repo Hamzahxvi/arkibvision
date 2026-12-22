@@ -1835,28 +1835,46 @@ fn format_jawi_response(ocr_res: &Value, decode_res: Option<&Value>) -> String {
     out
 }
 
-fn format_enhance_response(res: &Value, has_text: bool) -> String {
+fn format_enhance_response(res: &Value, has_text: bool, is_en: bool) -> String {
     if let Some(err) = res.get("error").and_then(Value::as_str) {
-        return format!("Pemulihan imej tidak dapat diteruskan: {err}");
+        return if is_en {
+            format!("Image restoration could not proceed: {err}")
+        } else {
+            format!("Pemulihan imej tidak dapat diteruskan: {err}")
+        };
     }
     let mut out = String::new();
     let mode_lbl = res
         .get("mode_applied")
         .or_else(|| res.get("mode"))
         .and_then(Value::as_str)
-        .unwrap_or("Pemulihan Arkib");
-    out.push_str(&format!("Pemulihan imej selesai (**{mode_lbl}**).\n"));
-    if has_text {
-        out.push_str("*Jenis imej: Dokumen / Teks — sedia untuk OCR atau transkripsi Jawi.*\n\n");
+        .unwrap_or("auto");
+    if is_en {
+        out.push_str(&format!("Image restoration complete (**{mode_lbl}**).\n"));
+        if has_text {
+            out.push_str("*Image type: Document / Text — ready for OCR or Jawi transcription.*\n\n");
+        } else {
+            out.push_str("*Image type: Photo / Visual (no dominant text detected).*\n\n");
+        }
     } else {
-        out.push_str("*Jenis imej: Foto / Visual (tiada teks dominan dikesan).*\n\n");
+        out.push_str(&format!("Pemulihan imej selesai (**{mode_lbl}**).\n"));
+        if has_text {
+            out.push_str("*Jenis imej: Dokumen / Teks — sedia untuk OCR atau transkripsi Jawi.*\n\n");
+        } else {
+            out.push_str("*Jenis imej: Foto / Visual (tiada teks dominan dikesan).*\n\n");
+        }
     }
 
+    let (before_alt, after_alt) = if is_en {
+        ("Before · Original", "After · Enhanced")
+    } else {
+        ("Sebelum · Asal", "Selepas · Dipertingkat")
+    };
     if let Some(orig) = res.get("original_image_url").and_then(Value::as_str) {
-        out.push_str(&format!("![Before · Original]({orig})\n"));
+        out.push_str(&format!("![{before_alt}]({orig})\n"));
     }
     if let Some(enh) = res.get("enhanced_image_url").and_then(Value::as_str) {
-        out.push_str(&format!("![After · Enhanced]({enh})\n"));
+        out.push_str(&format!("![{after_alt}]({enh})\n"));
     }
     if let Some(roi) = res.get("signboard_roi_url").and_then(Value::as_str)
         && !roi.is_empty()
@@ -2263,7 +2281,7 @@ async fn run_direct_pipeline_inner(
             })
             .await
             .unwrap_or(false);
-            format_enhance_response(&res, has_text)
+            format_enhance_response(&res, has_text, is_en)
         }
         "arkib-face-biometrics" => {
             crate::orchestrator::trace_push(
