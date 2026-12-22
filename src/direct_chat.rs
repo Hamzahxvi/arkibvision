@@ -1069,6 +1069,41 @@ pub fn extract_latest_user_input(messages: &[Value]) -> (String, Option<String>)
         break;
     }
 
+    // If the latest user turn had no image attached (e.g., a follow-up action like 4x SR or authenticity check),
+    // resolve the most recent uploaded image from earlier user turns in the conversation history.
+    if image_path.is_none() {
+        let mut skipped_latest_user = false;
+        for msg in messages.iter().rev() {
+            if msg.get("role").and_then(Value::as_str) != Some("user") {
+                continue;
+            }
+            if !skipped_latest_user {
+                skipped_latest_user = true;
+                continue;
+            }
+            if let Some(Value::Array(parts)) = msg.get("content") {
+                for part in parts {
+                    if part.get("type").and_then(Value::as_str) == Some("image_url") {
+                        let url_opt = part
+                            .get("image_url")
+                            .and_then(|v| v.as_str().or_else(|| v.get("url").and_then(Value::as_str)));
+                        if let Some(url) = url_opt
+                            && url.trim().starts_with("data:image/")
+                        {
+                            image_path = decode_data_uri_to_temp_file(url);
+                            if image_path.is_some() {
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            if image_path.is_some() {
+                break;
+            }
+        }
+    }
+
     // If user_text itself already embeds an attached document block, split & sanitize it cleanly
     // so the prompt is ALWAYS placed strictly before `Attached document(s):` and never inside the doc body.
     if !user_text.is_empty() {
@@ -1852,35 +1887,8 @@ fn format_enhance_response(res: &Value, has_text: bool) -> String {
     out
 }
 
-fn format_forensics_response(res: &Value) -> String {
-    if let Some(err) = res.get("error").and_then(Value::as_str) {
-        return format!("Analisis forensik gagal: {err}");
-    }
-    let verdict = res
-        .get("verdict")
-        .or_else(|| res.get("risk_level"))
-        .and_then(Value::as_str)
-        .unwrap_or("LOW");
-    let summary = res
-        .get("summary")
-        .or_else(|| res.get("explanation"))
-        .and_then(Value::as_str)
-        .unwrap_or("Analisis ketulenan 4-lapisan selesai.");
-    let mut out = format!("**Tahap Risiko Forensik:** `{verdict}`\n\n{summary}\n");
-    if let Some(signals) = res.get("signals").and_then(Value::as_array)
-        && !signals.is_empty()
-    {
-        out.push_str("\n| Isyarat | Butiran |\n|---|---|\n");
-        for s in signals {
-            let name = s.get("name").and_then(Value::as_str).unwrap_or("Isyarat");
-            let detail = s.get("detail").and_then(Value::as_str).unwrap_or("-");
-            out.push_str(&format!("| {name} | {detail} |\n"));
-        }
-    }
-    if let Some(disc) = res.get("disclaimer").and_then(Value::as_str) {
-        out.push_str(&format!("\n> {disc}"));
-    }
-    out
+fn format_forensics_response(res: &Value, is_en: bool) -> String {
+    crate::orchestrator::format_forensics_verdict_markdown(res, is_en)
 }
 
 async fn call_tool(service: &Arc<ArkibService>, name: &str, args: Value) -> Value {
@@ -2344,7 +2352,9 @@ async fn run_direct_pipeline_inner(
                     json!({ "file_path": img_arg }),
                 )
                 .await;
-                format_forensics_response(&res)
+                let (prompt_only, _) = crate::orchestrator::split_prompt_and_attached_doc(user_text);
+                let is_en = crate::orchestrator::prefers_english_for_image_prompt(&prompt_only);
+                format_forensics_response(&res, is_en)
             }
         }
         _ => "Model langsung tidak dikenali.".to_string(),

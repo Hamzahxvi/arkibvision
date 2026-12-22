@@ -1149,12 +1149,12 @@ pub fn post_restoration_followup_actions(
             (
                 "Tajamkan Lagi (AI Super-Resolution 4×)",
                 "Besarkan resolusi dan perincian bagi imej yang masih kabur",
-                "Enhance the last uploaded image using AI Super-Resolution (4x) for maximum sharpness.",
+                "Tajamkan imej terakhir dengan AI Super-Resolution (4×) untuk ketajaman maksimum.",
             ),
             (
                 "Semak Ketulenan & Tanda AI",
                 "Semak ketulenan imej, metadata, atau sebarang suntingan AI",
-                "Semak ketulenan gambar ini dan analisis sebarang tanda suntingan atau AI.",
+                "Semak ketulenan dan tanda AI pada imej ini.",
             ),
         ]
     } else {
@@ -1162,12 +1162,12 @@ pub fn post_restoration_followup_actions(
             (
                 "Tajamkan Lagi (AI Super-Resolution 4×)",
                 "Besarkan resolusi dan perincian bagi imej yang masih kabur",
-                "Enhance the last uploaded image using AI Super-Resolution (4x) for maximum sharpness.",
+                "Tajamkan imej terakhir dengan AI Super-Resolution (4×) untuk ketajaman maksimum.",
             ),
             (
                 "Semak Ketulenan & Tanda AI",
                 "Semak ketulenan imej, metadata, atau sebarang suntingan AI",
-                "Semak ketulenan gambar ini dan analisis sebarang tanda suntingan atau AI.",
+                "Semak ketulenan dan tanda AI pada imej ini.",
             ),
             (
                 "Terangkan Imej Ini",
@@ -1251,22 +1251,38 @@ pub fn plan_deterministic(user_text: &str, has_image: bool) -> ExecutionPlan {
         }
     }
 
-    // 1. Restoration / Enhancement / Upscale (always runs FIRST if chained with OCR/Jawi!)
-    let wants_enhance = low.contains("enhance")
+    // 1. Restoration / Enhancement / Upscale (always runs FIRST — takes strict precedence over forensics!)
+    let explicit_4x_sr = low.contains("super-resolution")
+        || low.contains("super resolution")
+        || low.contains("4x")
+        || low.contains("4×")
+        || low.contains("real-esrgan")
+        || low.contains("tajamkan lagi")
+        || low.contains("maximum sharpness")
+        || low.contains("ketajaman maksimum");
+    let wants_enhance = explicit_4x_sr
+        || low.contains("enhance")
         || low.contains("clean")
         || low.contains("restore")
         || low.contains("upscale")
         || low.contains("pulih")
         || low.contains("tajam")
         || low.contains("bersih");
-    if wants_enhance && has_image {
-        let mode = if low.contains("face") || low.contains("wajah") {
+    let refers_to_image_followup = low.contains("last uploaded")
+        || low.contains("imej terakhir")
+        || low.contains("gambar terakhir")
+        || low.contains("imej ini")
+        || low.contains("gambar ini")
+        || low.contains("this image")
+        || low.contains("this photo");
+    if wants_enhance && (has_image || explicit_4x_sr || low.contains("upscale") || refers_to_image_followup) {
+        let mode = if explicit_4x_sr {
+            "ai_upscale_4x"
+        } else if low.contains("face") || low.contains("wajah") {
             "face_restore"
         } else if low.contains("jawi") || low.contains("manuskrip") || low.contains("manuscript") {
             "jawi_manuscript"
-        } else if low.contains("4x") {
-            "ai_upscale_4x"
-        } else if low.contains("2x") {
+        } else if low.contains("2x") || low.contains("2×") {
             "ai_upscale_2x"
         } else {
             "auto"
@@ -1354,15 +1370,20 @@ pub fn plan_deterministic(user_text: &str, has_image: bool) -> ExecutionPlan {
         reasons.push("biometric face ID");
     }
 
-    // 5. Forensics & Integrity
+    // 5. Forensics & Integrity (bare "AI" NEVER triggers forensics without explicit authenticity cues!)
     let wants_forensics = low.contains("authentic")
         || low.contains("ketulenan")
         || low.contains("forensi")
+        || low.contains("ai-generated")
         || low.contains("ai generated")
         || low.contains("tanda ai")
-        || low.contains("tamper");
+        || low.contains("tamper")
+        || low.contains("manipulated")
+        || low.contains("kesan suntingan")
+        || low.contains("tanda suntingan")
+        || low.contains("suntingan ai");
     let wants_integrity = low.contains("integrit") || low.contains("checksum") || low.contains("sha-256");
-    if wants_forensics && has_image {
+    if wants_forensics && !explicit_4x_sr && (has_image || refers_to_image_followup) {
         steps.push(SkillStep {
             agent: "media_forensics".into(),
             action: "detect_authenticity".into(),
@@ -2747,6 +2768,195 @@ pub fn strip_translation_prompt_prefix(input: &str) -> String {
     trimmed.to_string()
 }
 
+/// Maps raw uppercase snake_case forensic verdict enums to human-readable DBP Bahasa Melayu / English labels.
+pub fn humanize_forensics_verdict(raw_verdict: &str, is_en: bool) -> String {
+    let norm = raw_verdict.trim().to_ascii_uppercase();
+    match norm.as_str() {
+        "LIKELY_AI_GENERATED" => {
+            if is_en {
+                "Likely AI-generated or manipulated".to_string()
+            } else {
+                "Berkemungkinan tinggi dijana AI atau disunting".to_string()
+            }
+        }
+        "SUSPECTED_MANIPULATED_OR_COMPOSITE" => {
+            if is_en {
+                "Suspected edited or composite".to_string()
+            } else {
+                "Disyaki disunting atau komposit".to_string()
+            }
+        }
+        "SUSPECTED_AI_GENERATED_OR_SYNTHETIC" => {
+            if is_en {
+                "Suspected AI-generated or synthetic".to_string()
+            } else {
+                "Disyaki dijana AI atau sintetik".to_string()
+            }
+        }
+        "COPIED_OR_REENCODED_FROM_EXTERNAL_SOURCE" => {
+            if is_en {
+                "Copied or re-encoded from external source".to_string()
+            } else {
+                "Salinan atau dimampatkan semula daripada sumber luar".to_string()
+            }
+        }
+        "EXACT_COPY_OF_ARCHIVED_FILE" => {
+            if is_en {
+                "Exact duplicate of an archived record".to_string()
+            } else {
+                "Salinan tepat kepada rekod sedia ada dalam arkib".to_string()
+            }
+        }
+        "NEAR_DUPLICATE_OR_REENCODED_COPY" => {
+            if is_en {
+                "Near-duplicate of an archived record".to_string()
+            } else {
+                "Salinan hampir serupa dengan rekod sedia ada".to_string()
+            }
+        }
+        "NO_AI_MARKERS_FOUND" | "LOW" => {
+            if is_en {
+                "No AI markers detected (low suspicion)".to_string()
+            } else {
+                "Tiada tanda AI dikesan (risiko rendah)".to_string()
+            }
+        }
+        "MEDIUM" => {
+            if is_en {
+                "Medium suspicion (requires human review)".to_string()
+            } else {
+                "Tahap keraguan sederhana (perlukan semakan manusia)".to_string()
+            }
+        }
+        "HIGH" => {
+            if is_en {
+                "High suspicion".to_string()
+            } else {
+                "Tahap keraguan tinggi".to_string()
+            }
+        }
+        _ => {
+            let cleaned = raw_verdict.trim().replace('_', " ").to_lowercase();
+            capitalize_first_alpha(&cleaned)
+        }
+    }
+}
+
+/// Formats a forensics tool JSON response into clean, human-readable Markdown matching the user's language,
+/// never leaking raw uppercase snake_case verdict enums.
+pub fn format_forensics_verdict_markdown(res: &Value, is_en: bool) -> String {
+    if let Some(err) = res.get("error").and_then(Value::as_str) {
+        return if is_en {
+            format!("Forensic analysis failed: {err}")
+        } else {
+            format!("Analisis forensik tidak dapat diteruskan: {err}")
+        };
+    }
+    let raw_verdict = res
+        .get("verdict")
+        .or_else(|| res.get("risk_level"))
+        .or_else(|| res.get("status"))
+        .and_then(Value::as_str)
+        .unwrap_or("NO_AI_MARKERS_FOUND");
+    let human_label = humanize_forensics_verdict(raw_verdict, is_en);
+    let plain_summary = res
+        .get("plain_verdict")
+        .or_else(|| res.get("summary"))
+        .or_else(|| res.get("explanation"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    let mut signal_lines: Vec<String> = Vec::new();
+    if let Some(signals) = res.get("signals").and_then(Value::as_array) {
+        for s in signals.iter().take(2) {
+            if let Some(st) = s.as_str() {
+                let t = st.trim();
+                if !t.is_empty() {
+                    signal_lines.push(t.to_string());
+                }
+            } else if let Some(obj) = s.as_object() {
+                let name = obj.get("name").and_then(Value::as_str).unwrap_or("").trim();
+                let detail = obj.get("detail").and_then(Value::as_str).unwrap_or("").trim();
+                if !name.is_empty() && !detail.is_empty() {
+                    signal_lines.push(format!("{name}: {detail}"));
+                } else if !detail.is_empty() {
+                    signal_lines.push(detail.to_string());
+                }
+            }
+        }
+    }
+
+    let heading = if is_en {
+        format!("**Authenticity Assessment:** {human_label}")
+    } else {
+        format!("**Penilaian Ketulenan Imej:** {human_label}")
+    };
+    let mut out = heading;
+    if let Some(sum) = plain_summary {
+        out.push_str(&format!("\n\n{sum}"));
+    } else if !is_en {
+        out.push_str("\n\nSemakan 4-lapisan (metadata, mampatan JPEG, analisis ralat piksel, dan tanda suntingan) telah selesai.");
+    } else {
+        out.push_str("\n\n4-layer forensic inspection (metadata, JPEG compression, error level analysis, and edit signals) complete.");
+    }
+    if !signal_lines.is_empty() {
+        let sig_hdr = if is_en {
+            "\n\n**Key Signals:**"
+        } else {
+            "\n\n**Isyarat Utama Dikesan:**"
+        };
+        out.push_str(sig_hdr);
+        for line in signal_lines {
+            out.push_str(&format!("\n- {line}"));
+        }
+    }
+    if let Some(disc) = res.get("disclaimer").and_then(Value::as_str)
+        && !disc.trim().is_empty()
+    {
+        out.push_str(&format!("\n\n> {}", disc.trim()));
+    }
+    out
+}
+
+/// Resolves the most recently uploaded original chat image in `data/temp_chat_uploads`
+/// (skipping preprocessed/cropped intermediates) for multi-turn follow-up actions.
+pub fn resolve_latest_chat_upload_image() -> Option<String> {
+    let dir = std::path::PathBuf::from("data").join("temp_chat_uploads");
+    let entries = std::fs::read_dir(dir).ok()?;
+    let mut best: Option<(std::time::SystemTime, std::path::PathBuf)> = None;
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if !p.is_file() {
+            continue;
+        }
+        let fname = p
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let is_img = fname.ends_with(".png")
+            || fname.ends_with(".jpg")
+            || fname.ends_with(".jpeg")
+            || fname.ends_with(".webp");
+        if !is_img
+            || fname.starts_with("preproc_")
+            || fname.contains("crop")
+            || fname.contains("enhanced")
+            || fname.contains("restored")
+        {
+            continue;
+        }
+        if let Ok(meta) = entry.metadata()
+            && let Ok(mtime) = meta.modified()
+            && best.as_ref().is_none_or(|(bt, _)| mtime > *bt)
+        {
+            best = Some((mtime, p));
+        }
+    }
+    best.map(|(_, p)| p.to_string_lossy().to_string())
+}
+
 /// 1. Original untouched OCR/HTR transcription first (preserves Acehnese, Minangkabau, classical Malay, Arabic loanwords, etc.)
 /// 2. Readable Standard Bahasa Melayu version underneath + optional 3-column human review table.
 pub fn format_jawi_two_stage(base: &Path, raw_ocr_jawi: &str, dec: &Value) -> String {
@@ -2940,6 +3150,11 @@ pub async fn execute_plan(
                         },
                         "running",
                     );
+                    if current_image.trim().is_empty()
+                        && let Some(last_img) = resolve_latest_chat_upload_image()
+                    {
+                        current_image = last_img;
+                    }
                     let res = call_tool(
                         service,
                         "arkib_enhance_image",
@@ -3247,11 +3462,23 @@ pub async fn execute_plan(
                 bus_msg.payload = res;
             }
             "media_forensics" => {
-                trace_push(
-                    "Running 4-Layer Forensics",
-                    "Inspecting C2PA, EXIF/DQT, ELA & Copy-Move integrity",
-                    "tool",
+                let (prompt_only, _) = split_prompt_and_attached_doc(&current_text);
+                let is_en = prefers_english_for_image_prompt(&prompt_only);
+                trace_update_last(
+                    if is_en { "Checking image authenticity..." } else { "Menyemak ketulenan imej..." },
+                    if is_en {
+                        "Inspecting metadata, compression & edit signals"
+                    } else {
+                        "Menyemak metadata, mampatan dan isyarat suntingan"
+                    },
+                    "running",
                 );
+                if step.action != "verify_integrity"
+                    && current_image.trim().is_empty()
+                    && let Some(last_img) = resolve_latest_chat_upload_image()
+                {
+                    current_image = last_img;
+                }
                 let res = if step.action == "verify_integrity" {
                     call_tool(service, "arkib_verify_integrity", json!({})).await
                 } else {
@@ -3262,16 +3489,7 @@ pub async fn execute_plan(
                     )
                     .await
                 };
-                let verdict = res
-                    .get("verdict")
-                    .or_else(|| res.get("status"))
-                    .and_then(Value::as_str)
-                    .unwrap_or("LOW");
-                let summary = res
-                    .get("summary")
-                    .and_then(Value::as_str)
-                    .unwrap_or("Semakan forensik selesai.");
-                sections.push(format!("**Ketulenan / Integriti:** `{verdict}` — {summary}"));
+                sections.push(format_forensics_verdict_markdown(&res, is_en));
                 bus_msg.payload = res;
             }
             "idp_ner" => {
@@ -4757,5 +4975,40 @@ mod tests {
         assert_eq!(doc_opts[0].0, "Baca & Transkripsikan Teks (OCR / Jawi)");
         assert_eq!(doc_opts[1].0, "Tajamkan Lagi (AI Super-Resolution 4×)");
         assert_eq!(doc_opts[2].0, "Semak Ketulenan & Tanda AI");
+    }
+
+    #[test]
+    fn test_4x_super_resolution_followup_precedence_and_humanized_forensics() {
+        // 1. Both EN and BM 4x Super-Resolution follow-ups (even with has_image=false) route to image_restoration (ai_upscale_4x), NEVER forensics
+        for p in [
+            "Enhance the last uploaded image using AI Super-Resolution (4x) for maximum sharpness.",
+            "Tajamkan imej terakhir dengan AI Super-Resolution (4×) untuk ketajaman maksimum.",
+        ] {
+            let plan = plan_deterministic(p, false);
+            assert_eq!(plan.steps.len(), 1, "Expected 1 step for '{p}': {plan:?}");
+            assert_eq!(plan.steps[0].agent, "image_restoration", "Must route to image_restoration, NOT forensics: '{p}'");
+            assert_eq!(plan.steps[0].action, "ai_upscale_4x", "Must select ai_upscale_4x for '{p}'");
+        }
+
+        // 2. Explicit authenticity & AI detection query still routes to media_forensics
+        let plan_forensics = plan_deterministic("Semak ketulenan dan tanda AI pada imej ini", true);
+        assert_eq!(plan_forensics.steps.len(), 1);
+        assert_eq!(plan_forensics.steps[0].agent, "media_forensics");
+        assert_eq!(plan_forensics.steps[0].action, "detect_authenticity");
+
+        // 3. Humanized forensics formatting NEVER leaks raw uppercase snake_case enums
+        let mock_res = json!({
+            "verdict": "SUSPECTED_MANIPULATED_OR_COMPOSITE",
+            "plain_verdict": "Localized splice anomaly detected.",
+            "signals": ["ELA block variance mismatch in upper region"]
+        });
+        let md_ms = format_forensics_verdict_markdown(&mock_res, false);
+        assert!(!md_ms.contains("SUSPECTED_MANIPULATED_OR_COMPOSITE"), "Raw enum leaked in BM: {md_ms}");
+        assert!(md_ms.contains("Disyaki disunting atau komposit"), "Expected humanized BM verdict: {md_ms}");
+        assert!(md_ms.contains("ELA block variance mismatch"));
+
+        let md_en = format_forensics_verdict_markdown(&mock_res, true);
+        assert!(!md_en.contains("SUSPECTED_MANIPULATED_OR_COMPOSITE"), "Raw enum leaked in EN: {md_en}");
+        assert!(md_en.contains("Suspected edited or composite"), "Expected humanized EN verdict: {md_en}");
     }
 }

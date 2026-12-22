@@ -11450,13 +11450,13 @@
           if (enhancedHasText) {
             qChoices = [
               { key: '1', label: 'Baca & Transkripsikan Teks (OCR / Jawi)', sub: 'Jalankan pengecaman teks Rumi atau Jawi DBP pada imej yang dipulihkan', prompt: 'Baca dan transkripsikan semua teks dalam gambar ini mengikut ejaan DBP.' },
-              { key: '2', label: 'Tajamkan Lagi (AI Super-Resolution 4×)', sub: 'Besarkan resolusi dan perincian bagi imej yang masih kabur', prompt: 'Enhance the last uploaded image using AI Super-Resolution (4x) for maximum sharpness.' },
-              { key: '3', label: 'Semak Ketulenan & Tanda AI', sub: 'Semak ketulenan imej, metadata, atau sebarang suntingan AI', prompt: 'Semak ketulenan gambar ini dan analisis sebarang tanda suntingan atau AI.' }
+              { key: '2', label: 'Tajamkan Lagi (AI Super-Resolution 4×)', sub: 'Besarkan resolusi dan perincian bagi imej yang masih kabur', prompt: 'Tajamkan imej terakhir dengan AI Super-Resolution (4×) untuk ketajaman maksimum.' },
+              { key: '3', label: 'Semak Ketulenan & Tanda AI', sub: 'Semak ketulenan imej, metadata, atau sebarang suntingan AI', prompt: 'Semak ketulenan dan tanda AI pada imej ini.' }
             ];
           } else {
             qChoices = [
-              { key: '1', label: 'Tajamkan Lagi (AI Super-Resolution 4×)', sub: 'Besarkan resolusi dan perincian bagi imej yang masih kabur', prompt: 'Enhance the last uploaded image using AI Super-Resolution (4x) for maximum sharpness.' },
-              { key: '2', label: 'Semak Ketulenan & Tanda AI', sub: 'Semak ketulenan imej, metadata, atau sebarang suntingan AI', prompt: 'Semak ketulenan gambar ini dan analisis sebarang tanda suntingan atau AI.' },
+              { key: '1', label: 'Tajamkan Lagi (AI Super-Resolution 4×)', sub: 'Besarkan resolusi dan perincian bagi imej yang masih kabur', prompt: 'Tajamkan imej terakhir dengan AI Super-Resolution (4×) untuk ketajaman maksimum.' },
+              { key: '2', label: 'Semak Ketulenan & Tanda AI', sub: 'Semak ketulenan imej, metadata, atau sebarang suntingan AI', prompt: 'Semak ketulenan dan tanda AI pada imej ini.' },
               { key: '3', label: 'Terangkan Imej Ini', sub: 'Huraikan subjek, perincian visual, dan konteks imej ini', prompt: 'Terangkan imej ini secara terperinci.' }
             ];
           }
