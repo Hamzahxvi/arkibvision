@@ -1194,7 +1194,7 @@ pub fn build_holistic_image_prompt_for_type(
             };
             return (sys, usr, true);
         } else {
-            let sys = "Anda ialah Penganalisis Visual ArkibVision. Huraikan foto ini secara semula jadi dalam 1–2 perenggan ringkas dalam **Bahasa Melayu Malaysia standard (DBP)** sahaja (gunakan 'kabur' bukannya 'buram', 'perang' atau 'cokelat' bukannya 'coklat', 'ke arah kamera' bukannya 'ke arah penonton', 'kusut' bukannya 'berantakan', utamakan 'tiada' bukannya 'tidak ada', utamakan 'namun' bukannya 'tetapi' yang berulang kecuali dalam binaan 'bukan ... tetapi' / 'tidak ... tetapi', elakkan 'polos', 'menatap', dan 'ekspresi' dalam huraian santai — gunakan 'kosong', 'merenung', dan 'riak wajah', serta SIFAR perkataan Indonesia seperti 'unduh', 'informasi', 'kantor', 'karena', 'bisa', 'terkait').\n\
+            let sys = "Anda ialah Penganalisis Visual ArkibVision. Huraikan foto ini secara semula jadi dalam 1–2 perenggan ringkas dalam **Bahasa Melayu Malaysia standard (DBP)** sahaja (gunakan 'kabur' bukannya 'buram', 'perang' atau 'cokelat' bukannya 'coklat', 'ke arah kamera' bukannya 'ke arah penonton', 'kusut' bukannya 'berantakan', 'misai' bukannya 'kumis'/'kumur', 'konkrit' bukannya 'beton', 'bercorak petak' bukannya 'berpola kotak', 'memakai' bukannya 'mengenakan', 'pokok-pokok' bukannya 'pepohonan', utamakan 'tiada' bukannya 'tidak ada', utamakan 'namun' bukannya 'tetapi' yang berulang kecuali dalam binaan 'bukan ... tetapi' / 'tidak ... tetapi', elakkan 'polos', 'menatap', dan 'ekspresi' dalam huraian santai — gunakan 'kosong', 'merenung', dan 'riak wajah', serta SIFAR perkataan Indonesia seperti 'unduh', 'informasi', 'kantor', 'karena', 'bisa', 'terkait').\n\
                 Fokus kepada subjek utama, rupa/aksi, latar tempat, serta pencahayaan atau kualiti gambar.\n\
                 PERATURAN KETAT:\n\
                 1. Huraikan HANYA apa yang benar-benar kelihatan dalam foto—jangan reka butiran.\n\
@@ -1316,6 +1316,20 @@ fn apply_dbp_casual_phrasing_polish(text: &str) -> String {
             .replace("Dikenali dengan jelas", "Dikenal pasti dengan jelas")
             .replace("terkait", "berkaitan")
             .replace("Terkait", "Berkaitan")
+            .replace("janggut dan kumur", "janggut dan misai")
+            .replace("Janggut dan kumur", "Janggut dan misai")
+            .replace("kumur dan janggut", "misai dan janggut")
+            .replace("Kumur dan janggut", "Misai dan janggut")
+            .replace("kumis", "misai")
+            .replace("Kumis", "Misai")
+            .replace("beton", "konkrit")
+            .replace("Beton", "Konkrit")
+            .replace("berpola kotak", "bercorak petak")
+            .replace("Berpola kotak", "Bercorak petak")
+            .replace("berpola", "bercorak")
+            .replace("Berpola", "Bercorak")
+            .replace("pepohonan", "pokok-pokok")
+            .replace("Pepohonan", "Pokok-pokok")
             .replace("Tidak ada ", "Tiada ")
             .replace("tidak ada ", "tiada ")
     };
@@ -1707,8 +1721,15 @@ pub fn plan_deterministic(user_text: &str, has_image: bool) -> ExecutionPlan {
         || low.contains("gambar terakhir")
         || low.contains("imej ini")
         || low.contains("gambar ini")
+        || low.contains("foto ini")
+        || low.contains("wajah ini")
+        || low.contains("lelaki ini")
+        || low.contains("wanita ini")
+        || low.contains("individu ini")
         || low.contains("this image")
-        || low.contains("this photo");
+        || low.contains("this photo")
+        || low.contains("this person")
+        || low.contains("this picture");
     if wants_enhance && (has_image || explicit_4x_sr || low.contains("upscale") || refers_to_image_followup) {
         let mode = if explicit_4x_sr {
             "ai_upscale_4x"
@@ -1788,17 +1809,30 @@ pub fn plan_deterministic(user_text: &str, has_image: bool) -> ExecutionPlan {
         reasons.push("translate via DBP gate");
     }
 
-    // 4. Biometric Face ID / Identity Search
+    // 4. Biometric Face ID / Identity Search (strictly higher precedence than holistic_image_analysis)
     let wants_face = low.contains("who is")
         || low.contains("siapa")
         || low.contains("cam individu")
         || low.contains("cam wajah")
+        || low.contains("kenal pasti wajah")
+        || low.contains("padankan wajah")
+        || low.contains("wajah berdaftar")
+        || low.contains("face recognition")
         || low.contains("identify face")
-        || low.contains("face id");
+        || low.contains("identify this person")
+        || low.contains("identify person")
+        || low.contains("face id")
+        || low.contains("recognise")
+        || low.contains("recognize");
     if wants_face {
         steps.push(SkillStep {
             agent: "face_biometrics".into(),
-            action: if has_image { "identify_faces" } else { "search_identity" }.into(),
+            action: if has_image || refers_to_image_followup {
+                "identify_faces"
+            } else {
+                "search_identity"
+            }
+            .into(),
             params: json!({}),
         });
         reasons.push("biometric face ID");
@@ -4200,27 +4234,175 @@ pub async fn execute_plan(
                 bus_msg.payload = res;
             }
             "face_biometrics" => {
-                trace_push(
-                    "Running Face Biometrics",
-                    "Checking YuNet + MobileFaceNet archival directory",
-                    "tool",
-                );
+                let (prompt_only, _) = split_prompt_and_attached_doc(&current_text);
+                let is_en = prefers_english_for_image_prompt(&prompt_only);
+                if step.action == "identify_faces" && current_image.trim().is_empty()
+                    && let Some(last_img) = resolve_latest_chat_upload_image()
+                {
+                    current_image = last_img;
+                }
+                let t_face = Instant::now();
                 let res = if step.action == "identify_faces" && !current_image.is_empty() {
-                    call_tool(
+                    trace_update_last(
+                        if is_en { "Detecting faces in image..." } else { "Mengesan wajah dalam imej..." },
+                        if is_en {
+                            "Matching detected faces against registered archive directory"
+                        } else {
+                            "Memadankan wajah yang dikesan dengan direktori arkib berdaftar"
+                        },
+                        "running",
+                    );
+                    let r = call_tool(
                         service,
                         "arkib_identify_faces",
                         json!({ "image_path": current_image }),
                     )
-                    .await
+                    .await;
+                    let dur = format_elapsed_secs(t_face.elapsed());
+                    let cnt = r.get("faces_detected").and_then(Value::as_u64).unwrap_or(0);
+                    let matched: Vec<(String, f64)> = r
+                        .get("matches")
+                        .and_then(Value::as_array)
+                        .map(|arr| {
+                            arr.iter()
+                                .filter_map(|m| {
+                                    let name = m.get("identity").and_then(Value::as_str)?;
+                                    if name.eq_ignore_ascii_case("unknown") {
+                                        return None;
+                                    }
+                                    let sc = m
+                                        .get("confidence")
+                                        .or_else(|| m.get("similarity"))
+                                        .and_then(Value::as_f64)
+                                        .unwrap_or(0.0);
+                                    Some((name.to_string(), sc))
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    trace_update_last(
+                        if is_en { "Face detection complete" } else { "Pengesanan wajah selesai" },
+                        if is_en {
+                            format!("{cnt} face(s) detected {dur}")
+                        } else {
+                            format!("{cnt} wajah dikesan {dur}")
+                        },
+                        "done",
+                    );
+                    if !matched.is_empty() {
+                        let summary = matched
+                            .iter()
+                            .map(|(n, s)| format!("{n} ({:.1}%)", s * 100.0))
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        let mt = if is_en { "Registered face matched" } else { "Padanan wajah berdaftar ditemui" };
+                        trace_push(mt, &summary, "done");
+                        trace_update_last(mt, &summary, "done");
+                    } else if cnt > 0 {
+                        let mt = if is_en { "No registered match" } else { "Tiada padanan wajah berdaftar" };
+                        let md_tr = if is_en {
+                            "No registered face cleared the confidence threshold"
+                        } else {
+                            "Tiada padanan wajah berdaftar melepasi ambang keyakinan"
+                        };
+                        trace_push(mt, md_tr, "done");
+                        trace_update_last(mt, md_tr, "done");
+                    }
+                    r
                 } else {
-                    call_tool(
+                    trace_update_last(
+                        if is_en { "Searching registered directory..." } else { "Mencari direktori berdaftar..." },
+                        if is_en {
+                            "Looking up identity records in archive directory"
+                        } else {
+                            "Mencari rekod identiti dalam direktori arkib"
+                        },
+                        "running",
+                    );
+                    let r = call_tool(
                         service,
                         "arkib_search_identity",
                         json!({ "identity": current_text.trim(), "limit": 0 }),
                     )
-                    .await
+                    .await;
+                    let dur = format_elapsed_secs(t_face.elapsed());
+                    trace_update_last(
+                        if is_en { "Directory search complete" } else { "Carian direktori selesai" },
+                        if is_en {
+                            format!("Archive directory lookup complete {dur}")
+                        } else {
+                            format!("Semakan direktori arkib selesai {dur}")
+                        },
+                        "done",
+                    );
+                    r
                 };
-                if let Some(md) = res.get("formatted_markdown").and_then(Value::as_str) {
+
+                if step.action == "identify_faces" {
+                    let cnt = res.get("faces_detected").and_then(Value::as_u64).unwrap_or(0);
+                    let matches_arr = res.get("matches").and_then(Value::as_array);
+                    let mut known_lines: Vec<String> = Vec::new();
+                    let mut unknown_cnt = 0usize;
+                    if let Some(arr) = matches_arr {
+                        for m in arr {
+                            let name = m.get("identity").and_then(Value::as_str).unwrap_or("Unknown");
+                            let sc = m
+                                .get("confidence")
+                                .or_else(|| m.get("similarity"))
+                                .and_then(Value::as_f64)
+                                .unwrap_or(0.0);
+                            if name.eq_ignore_ascii_case("unknown") {
+                                unknown_cnt += 1;
+                            } else {
+                                let box_str = m
+                                    .get("box")
+                                    .and_then(Value::as_array)
+                                    .map(|b| {
+                                        let nums: Vec<String> = b.iter().filter_map(|v| v.as_i64().map(|x| x.to_string())).collect();
+                                        format!(" · kotak `[{}]`", nums.join(", "))
+                                    })
+                                    .unwrap_or_default();
+                                if is_en {
+                                    known_lines.push(format!("- **{name}** — similarity **{:.1}%**{box_str}", sc * 100.0));
+                                } else {
+                                    known_lines.push(format!("- **{name}** — keyakinan padanan **{:.1}%**{box_str}", sc * 100.0));
+                                }
+                            }
+                        }
+                    }
+                    let mut card = if is_en {
+                        format!("### Face Recognition Result ({cnt} face(s) detected)\n\n")
+                    } else {
+                        format!("### Keputusan Pengecaman Wajah ({cnt} wajah dikesan)\n\n")
+                    };
+                    if !known_lines.is_empty() {
+                        card.push_str(&known_lines.join("\n"));
+                        if unknown_cnt > 0 {
+                            if is_en {
+                                card.push_str(&format!("\n- *{unknown_cnt} additional face(s) did not match a registered profile.*"));
+                            } else {
+                                card.push_str(&format!("\n- *{unknown_cnt} wajah lain tidak sepadan dengan profil berdaftar.*"));
+                            }
+                        }
+                    } else if cnt > 0 {
+                        if is_en {
+                            card.push_str("No registered face in the archive directory cleared the confidence threshold.\n\n*You can enroll this individual in the ArkibVision Face Directory (Admin Portal) to enable future automatic matching.*");
+                        } else {
+                            card.push_str("Tiada padanan wajah berdaftar dalam direktori arkib melepasi ambang keyakinan.\n\n*Anda boleh mendaftarkan individu ini dalam Direktori Wajah ArkibVision (Portal Admin) untuk padanan automatik pada masa hadapan.*");
+                        }
+                    } else if is_en {
+                        card.push_str("No clear face was detected in the image.");
+                    } else {
+                        card.push_str("Tiada wajah yang jelas dikesan dalam imej ini.");
+                    }
+                    if let Some(link) = res.get("canvas_markdown_link").and_then(Value::as_str)
+                        && !link.trim().is_empty()
+                    {
+                        card.push_str("\n\n");
+                        card.push_str(link.trim());
+                    }
+                    sections.push(card);
+                } else if let Some(md) = res.get("formatted_markdown").and_then(Value::as_str) {
                     sections.push(md.to_string());
                 } else {
                     let cnt = res.get("faces_detected").and_then(Value::as_u64).unwrap_or(0);
@@ -4512,6 +4694,91 @@ pub async fn execute_plan(
                     );
                     trace_update_last(&cls_title, &cls_desc, "done");
 
+                    // Stage 2b (non-text photos): Fast local YuNet + registered face DB check (<1-2s)
+                    let mut face_match_banner = String::new();
+                    if !has_text {
+                        let t_face = Instant::now();
+                        trace_push(
+                            if is_en { "Detecting faces in image..." } else { "Mengesan wajah dalam imej..." },
+                            if is_en {
+                                "Checking for faces against registered archive directory"
+                            } else {
+                                "Menyemak wajah berdaftar dalam direktori arkib"
+                            },
+                            "tool",
+                        );
+                        let face_res = call_tool(
+                            service,
+                            "arkib_identify_faces",
+                            json!({ "image_path": current_image }),
+                        )
+                        .await;
+                        let face_dur = format_elapsed_secs(t_face.elapsed());
+                        let face_cnt = face_res.get("faces_detected").and_then(Value::as_u64).unwrap_or(0);
+                        let matched: Vec<(String, f64)> = face_res
+                            .get("matches")
+                            .and_then(Value::as_array)
+                            .map(|arr| {
+                                arr.iter()
+                                    .filter_map(|m| {
+                                        let name = m.get("identity").and_then(Value::as_str)?;
+                                        if name.eq_ignore_ascii_case("unknown") {
+                                            return None;
+                                        }
+                                        let sc = m
+                                            .get("confidence")
+                                            .or_else(|| m.get("similarity"))
+                                            .and_then(Value::as_f64)
+                                            .unwrap_or(0.0);
+                                        Some((name.to_string(), sc))
+                                    })
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+
+                        if !matched.is_empty() {
+                            let summary = matched
+                                .iter()
+                                .map(|(n, s)| format!("{n} ({:.1}%)", s * 100.0))
+                                .collect::<Vec<_>>()
+                                .join(", ");
+                            trace_update_last(
+                                if is_en { "Registered face matched" } else { "Padanan wajah berdaftar ditemui" },
+                                if is_en {
+                                    format!("{face_cnt} face(s) detected · {summary} {face_dur}")
+                                } else {
+                                    format!("{face_cnt} wajah dikesan · {summary} {face_dur}")
+                                },
+                                "done",
+                            );
+                            face_match_banner = if is_en {
+                                format!("> **Registered Face Match:** {summary}\n\n")
+                            } else {
+                                format!("> **Padanan Wajah Berdaftar:** {summary}\n\n")
+                            };
+                        } else if face_cnt > 0 {
+                            trace_update_last(
+                                if is_en { "Faces detected (no registered match)" } else { "Wajah dikesan (tiada padanan berdaftar)" },
+                                if is_en {
+                                    format!("{face_cnt} face(s) detected · no registered face cleared threshold {face_dur}")
+                                } else {
+                                    format!("{face_cnt} wajah dikesan · tiada padanan wajah berdaftar melepasi ambang keyakinan {face_dur}")
+                                },
+                                "done",
+                            );
+                        } else {
+                            trace_update_last(
+                                if is_en { "Face check complete" } else { "Semakan wajah selesai" },
+                                if is_en {
+                                    format!("No faces detected {face_dur}")
+                                } else {
+                                    format!("Tiada wajah dikesan {face_dur}")
+                                },
+                                "done",
+                            );
+                        }
+                    }
+
                     // Stage 3: Active VLM generation (stream running BEFORE awaiting Ollama)
                     let t_vlm = Instant::now();
                     trace_push(
@@ -4610,7 +4877,7 @@ pub async fn execute_plan(
                             let polished = polish_holistic_vlm_reply_with_mode(&reply, is_en, has_text);
                             let pol_dur = format_elapsed_secs(t_pol.elapsed());
                             trace_update_last(pol_title, format!("{pol_desc} {pol_dur}"), "done");
-                            sections.push(polished.clone());
+                            sections.push(format!("{face_match_banner}{polished}"));
                             bus_msg.payload = json!({
                                 "engine": service.cfg.vision_model,
                                 "language": if is_en { "en" } else { "ms-MY" },
@@ -6305,5 +6572,44 @@ mod tests {
             aged_has_text,
             "Aged/yellowed multi-line document page must still classify as Dokumen / Teks (has_text=true)"
         );
+    }
+
+    #[test]
+    fn test_face_id_routing_precedence_and_portrait_dbp_polish() {
+        // 1. Explicit face-ID prompts route to face_biometrics (identify_faces), NOT holistic_image_analysis
+        for prompt in [
+            "who is this",
+            "kenal pasti wajah",
+            "siapa lelaki ini",
+            "padankan wajah",
+            "face recognition",
+            "identify this person",
+            "recognise this person",
+        ] {
+            let plan = plan_deterministic(prompt, true);
+            assert_eq!(plan.steps.len(), 1, "Expected 1 step for '{prompt}'");
+            assert_eq!(
+                plan.steps[0].agent, "face_biometrics",
+                "Expected face_biometrics for '{prompt}', got {:?}",
+                plan.steps[0].agent
+            );
+            assert_eq!(plan.steps[0].action, "identify_faces");
+        }
+
+        // Follow-up button click (no newly attached image) still routes to identify_faces
+        let followup_plan = plan_deterministic("Kenal pasti wajah berdaftar dalam gambar ini.", false);
+        assert_eq!(followup_plan.steps[0].agent, "face_biometrics");
+        assert_eq!(followup_plan.steps[0].action, "identify_faces");
+
+        // 2. Quote-safe portrait DBP normalization (and gargle guardrail)
+        let raw = "Lelaki berjanggut dan kumur tipis serta kumis di depan dinding beton dengan baju berpola kotak di antara pepohonan. Dia berkumur selepas makan. Petikan \"dinding beton dan kumis\" dikekalkan.";
+        let pol = apply_dbp_casual_phrasing_polish(raw);
+        assert!(pol.contains("janggut dan misai"), "Expected janggut dan kumur -> janggut dan misai: {pol}");
+        assert!(pol.contains("serta misai"), "Expected kumis -> misai: {pol}");
+        assert!(pol.contains("dinding konkrit"), "Expected dinding beton -> dinding konkrit: {pol}");
+        assert!(pol.contains("bercorak petak"), "Expected berpola kotak -> bercorak petak: {pol}");
+        assert!(pol.contains("pokok-pokok"), "Expected pepohonan -> pokok-pokok: {pol}");
+        assert!(pol.contains("berkumur selepas makan"), "Standalone 'berkumur' (gargle) must stay intact: {pol}");
+        assert!(pol.contains("\"dinding beton dan kumis\""), "Quoted archival text must stay intact: {pol}");
     }
 }

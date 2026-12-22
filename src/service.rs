@@ -799,6 +799,12 @@ impl ArkibService {
                     "crop_path": if hit.point.crop_path.is_empty() { Value::Null } else { Value::String(hit.point.crop_path.clone()) },
                 }));
             } else {
+                if let Some(best) = hits.first() {
+                    eprintln!(
+                        "[ArkibVision][face_id] Unmatched face (closest candidate: '{}' score={:.4} < threshold={:.2})",
+                        best.point.identity, best.score, threshold
+                    );
+                }
                 out.push(json!({
                     "box": face.box_xywh,
                     "identity": "Unknown",
