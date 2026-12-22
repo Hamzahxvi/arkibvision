@@ -985,7 +985,7 @@ pub fn build_holistic_image_prompt_for_type(
             };
             return (sys, usr, true);
         } else {
-            let sys = "Anda ialah Penganalisis Visual ArkibVision. Huraikan foto ini secara semula jadi dalam 1–2 perenggan ringkas dalam **Bahasa Melayu Malaysia standard (DBP)** sahaja (gunakan 'kabur' bukannya 'buram', 'perang' atau 'cokelat' bukannya 'coklat', 'ke arah kamera' bukannya 'ke arah penonton', 'kusut' bukannya 'berantakan', utamakan 'tiada' bukannya 'tidak ada', dan SIFAR perkataan Indonesia seperti 'unduh', 'informasi', 'kantor', 'karena', 'bisa', 'terkait').\n\
+            let sys = "Anda ialah Penganalisis Visual ArkibVision. Huraikan foto ini secara semula jadi dalam 1–2 perenggan ringkas dalam **Bahasa Melayu Malaysia standard (DBP)** sahaja (gunakan 'kabur' bukannya 'buram', 'perang' atau 'cokelat' bukannya 'coklat', 'ke arah kamera' bukannya 'ke arah penonton', 'kusut' bukannya 'berantakan', utamakan 'tiada' bukannya 'tidak ada', utamakan 'namun' bukannya 'tetapi' yang berulang kecuali dalam binaan 'bukan ... tetapi' / 'tidak ... tetapi', elakkan 'polos', 'menatap', dan 'ekspresi' dalam huraian santai — gunakan 'kosong', 'merenung', dan 'riak wajah', serta SIFAR perkataan Indonesia seperti 'unduh', 'informasi', 'kantor', 'karena', 'bisa', 'terkait').\n\
                 Fokus kepada subjek utama, rupa/aksi, latar tempat, serta pencahayaan atau kualiti gambar.\n\
                 PERATURAN KETAT:\n\
                 1. Huraikan HANYA apa yang benar-benar kelihatan dalam foto—jangan reka butiran.\n\
@@ -1079,7 +1079,10 @@ fn is_non_text_negative_filler_line(line: &str) -> bool {
 }
 
 /// Applies gentle DBP Bahasa Melayu Malaysia phrasing polish outside quoted archival/historical text
-/// (e.g. `buram` → `kabur`, `coklat` → `perang`, `ke arah penonton` → `ke arah kamera`, `berantakan` → `kusut`).
+/// (e.g. `buram` → `kabur`, `coklat` → `perang`, `ke arah penonton` → `ke arah kamera`, `berantakan` → `kusut`,
+/// `putih polos` → `putih kosong`, `menatap dengan ekspresi` → `merenung dengan riak wajah`,
+/// `keadaan waspada` → `keadaan berjaga-jaga`, `dengan perlahan-lahan berubah` → `beransur-ansur berubah`,
+/// `dapat dikenali` → `dapat dikenal pasti`, `dikenali dengan jelas` → `dikenal pasti dengan jelas`).
 fn apply_dbp_casual_phrasing_polish(text: &str) -> String {
     let apply_segment = |seg: &str| -> String {
         seg.replace("berantakan", "kusut")
@@ -1090,6 +1093,18 @@ fn apply_dbp_casual_phrasing_polish(text: &str) -> String {
             .replace("Coklat", "Perang")
             .replace("ke arah penonton", "ke arah kamera")
             .replace("Ke arah penonton", "Ke arah kamera")
+            .replace("putih polos", "putih kosong")
+            .replace("Putih polos", "Putih kosong")
+            .replace("menatap dengan ekspresi", "merenung dengan riak wajah")
+            .replace("Menatap dengan ekspresi", "Merenung dengan riak wajah")
+            .replace("keadaan waspada", "keadaan berjaga-jaga")
+            .replace("Keadaan waspada", "Keadaan berjaga-jaga")
+            .replace("dengan perlahan-lahan berubah", "beransur-ansur berubah")
+            .replace("Dengan perlahan-lahan berubah", "Beransur-ansur berubah")
+            .replace("dapat dikenali", "dapat dikenal pasti")
+            .replace("Dapat dikenali", "Dapat dikenal pasti")
+            .replace("dikenali dengan jelas", "dikenal pasti dengan jelas")
+            .replace("Dikenali dengan jelas", "Dikenal pasti dengan jelas")
             .replace("Tidak ada ", "Tiada ")
             .replace("tidak ada ", "tiada ")
     };
@@ -5273,16 +5288,27 @@ mod tests {
         assert!(!is_en_p);
         assert!(sys_photo_ms.contains("1–2 perenggan ringkas"));
         assert!(sys_photo_ms.contains("kusut"));
+        assert!(sys_photo_ms.contains("namun"));
+        assert!(sys_photo_ms.contains("bukan ... tetapi"));
+        assert!(sys_photo_ms.contains("polos") && sys_photo_ms.contains("menatap") && sys_photo_ms.contains("ekspresi"));
         let stripped_photo = polish_holistic_vlm_reply_with_mode(
-            "Foto ini memaparkan seekor kucing coklat dengan bulu berantakan, sedikit buram, memandang ke arah penonton. Petikan arkib \"buram coklat\" dikekalkan.\nTiada teks yang kelihatan.\nTidak ada tulisan Jawi dalam imej.\nTiada metadata tambahan.",
+            "Foto ini memaparkan seekor kucing coklat dengan bulu berantakan di latar putih polos, sedikit buram, menatap dengan ekspresi tenang dalam keadaan waspada ke arah penonton. Warna latar dengan perlahan-lahan berubah; coraknya dapat dikenali dan dikenali dengan jelas. Kucing ini bukan hitam, tetapi putih, dan dikenali sebagai tokoh kampung. Petikan arkib \"buram coklat putih polos dapat dikenali\" dikekalkan.\nTiada teks yang kelihatan.\nTidak ada tulisan Jawi dalam imej.\nTiada metadata tambahan.",
             false,
             false,
         );
         assert!(stripped_photo.contains("kucing perang"), "Expected DBP 'coklat' -> 'perang': {stripped_photo}");
         assert!(stripped_photo.contains("bulu kusut"), "Expected DBP 'berantakan' -> 'kusut': {stripped_photo}");
+        assert!(stripped_photo.contains("putih kosong"), "Expected DBP 'putih polos' -> 'putih kosong': {stripped_photo}");
         assert!(stripped_photo.contains("sedikit kabur"), "Expected DBP 'buram' -> 'kabur': {stripped_photo}");
+        assert!(stripped_photo.contains("merenung dengan riak wajah"), "Expected DBP 'menatap dengan ekspresi' -> 'merenung dengan riak wajah': {stripped_photo}");
+        assert!(stripped_photo.contains("keadaan berjaga-jaga"), "Expected DBP 'keadaan waspada' -> 'keadaan berjaga-jaga': {stripped_photo}");
         assert!(stripped_photo.contains("ke arah kamera"), "Expected DBP 'ke arah penonton' -> 'ke arah kamera': {stripped_photo}");
-        assert!(stripped_photo.contains("\"buram coklat\""), "Quoted archival text must NOT be altered: {stripped_photo}");
+        assert!(stripped_photo.contains("beransur-ansur berubah"), "Expected DBP 'dengan perlahan-lahan berubah' -> 'beransur-ansur berubah': {stripped_photo}");
+        assert!(stripped_photo.contains("dapat dikenal pasti"), "Expected DBP 'dapat dikenali' -> 'dapat dikenal pasti': {stripped_photo}");
+        assert!(stripped_photo.contains("dikenal pasti dengan jelas"), "Expected DBP 'dikenali dengan jelas' -> 'dikenal pasti dengan jelas': {stripped_photo}");
+        assert!(stripped_photo.contains("dikenali sebagai tokoh"), "Standalone 'dikenali sebagai' must stay intact: {stripped_photo}");
+        assert!(stripped_photo.contains("bukan hitam, tetapi putih"), "'bukan ... tetapi' must stay intact: {stripped_photo}");
+        assert!(stripped_photo.contains("\"buram coklat putih polos dapat dikenali\""), "Quoted archival text must NOT be altered: {stripped_photo}");
         assert!(!stripped_photo.contains("Tiada teks"), "Must strip non-text filler: {stripped_photo}");
         assert!(!stripped_photo.contains("tulisan Jawi"), "Must strip non-text Jawi filler: {stripped_photo}");
         assert!(!stripped_photo.contains("Tiada metadata"), "Must strip non-text metadata filler: {stripped_photo}");

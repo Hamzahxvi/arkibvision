@@ -1240,7 +1240,7 @@ fn normalize_title_word_dbp(word: &str) -> String {
         "berhasil" => Some("berjaya"),
         "buram" => Some("kabur"),
         "berantakan" => Some("kusut"),
-        "coklat" => Some("perang"),
+        "coklat" => Some("cokelat"),
         _ => None,
     };
     let Some(rep) = replacement else {
@@ -2908,6 +2908,10 @@ mod tests {
         assert_eq!(
             sanitize_generated_title("Mendeteksi Konten Informasi"),
             "Mengesan Kandungan Maklumat"
+        );
+        assert_eq!(
+            sanitize_generated_title("Kucing Coklat Buram"),
+            "Kucing Cokelat Kabur"
         );
         // Promptless image with empty assistant reply falls back cleanly to "Analisis Imej"
         let empty_img_msgs = vec![
