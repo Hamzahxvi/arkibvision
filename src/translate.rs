@@ -417,6 +417,79 @@ pub fn apply_false_friends_gate(english_source: &str, malay_text: &str) -> (Stri
         }
     }
 
+    // 7. `committee`: must map to `jawatankuasa`, never `komitmen` (false cognate for commitment)
+    if has_any(&["committee", "committees", "subcommittee"])
+        && !has_any(&["commitment", "commitments", "committed"])
+        && contains_whole_phrase_ci(&current, "komitmen")
+    {
+        let (next, hits) = replace_whole_phrase_ci(&current, "komitmen", "jawatankuasa");
+        if hits > 0 {
+            current = next;
+            fixes.push(format!(
+                "false-friend: komitmen -> jawatankuasa ({hits}x, EN=committee)"
+            ));
+        }
+    }
+
+    (current, fixes)
+}
+
+/// DBP Tatabahasa Calque Gate: replaces English relative-clause calque `di mana` ("where")
+/// with natural Standard BM `tempat` after location nouns (e.g., `Bilik di mana...` -> `Bilik tempat...`)
+/// or `yang` after non-place nouns (e.g., `keadaan di mana...` -> `keadaan yang...`),
+/// while preserving valid interrogatives (`Di manakah...?`, `Di mana...`) and `di mana-mana`.
+pub fn apply_dbp_calque_gate(text: &str) -> (String, Vec<String>) {
+    const PLACE_NOUNS: &[&str] = &[
+        "bilik", "dewan", "bangunan", "kawasan", "negeri", "negara", "bandar", "kampung",
+        "rumah", "pejabat", "arkib", "muzium", "istana", "sekolah", "mahkamah", "masjid",
+        "lokasi", "tapak", "pusat", "jabatan", "ruang", "gudang", "perpustakaan", "stesen",
+        "pelabuhan", "hospital", "klinik", "universiti", "kolej", "institut", "balai",
+        "kamar", "laman", "taman", "pulau", "daerah", "wilayah", "pekan", "bandaraya",
+    ];
+    const ABSTRACT_NOUNS: &[&str] = &[
+        "keadaan", "situasi", "perkara", "mesyuarat", "dokumen", "surat", "rekod", "proses",
+        "sistem", "tahap", "peringkat", "kes", "perjanjian", "laporan", "majlis", "acara",
+        "program", "projek", "polisi", "dasar", "tempoh", "masa", "zaman", "era",
+    ];
+
+    let mut current = text.to_string();
+    let mut fixes: Vec<String> = Vec::new();
+    let mut tempat_hits = 0usize;
+    let mut yang_hits = 0usize;
+
+    for &noun in PLACE_NOUNS {
+        let needle = format!("{noun} di mana");
+        let repl = format!("{noun} tempat");
+        // Skip if followed by `-mana` (e.g. `di mana-mana`)
+        let lower = current.to_lowercase();
+        if lower.contains(&format!("{needle}-mana")) {
+            continue;
+        }
+        let (next, hits) = replace_whole_phrase_ci(&current, &needle, &repl);
+        if hits > 0 {
+            current = next;
+            tempat_hits += hits;
+        }
+    }
+    for &noun in ABSTRACT_NOUNS {
+        let needle = format!("{noun} di mana");
+        let repl = format!("{noun} yang");
+        let lower = current.to_lowercase();
+        if lower.contains(&format!("{needle}-mana")) {
+            continue;
+        }
+        let (next, hits) = replace_whole_phrase_ci(&current, &needle, &repl);
+        if hits > 0 {
+            current = next;
+            yang_hits += hits;
+        }
+    }
+    if tempat_hits > 0 {
+        fixes.push(format!("calque: di mana -> tempat ({tempat_hits}x)"));
+    }
+    if yang_hits > 0 {
+        fixes.push(format!("calque: di mana -> yang ({yang_hits}x)"));
+    }
     (current, fixes)
 }
 
@@ -444,6 +517,9 @@ pub fn apply_dbp_lexical_gate(text: &str) -> (String, Vec<String>, Vec<String>) 
     let (spelled, spell_fixes) = apply_spelling_itas_gate(&current);
     current = spelled;
     auto_fixes.extend(spell_fixes);
+    let (calqued, calque_fixes) = apply_dbp_calque_gate(&current);
+    current = calqued;
+    auto_fixes.extend(calque_fixes);
     let mut context_flags: Vec<String> = Vec::new();
     for &marker in ID_CONTEXT_MARKERS {
         if CLASSICAL_ARCHIVAL_EXEMPTIONS
@@ -889,5 +965,39 @@ mod tests {
         assert!(clean_mixed.contains("pejabat"), "Modern ID 'kantor' must be rewritten: {clean_mixed}");
         assert!(clean_mixed.contains("kualiti"), "Modern ID 'kualitas' must be rewritten: {clean_mixed}");
         assert!(!mixed_fixes.is_empty());
+    }
+
+    #[test]
+    fn test_dbp_calque_di_mana_and_committee_jawatankuasa_gate() {
+        // 1. Relative-clause calque `Bilik di mana...` -> `Bilik tempat...`
+        let (fixed_place, place_fixes, _) =
+            apply_dbp_lexical_gate("Bilik di mana mesyuarat jawatankuasa diadakan telah dibaik pulih.");
+        assert_eq!(
+            fixed_place,
+            "Bilik tempat mesyuarat jawatankuasa diadakan telah dibaik pulih."
+        );
+        assert!(
+            place_fixes.iter().any(|f| f.contains("di mana -> tempat")),
+            "Expected calque fix log, got: {place_fixes:?}"
+        );
+
+        // 2. Valid interrogative & `di mana-mana` must be preserved
+        let (q_clean, q_fixes, _) =
+            apply_dbp_lexical_gate("Di manakah pejabat arkib? Rekod itu tidak ditemui di mana-mana.");
+        assert_eq!(q_clean, "Di manakah pejabat arkib? Rekod itu tidak ditemui di mana-mana.");
+        assert!(q_fixes.is_empty());
+
+        // 3. `committee` locks to `jawatankuasa` in glossary and fixes `komitmen` false friend
+        let locks = extract_glossary_locks("The committee approved the archival policy.");
+        assert!(
+            locks.iter().any(|(k, v)| k == "committee" && v == "jawatankuasa"),
+            "Expected committee -> jawatankuasa glossary lock: {locks:?}"
+        );
+        let (ff, ff_fixes) = apply_false_friends_gate(
+            "The committee reviewed the report.",
+            "Komitmen telah menyemak laporan tersebut.",
+        );
+        assert_eq!(ff, "Jawatankuasa telah menyemak laporan tersebut.");
+        assert_eq!(ff_fixes.len(), 1);
     }
 }

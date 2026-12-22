@@ -119,17 +119,58 @@ fn is_title_word(w: &str) -> bool {
     matches!(chars.next(), Some(c) if c.is_uppercase()) && clean.len() >= 2
 }
 
+/// Strips a leading user instruction prefix before `:` (e.g. `"Ekstrak semua entiti arkib dan tukar tarikh Hijri kepada Masihi:"`)
+/// so prompt words like `"arkib dan"` are never falsely extracted as archival entities.
+pub fn strip_ner_prompt_prefix(input: &str) -> &str {
+    let trimmed = input.trim();
+    if let Some((prefix, rest)) = trimmed.split_once(':') {
+        let rest_t = rest.trim();
+        let pre_low = prefix.to_ascii_lowercase();
+        let is_instruction = !rest_t.is_empty()
+            && prefix.len() <= 240
+            && (pre_low.contains("ekstrak")
+                || pre_low.contains("extract")
+                || pre_low.contains("entiti")
+                || pre_low.contains("entity")
+                || pre_low.contains("ner")
+                || pre_low.contains("analisis")
+                || pre_low.contains("analyze")
+                || pre_low.contains("kenal pasti")
+                || pre_low.contains("identify")
+                || pre_low.contains("senarai")
+                || pre_low.contains("list")
+                || pre_low.contains("tukar")
+                || pre_low.contains("convert")
+                || pre_low.contains("hijri")
+                || pre_low.contains("masihi")
+                || pre_low.contains("berikut")
+                || pre_low.contains("teks ini")
+                || pre_low.contains("petikan ini")
+                || pre_low.contains("dokumen ini")
+                || pre_low.contains("from this")
+                || pre_low.contains("below"));
+        if is_instruction {
+            return rest_t.trim_matches(|c: char| matches!(c, '"' | '\'' | '“' | '”'));
+        }
+    }
+    trimmed
+}
+
 /// Deterministic Malaysian archival NER extractor (`<1ms`, zero LLM overhead).
 pub fn extract_archival_ner(text: &str) -> NerResult {
+    let text = strip_ner_prompt_prefix(text);
     let mut entities: Vec<NerEntity> = Vec::new();
     let mut seen: HashSet<(String, String)> = HashSet::new();
     let tokens: Vec<&str> = text.split_whitespace().collect();
 
-    // 1. PERSON (Malaysian honorifics & titles)
+    // 1. PERSON (Malaysian honorifics, royal & colonial titles)
     const HONORIFICS: &[&str] = &[
         "tunku", "tun", "tan", "dato'", "dato", "datuk", "datin", "encik", "puan", "cik",
-        "haji", "hajah", "sultan", "raja", "dr.", "dr", "prof.", "prof", "yab", "yb", "ybhg.",
-        "tuan", "syed", "sharifah", "wan", "nik", "tengku",
+        "haji", "hajah", "hj.", "hj", "sultan", "raja", "dr.", "dr", "prof.", "prof", "yab",
+        "yb", "ybhg.", "tuan", "syed", "sharifah", "wan", "nik", "tengku",
+        "sir", "lord", "lady", "captain", "capt.", "capt", "colonel", "col.", "col",
+        "general", "gen.", "gen", "major", "maj.", "governor", "gabenor", "residen",
+        "resident", "ustaz", "ustazah", "sheikh", "syeikh", "imam", "penghulu",
     ];
     let mut i = 0;
     while i < tokens.len() {
@@ -182,6 +223,17 @@ pub fn extract_archival_ner(text: &str) -> NerResult {
                     break;
                 }
             }
+            // Trim trailing lowercase connectors (e.g. "arkib dan") so dangling conjunctions never leak into ORG
+            while end > j + 1 {
+                let last_low = tokens[end - 1]
+                    .trim_matches(|c: char| matches!(c, ',' | '.' | ';' | ':'))
+                    .to_lowercase();
+                if matches!(last_low.as_str(), "dan" | "atau" | "yang" | "di" | "ke" | "dari") {
+                    end -= 1;
+                } else {
+                    break;
+                }
+            }
             if end > j + 1 {
                 push_unique(&mut entities, &mut seen, "ORG", &tokens[j..end].join(" "));
                 j = end;
@@ -198,19 +250,27 @@ pub fn extract_archival_ner(text: &str) -> NerResult {
         "Terengganu", "Pahang", "Kedah", "Perlis", "Pulau Pinang", "Melaka", "Negeri Sembilan",
         "Sabah", "Sarawak", "Malaysia", "Nusantara", "Singapura", "Brunei", "Kota Bharu",
         "Shah Alam", "Ipoh", "Alor Setar", "Kuching", "Kota Kinabalu", "Seremban", "Kuantan",
+        "Kuala Kangsar", "Taiping", "Teluk Intan", "Kuala Terengganu", "Kuala Lipis",
+        "Kuala Selangor", "Kuala Pilah", "Klang", "Batu Pahat", "Muar", "Johor Bahru",
+        "George Town", "Butterworth", "Sungai Petani", "Kangar", "Sibu", "Miri", "Sandakan",
+        "Tawau", "Pekan", "Temerloh", "Bentong", "Port Dickson", "Batu Gajah", "Kampar",
+        "Tanjung Malim",
     ];
     for &place in KNOWN_PLACES {
         if low_all.contains(&place.to_lowercase()) {
             push_unique(&mut entities, &mut seen, "LOCATION", place);
         }
     }
-    const LOC_PREFIXES: &[&str] = &["jalan", "kampung", "bukit", "sungai", "bandar", "taman", "pulau", "kota"];
+    const LOC_PREFIXES: &[&str] = &[
+        "jalan", "kampung", "bukit", "sungai", "bandar", "taman", "pulau", "kota",
+        "istana", "kuala", "teluk", "tanjung", "masjid", "pekan", "daerah", "fort", "port",
+    ];
     let mut k = 0;
     while k < tokens.len() {
         let clean = tokens[k].trim_matches(|c: char| !c.is_alphabetic());
         if LOC_PREFIXES.contains(&clean.to_lowercase().as_str()) && k + 1 < tokens.len() {
             let mut end = k + 1;
-            while end < tokens.len() && end - k <= 3 && is_title_word(tokens[end]) {
+            while end < tokens.len() && end - k <= 4 && is_title_word(tokens[end]) {
                 end += 1;
             }
             if end > k + 1 {
@@ -609,5 +669,32 @@ mod tests {
         assert_eq!(res.checked_count, 1);
         assert_eq!(res.marks[0].state, "unchecked");
         assert_eq!(res.marks[1].state, "checked");
+    }
+
+    #[test]
+    fn test_ner_prompt_stripping_colonial_titles_locations_and_hijri() {
+        let prompt = "Ekstrak semua entiti arkib dan tukar tarikh Hijri kepada Masihi: Pada 15 Syawal 1314 H, Sir Frank Swettenham telah menghadap di Istana Iskandariah, Kuala Kangsar, Perak.";
+        let stripped = strip_ner_prompt_prefix(prompt);
+        assert!(stripped.starts_with("Pada 15 Syawal 1314 H"));
+
+        let ner = extract_archival_ner(prompt);
+        let has = |lbl: &str, sub: &str| {
+            ner.entities
+                .iter()
+                .any(|e| e.label == lbl && e.text.to_lowercase().contains(&sub.to_lowercase()))
+        };
+        assert!(
+            !has("ORG", "arkib dan"),
+            "Prompt prefix 'arkib dan' must NEVER be extracted as ORG: {:?}",
+            ner.entities
+        );
+        assert!(has("PERSON", "Sir Frank Swettenham"), "Missing Sir Frank Swettenham: {:?}", ner.entities);
+        assert!(has("LOCATION", "Istana Iskandariah"), "Missing Istana Iskandariah: {:?}", ner.entities);
+        assert!(has("LOCATION", "Kuala Kangsar"), "Missing Kuala Kangsar: {:?}", ner.entities);
+        assert!(has("DATE_HIJRI", "15 Syawal 1314"), "Missing DATE_HIJRI: {:?}", ner.entities);
+
+        let hijri = crate::jawi::extract_hijri_colophon_dates(stripped);
+        assert!(!hijri.is_empty(), "Expected Hijri-to-Masihi conversion for 15 Syawal 1314 H");
+        assert_eq!(hijri[0]["hijri_date"], "15 Syawal 1314H");
     }
 }

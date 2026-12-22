@@ -449,7 +449,7 @@ pub fn normalize_jawi_key(s: &str) -> String {
             'ی' | 'ے' => out.push('ي'),
             'گ' | 'ڬ' | 'ݣ' => out.push('ݢ'),
             'ڨ' | 'ڦ' => out.push('ڤ'),
-            'ھ' | 'ۀ' => out.push('ه'),
+            'ھ' | 'ۀ' | 'ە' => out.push('ه'),
             'أ' | 'إ' | 'آ' | 'ٱ' => out.push('ا'),
             other => out.push(other),
         }
@@ -711,7 +711,7 @@ fn transliterate_jawi_chars(word: &str) -> String {
             'ث' | 'س' | 'ص' => out.push('s'),
             'ج' => out.push('j'),
             'چ' => out.push('c'),
-            'ح' | 'ه' | 'ھ' => out.push('h'),
+            'ح' | 'ه' | 'ھ' | 'ە' => out.push('h'),
             'خ' => out.push_str("kh"),
             'د' | 'ض' => out.push('d'),
             'ذ' | 'ز' | 'ظ' => out.push('z'),
@@ -1213,7 +1213,7 @@ pub fn extract_hijri_colophon_dates(text: &str) -> Vec<Value> {
 
     let full_re = FULL_DATE_RE.get_or_init(|| {
         Regex::new(
-            r"(?i)\b(\d{1,2})\s+(محرم|صفر|ربيع\s*(?:الاول|الأول|الاخير|الأخير|الاخر|الآخر|الثاني)|جماد(?:ي|يل)\s*(?:الاول|الأول|الاخير|الأخير|الاخر|الآخر)|رجب|شعبان|رمضان|شوال|ذوالقعد[هة]|ذوالحج[هة]|Muhar+am|Safar|Rabiul\s*awal|Rabiul\s*akhir|Jamadil\s*awal|Jamadil\s*akhir|Rejab|Rajab|Sya+ban|Ramad[ha]+n|Syawal|Zulkaedah|Zulhij+ah)\s+(\d{3,4})(?:\s*(?:H|Hijrah|AH|هـ?|هجره|هجرة))?\b",
+            r"(?i)\b(\d{1,2})\s+(محرم|صفر|ربيع\s*(?:الاول|الأول|الاخير|الأخير|الاخر|الآخر|الثاني)|جماد(?:ي|يل)\s*(?:الاول|الأول|الاخير|الأخير|الاخر|الآخر)|رجب|شعبان|رمضان|شوال|ذوالقعد[هة]|ذوالحج[هة]|Muhar+am|Safar|Rabiul\s*awal|Rabiul\s*akhir|Jamadil\s*awal|Jamadil\s*akhir|Rejab|Rajab|Sya+ban|Ramad[ha]+n|Syawal|Zulkaedah|Zulhij+ah)\s+(\d{3,4})(?:\s*(?:H|Hijrah|Hijri|AH|هـ?|هجره|هجرة))?\b",
         )
         .expect("hijri full date regex")
     });
@@ -1640,8 +1640,10 @@ fn decode_line_with_stats(line: &str) -> LineDecodeStats {
 
             // 4. Safe dot-only (same rasm skeleton) FST dist-1 lookup + direct 3-dot Jawi swap
             // (`ڤ` <-> `ڠ` <-> `چ` <-> `ڽ` on tokens >= 5 chars, e.g. مڤکوق -> مڠکوق / mangkuk).
-            // NEVER mutates unrelated consonants (e.g. ر<->د 'ramai' -> 'damai' or ج<->ل 'tajam' -> 'talam')!
-            if let Some((j_word, r_word)) = lex.fuzzy_lookup_dist1(&norm_key)
+            // Guard: NEVER dot-repair isolated short tokens (<= 3 chars, e.g. OCR noise `چاث` -> `چان`/`Cana`)
+            // and NEVER mutate unrelated consonants (e.g. ر<->د 'ramai' -> 'damai' or ج<->ل 'tajam' -> 'talam')!
+            if norm_key.chars().count() >= 4
+                && let Some((j_word, r_word)) = lex.fuzzy_lookup_dist1(&norm_key)
                 && jawi_rasm_skeleton(&norm_key) == jawi_rasm_skeleton(j_word)
             {
                 matched_jawi_tokens += 1;
@@ -1679,9 +1681,11 @@ fn decode_line_with_stats(line: &str) -> LineDecodeStats {
             }
 
             // 4.5. Single-candidate dotless rasm skeleton recovery (e.g., قيعكن -> ڤيڠݢن / pinggan)
-            // Guard: short words (< 7 chars) allow at most 1 dot-change; longer words allow at most 2.
+            // Guard: only tokens >= 4 chars; short words (< 7 chars) allow at most 1 dot-change; longer allow at most 2.
             let skel = jawi_rasm_skeleton(&norm_key);
-            if let Some(cands) = jawi_rasm_index().get(&skel) {
+            if norm_key.chars().count() >= 4
+                && let Some(cands) = jawi_rasm_index().get(&skel)
+            {
                 let key_chars: Vec<char> = norm_key.chars().collect();
                 let target_len = key_chars.len();
                 let max_dot_diff = if target_len < 7 { 1 } else { 2 };
@@ -1792,6 +1796,40 @@ fn decode_line_with_stats(line: &str) -> LineDecodeStats {
                 }
             }
 
+            // 4.8. Zero-Hallucination Compound-Word Space Splitter (Kraken HTR missed-space recovery):
+            // Only runs when a token >= 6 chars fails Steps 0-4 and would otherwise become
+            // `[Unknown word - needs human]`. Probes all split points `i` where both `left` (>= 2 chars)
+            // and `right` (>= 2 chars) have an exact match in the runtime overlay or 45,212-entry base FST.
+            // Accepts ONLY if strictly 1 valid `(left, right)` partition exists (0 or >= 2 -> refuse).
+            let norm_chars: Vec<char> = norm_key.chars().collect();
+            if norm_chars.len() >= 6 {
+                let exact_part = |part: &str| -> Option<(String, String)> {
+                    if let Some(r_ov) = lookup_jawi_runtime_overlay(part) {
+                        return Some((part.to_string(), r_ov));
+                    }
+                    lookup_jawi_exact(part, lex)
+                        .map(|(jw, rw)| (jw.to_string(), rw.to_string()))
+                };
+                let mut valid_splits: Vec<(String, String, String, String)> = Vec::new();
+                for split_i in 2..=(norm_chars.len() - 2) {
+                    let left: String = norm_chars[..split_i].iter().collect();
+                    let right: String = norm_chars[split_i..].iter().collect();
+                    if let (Some((lj, lr)), Some((rj, rr))) = (exact_part(&left), exact_part(&right)) {
+                        valid_splits.push((lj, lr, rj, rr));
+                        if valid_splits.len() > 1 {
+                            break;
+                        }
+                    }
+                }
+                if valid_splits.len() == 1 {
+                    let (lj, lr, rj, rr) = &valid_splits[0];
+                    matched_jawi_tokens += 1;
+                    jawi_out.push(format!("{prefix}{lj} {rj}{suffix}"));
+                    rumi_out.push(format!("{rumi_prefix}{lr} {rr}{rumi_suffix}"));
+                    continue;
+                }
+            }
+
             // 5. Strict DBP Lexicon Gate: NEVER run fuzzy `normalize_word_str` on unmatched Jawi tokens
             // (which previously hallucinated unrelated words like ككاءلان -> "jalan" or اولاماء -> "alam").
             // Flag honestly for human review instead.
@@ -1873,8 +1911,40 @@ pub fn strip_arabic_harakat(s: &str) -> String {
         .collect()
 }
 
+/// Strip leading Rumi/English instruction prefixes before `:` (e.g., `"Tukarkan teks Jawi ini ke Rumi:"`)
+/// when decoding text-only Jawi requests so prompt instructions are never echoed into `Transkripsi Asal`
+/// or flagged as unknown words.
+pub fn strip_jawi_prompt_prefix(input: &str) -> String {
+    let trimmed = input.trim();
+    let is_jawi = |c: char| ('\u{0600}'..='\u{06FF}').contains(&c) || ('\u{0750}'..='\u{077F}').contains(&c);
+    let Some(first_jawi_idx) = trimmed.char_indices().find(|&(_, c)| is_jawi(c)).map(|(i, _)| i) else {
+        return trimmed.to_string();
+    };
+    let before_jawi = &trimmed[..first_jawi_idx];
+    // 1. If there is a colon `:` (or fullwidth `：`) in the pure-Rumi prefix before the first Jawi char,
+    //    strip everything up to and including the last such colon.
+    if let Some(colon_pos) = before_jawi.rfind([':', '：']) {
+        let after = trimmed[colon_pos + 1..].trim();
+        let after_clean = after.trim_matches(|c: char| matches!(c, '"' | '\'' | '“' | '”'));
+        if !after_clean.is_empty() {
+            return after_clean.to_string();
+        }
+    }
+    // 2. Otherwise, if the leading line(s) before the first Jawi line are pure Rumi instruction lines,
+    //    drop those leading non-Jawi lines.
+    let lines: Vec<&str> = trimmed.lines().collect();
+    if lines.len() > 1 {
+        let first_jawi_line = lines.iter().position(|l| l.chars().any(is_jawi)).unwrap_or(0);
+        if first_jawi_line > 0 {
+            return lines[first_jawi_line..].join("\n").trim().to_string();
+        }
+    }
+    trimmed.to_string()
+}
+
 /// Port of `decode_jawi_text` (`src/utils/jawi_decoder.py:403`).
 pub fn decode_jawi_text(text: String) -> Result<Value, String> {
+    let text = strip_jawi_prompt_prefix(&text);
     let text = strip_arabic_harakat(&text);
     let mut jawi_lines: Vec<String> = Vec::new();
     let mut rumi_lines: Vec<String> = Vec::new();
@@ -2046,7 +2116,7 @@ pub fn normalize_jawi_unicode_display(s: &str) -> (String, Vec<String>) {
                     ga_norm = true;
                     out.push('ݢ');
                 }
-                'ھ' | 'ۀ' => out.push('ه'),
+                'ھ' | 'ۀ' | 'ە' => out.push('ه'),
                 other => out.push(other),
             }
         }
@@ -2680,5 +2750,135 @@ mod tests {
             rumi.contains("Korea"),
             "Expected capitalized proper noun 'Korea' from DBP lexicon, got: {rumi}"
         );
+    }
+
+    #[test]
+    fn test_missed_space_compound_split_unambiguous() {
+        // 1. Unambiguous concatenated pair of known FST words ("توليسن" + "جاوي" -> "tulisan jawi")
+        let stats = decode_line_with_stats("توليسنجاوي");
+        assert_eq!(
+            stats.rumi.to_ascii_lowercase(),
+            "tulisan jawi",
+            "Expected unambiguous missed-space split to decode to 'tulisan jawi', got: {}",
+            stats.rumi
+        );
+        assert_eq!(stats.matched_jawi_tokens, 1);
+        assert!(
+            stats.unknown_words.is_empty(),
+            "Must not flag recovered compound as unknown: {:?}",
+            stats.unknown_words
+        );
+
+        let stats2 = decode_line_with_stats("بهاسملايو");
+        assert_eq!(
+            stats2.rumi.to_ascii_lowercase(),
+            "bahasa melayu",
+            "Expected 'بهاسملايو' -> 'bahasa melayu', got: {}",
+            stats2.rumi
+        );
+
+        // 2. Unrecognized gibberish token (>= 6 chars) must still be flagged honestly (0 valid partitions)
+        let unk = decode_line_with_stats("کبکبکبکب");
+        assert!(
+            unk.rumi.contains("[Unknown word - needs human]"),
+            "Unknown gibberish must stay flagged: {}",
+            unk.rumi
+        );
+        assert_eq!(unk.unknown_words.len(), 1);
+
+        // 3. Ambiguous multi-partition token (>= 2 valid exact FST splits) must refuse to split
+        let lex = jawi_fst();
+        let ambig_candidates = ["دالمدان", "ماکندان", "ساتودوا", "کيتادان", "اورڠدان", "ادادان", "بارودان", "کالودان"];
+        for cand in ambig_candidates {
+            let norm = normalize_jawi_key(cand);
+            if lookup_jawi_exact(&norm, lex).is_some() {
+                continue;
+            }
+            let cs: Vec<char> = norm.chars().collect();
+            let mut count = 0usize;
+            for i in 2..=(cs.len() - 2) {
+                let l: String = cs[..i].iter().collect();
+                let r: String = cs[i..].iter().collect();
+                if lookup_jawi_exact(&l, lex).is_some() && lookup_jawi_exact(&r, lex).is_some() {
+                    count += 1;
+                }
+            }
+            if count >= 2 {
+                let amb = decode_line_with_stats(cand);
+                assert!(
+                    amb.rumi.contains("[Unknown word - needs human]"),
+                    "Ambiguous token '{cand}' ({count} valid splits) must refuse to split, got: {}",
+                    amb.rumi
+                );
+                break;
+            }
+        }
+    }
+
+    #[test]
+    fn test_anjing_kawan_baik_manusia_and_short_token_guard() {
+        let out = decode_jawi_text("انجيڠ اداله كاون باءيق مأنسيا".to_string()).unwrap();
+        let rumi = out["standard_malay_rumi_text"].as_str().unwrap_or("");
+        assert_eq!(
+            rumi.to_ascii_lowercase(),
+            "anjing adalah kawan baik manusia",
+            "Expected 'Anjing adalah kawan baik manusia', got: {rumi}"
+        );
+        assert!(
+            !rumi.to_ascii_lowercase().contains("menasi"),
+            "Must never decode مأنسيا as menasi: {rumi}"
+        );
+
+        // Also verify مانسيا maps to manusia
+        let out2 = decode_jawi_text("مانسيا".to_string()).unwrap();
+        assert_eq!(
+            out2["standard_malay_rumi_text"].as_str().unwrap_or("").to_ascii_lowercase(),
+            "manusia"
+        );
+
+        // Short-token dot-repair guard: isolated <= 3 char OCR noise (e.g. چاث) must NOT mutate into چان/Cana
+        let noise = decode_line_with_stats("چاث");
+        assert!(
+            noise.rumi.contains("[Unknown word - needs human]"),
+            "Short OCR noise token چاث must stay [Unknown word - needs human], got: {}",
+            noise.rumi
+        );
+        assert!(
+            !noise.rumi.to_ascii_lowercase().contains("cana"),
+            "Short OCR noise token چاث must never mutate into Cana: {}",
+            noise.rumi
+        );
+    }
+
+    #[test]
+    fn test_jawi_prompt_stripping_ae_norm_and_dbp_lexicon_fixes() {
+        // Fix 3: Strip leading Rumi prompt prefix before `:`
+        let stripped = strip_jawi_prompt_prefix(
+            "Tukarkan teks Jawi ini ke Rumi dan berikan jadual: سجارە نݢارا مليسيا",
+        );
+        assert_eq!(stripped, "سجارە نݢارا مليسيا");
+
+        let decoded_prompt = decode_jawi_text(
+            "Tukarkan teks Jawi ini ke Rumi: سجارە تندس ونيتا مڠمبيل لڠکه دراستيک دوکومينتاسي کتا٢ ڤرليمينمليسيا"
+                .to_string(),
+        )
+        .unwrap();
+        let rumi = decoded_prompt["standard_malay_rumi_text"]
+            .as_str()
+            .unwrap_or("")
+            .to_ascii_lowercase();
+
+        // Fix 4: U+06D5 normalization + exact DBP mappings + Step 4.8 compound split
+        assert_eq!(normalize_jawi_key("سجارە"), "سجاره");
+        assert!(!rumi.contains("tukarkan"), "Prompt prefix must be stripped: {rumi}");
+        assert!(rumi.contains("sejarah"), "Expected sejarah: {rumi}");
+        assert!(rumi.contains("tandas") && !rumi.contains("tandes"), "Expected tandas (not tandes): {rumi}");
+        assert!(rumi.contains("wanita") && !rumi.contains("unta"), "Expected wanita (not unta): {rumi}");
+        assert!(rumi.contains("mengambil") && !rumi.contains("mengmobil"), "Expected mengambil: {rumi}");
+        assert!(rumi.contains("langkah"), "Expected langkah: {rumi}");
+        assert!(rumi.contains("drastik"), "Expected drastik: {rumi}");
+        assert!(rumi.contains("dokumentasi"), "Expected dokumentasi: {rumi}");
+        assert!(rumi.contains("kata-kata"), "Expected kata-kata: {rumi}");
+        assert!(rumi.contains("parlimen malaysia"), "Expected Step 4.8 split parlimen malaysia: {rumi}");
     }
 }

@@ -41,7 +41,7 @@ endpoints:
           prompt: 0
           completion: 0
           context: 8192
-      titleConvo: false
+      titleConvo: true
       titleModel: "qwen3-vl:4b-instruct-16k"
       titleMethod: "completion"
       titlePrompt: "Reply with ONLY a 2-5 word title in the user's language (use person/place/document name if present):\n{convo}"
@@ -59,7 +59,9 @@ endpoints:
           - "arkib-face-biometrics"
           - "arkib-media-forensics"
         fetch: false
-      titleConvo: false
+      titleConvo: true
+      titleModel: "arkib-orchestrator"
+      titleMethod: "completion"
       modelDisplayLabel: "ArkibVision Direct"
 
 modelSpecs:

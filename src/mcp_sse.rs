@@ -469,6 +469,11 @@ pub(crate) async fn dispatch_tool(
             let image_path = arg_str(&args, "image_path");
             Ok(service.tool_analyze_image(&image_path).await)
         }
+        "arkib_describe_scene" => {
+            let image_path = arg_str(&args, "image_path");
+            let prompt = arg_str(&args, "prompt");
+            Ok(service.tool_describe_scene(&image_path, &prompt).await)
+        }
         "arkib_detect_authenticity" => {
             let file_path = arg_str(&args, "file_path");
             Ok(service.tool_detect_authenticity(&file_path).await)
@@ -507,7 +512,7 @@ pub(crate) async fn dispatch_tool(
                     Ok(svc
                         .tool_search_documents(&arg_str(&args, "query"), &arg_str(&args, "script")))
                 }
-                "arkib_identify_faces" => Ok(svc.tool_identify_faces(
+                "arkib_identify_faces" | "arkib_recognize_face" => Ok(svc.tool_identify_faces(
                     &arg_str(&args, "image_path"),
                     arg_f32(&args, "threshold", 0.0),
                     arg_bool(&args, "save_new_image", true),

@@ -218,6 +218,10 @@ pub fn direct_chat_router(service: Arc<ArkibService>) -> Router {
             get(custody_audit_list_handler).options(cors_preflight_handler),
         )
         .route(
+            "/v1/browser-agent/run",
+            post(browser_agent_run_handler).options(cors_preflight_handler),
+        )
+        .route(
             "/v1/chat/completions",
             post(chat_completions_handler).options(cors_preflight_handler),
         )
@@ -226,6 +230,20 @@ pub fn direct_chat_router(service: Arc<ArkibService>) -> Router {
 
 async fn cors_preflight_handler() -> Response {
     StatusCode::NO_CONTENT.into_response()
+}
+
+async fn browser_agent_run_handler(
+    Json(req): Json<crate::browser_agent::BrowserAgentRequest>,
+) -> Response {
+    let result = crate::browser_agent::run_browser_agent(req).await;
+    let code = if result.status == "blocked" {
+        StatusCode::FORBIDDEN
+    } else if result.status == "error" {
+        StatusCode::BAD_GATEWAY
+    } else {
+        StatusCode::OK
+    };
+    (code, Json(result)).into_response()
 }
 
 #[derive(serde::Deserialize, Default)]
@@ -534,10 +552,125 @@ fn unix_now() -> u64 {
         .unwrap_or(0)
 }
 
-/// Extract latest user text and optional attached image (decoded from data URI to temp file).
-fn extract_latest_user_input(messages: &[Value]) -> (String, Option<String>) {
+/// Extract PDF text from raw bytes using `lopdf` (with temp-file fallback via `archives::extract_text_from_file`).
+pub fn extract_pdf_text_from_bytes(pdf_bytes: &[u8]) -> Option<String> {
+    if let Ok(doc) = lopdf::Document::load_mem(pdf_bytes) {
+        let mut page_nums: Vec<u32> = doc.get_pages().keys().copied().collect();
+        page_nums.sort_unstable();
+        let mut pages_text = Vec::new();
+        for pno in page_nums {
+            if let Ok(txt) = doc.extract_text(&[pno]) {
+                let trimmed = txt.trim();
+                if !trimmed.is_empty() {
+                    pages_text.push(trimmed.to_string());
+                }
+            }
+        }
+        if !pages_text.is_empty() {
+            return Some(pages_text.join("\n\n"));
+        }
+    }
+    let dir = PathBuf::from("data").join("temp_chat_uploads");
+    let _ = std::fs::create_dir_all(&dir);
+    let tmp_path = dir.join(format!("direct_pdf_{}_{}.pdf", unix_now(), pdf_bytes.len()));
+    if std::fs::write(&tmp_path, pdf_bytes).is_ok() {
+        let res = crate::archives::extract_text_from_file(&tmp_path).ok();
+        let _ = std::fs::remove_file(&tmp_path);
+        return res.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    }
+    None
+}
+
+fn decode_pdf_data_uri_to_text(uri: &str) -> Option<String> {
+    let trimmed = uri.trim();
+    let b64_part = if let Some((_, rest)) = trimmed.split_once(',') {
+        rest
+    } else {
+        trimmed
+    };
+    let clean_b64: String = b64_part.chars().filter(|c| !c.is_whitespace()).collect();
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(clean_b64.as_bytes())
+        .ok()?;
+    if bytes.starts_with(b"%PDF") || trimmed.contains("application/pdf") {
+        extract_pdf_text_from_bytes(&bytes)
+    } else {
+        String::from_utf8(bytes)
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+    }
+}
+
+fn extract_local_pdf_paths_from_text(text: &str) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    for raw_tok in text.split_whitespace() {
+        let tok = raw_tok.trim_matches(|c: char| {
+            matches!(c, '"' | '\'' | '`' | '(' | ')' | '[' | ']' | ',' | ';' | ':')
+        });
+        if !tok.to_ascii_lowercase().ends_with(".pdf") {
+            continue;
+        }
+        let direct = PathBuf::from(tok);
+        if direct.is_file() {
+            found.push(direct);
+            continue;
+        }
+        for base in [
+            PathBuf::from("data").join("temp_chat_uploads"),
+            PathBuf::from("data").join("raw"),
+            PathBuf::from("data").join("processed").join("documents"),
+        ] {
+            let cand = base.join(tok);
+            if cand.is_file() {
+                found.push(cand);
+                break;
+            }
+        }
+    }
+    found
+}
+
+fn extract_system_attached_docs(messages: &[Value]) -> Vec<String> {
+    let mut docs = Vec::new();
+    for msg in messages {
+        if msg.get("role").and_then(Value::as_str) != Some("system") {
+            continue;
+        }
+        let content_str = match msg.get("content") {
+            Some(Value::String(s)) => s.clone(),
+            Some(Value::Array(parts)) => parts
+                .iter()
+                .filter_map(|p| p.get("text").and_then(Value::as_str))
+                .collect::<Vec<_>>()
+                .join("\n"),
+            _ => continue,
+        };
+        if let Some((_, body)) = content_str.split_once("Attached document(s):") {
+            let b = body.trim();
+            if !b.is_empty() {
+                docs.push(b.to_string());
+            }
+        } else if content_str.contains("# Document")
+            || content_str.contains("<document")
+            || content_str.contains("Filename:")
+        {
+            let b = content_str.trim();
+            if !b.is_empty() {
+                docs.push(b.to_string());
+            }
+        }
+    }
+    docs
+}
+
+/// Extract latest user text, optional attached image, and any attached PDF/document context
+/// (from LibreChat `Attached document(s):` blocks in system/user messages, OpenAI `file`/`document`
+/// base64 PDF parts, or local `.pdf` file paths).
+pub fn extract_latest_user_input(messages: &[Value]) -> (String, Option<String>) {
     let mut user_text = String::new();
     let mut image_path: Option<String> = None;
+    let mut attached_docs: Vec<String> = extract_system_attached_docs(messages);
 
     for msg in messages.iter().rev() {
         if msg.get("role").and_then(Value::as_str) != Some("user") {
@@ -558,12 +691,47 @@ fn extract_latest_user_input(messages: &[Value]) -> (String, Option<String>) {
                                 texts.push(tr.to_string());
                             }
                         }
-                    } else if ptype == "image_url" && image_path.is_none() {
+                    } else if ptype == "image_url" {
                         let url_opt = part
                             .get("image_url")
                             .and_then(|v| v.as_str().or_else(|| v.get("url").and_then(Value::as_str)));
                         if let Some(url) = url_opt {
-                            image_path = decode_data_uri_to_temp_file(url);
+                            if url.trim().starts_with("data:application/pdf") {
+                                if let Some(pdf_txt) = decode_pdf_data_uri_to_text(url) {
+                                    attached_docs.push(pdf_txt);
+                                }
+                            } else if image_path.is_none() {
+                                image_path = decode_data_uri_to_temp_file(url);
+                            }
+                        }
+                    } else if matches!(ptype, "file" | "input_file" | "document") {
+                        let file_obj = part.get("file").or_else(|| part.get("source")).unwrap_or(part);
+                        let filename = file_obj
+                            .get("filename")
+                            .or_else(|| file_obj.get("name"))
+                            .and_then(Value::as_str)
+                            .unwrap_or("attached.pdf");
+                        let data_opt = file_obj
+                            .get("file_data")
+                            .or_else(|| file_obj.get("data"))
+                            .or_else(|| file_obj.get("url"))
+                            .and_then(Value::as_str);
+                        if let Some(data_str) = data_opt {
+                            if let Some(pdf_txt) = decode_pdf_data_uri_to_text(data_str) {
+                                attached_docs.push(format!("Filename: {filename}\n{pdf_txt}"));
+                            }
+                        } else if let Some(fpath) = file_obj.get("file_path").and_then(Value::as_str) {
+                            let p = PathBuf::from(fpath);
+                            if p.is_file()
+                                && let Ok(txt) = crate::archives::extract_text_from_file(&p)
+                                && !txt.trim().is_empty()
+                            {
+                                attached_docs.push(format!("Filename: {filename}\n{}", txt.trim()));
+                            }
+                        } else if let Some(txt) = file_obj.get("text").and_then(Value::as_str)
+                            && !txt.trim().is_empty()
+                        {
+                            attached_docs.push(format!("Filename: {filename}\n{}", txt.trim()));
                         }
                     }
                 }
@@ -574,7 +742,187 @@ fn extract_latest_user_input(messages: &[Value]) -> (String, Option<String>) {
         break;
     }
 
+    // If the user referenced a local .pdf file path on disk and no document body is attached yet, extract it.
+    if !user_text.contains("Attached document(s):") && attached_docs.is_empty() {
+        for pdf_path in extract_local_pdf_paths_from_text(&user_text) {
+            if let Ok(txt) = crate::archives::extract_text_from_file(&pdf_path)
+                && !txt.trim().is_empty()
+            {
+                let fname = pdf_path
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("document.pdf");
+                attached_docs.push(format!("Filename: {fname}\n{}", txt.trim()));
+            }
+        }
+    }
+
+    if !attached_docs.is_empty() && !user_text.contains("Attached document(s):") {
+        let joined = attached_docs.join("\n\n---\n\n");
+        if user_text.is_empty() {
+            user_text = format!("Attached document(s):\n```md\n{joined}\n```");
+        } else {
+            user_text = format!("{user_text}\n\nAttached document(s):\n```md\n{joined}\n```");
+        }
+    }
+
     (user_text, image_path)
+}
+
+/// Detects LibreChat's automatic conversation title-generation requests so they execute on a
+/// fast, clean path without invoking image triage, Jawi/NER routing, or heavy tools.
+pub fn is_title_generation_request(messages: &[Value]) -> bool {
+    let mut combined = String::new();
+    for msg in messages {
+        if let Some(Value::String(s)) = msg.get("content") {
+            combined.push_str(s);
+            combined.push('\n');
+        } else if let Some(Value::Array(parts)) = msg.get("content") {
+            for p in parts {
+                if let Some(t) = p.get("text").and_then(Value::as_str) {
+                    combined.push_str(t);
+                    combined.push('\n');
+                }
+            }
+        }
+    }
+    let low = combined.to_ascii_lowercase();
+    let has_title_cue = low.contains("concise title")
+        || low.contains("5-word-or-less title")
+        || low.contains("2-5 word title")
+        || low.contains("3-6 word title")
+        || low.contains("short title")
+        || low.contains("generate a title")
+        || low.contains("title for this conversation")
+        || low.contains("title for the conversation")
+        || low.contains("summarize this conversation into a title")
+        || low.contains("provide a concise, 5-word")
+        || (low.contains("title") && low.contains("conversation:") && low.contains("title:"));
+    has_title_cue
+}
+
+/// Sanitizes an LLM- or heuristic-generated chat title into a clean 3-6 word plain-text string
+/// with zero quotes, markdown markers, or `Title:` prefixes.
+pub fn sanitize_generated_title(raw: &str) -> String {
+    let first_line = raw
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("");
+    let mut s = first_line.to_string();
+    for prefix in ["Title:", "title:", "Tajuk:", "tajuk:", "Chat Title:", "Topic:"] {
+        if let Some(rest) = s.strip_prefix(prefix) {
+            s = rest.trim().to_string();
+        }
+    }
+    s = s
+        .trim_matches(|c: char| matches!(c, '"' | '\'' | '`' | '*' | '#' | '-' | ':' | ' '))
+        .replace("**", "")
+        .replace("__", "")
+        .replace('`', "");
+    let words: Vec<&str> = s.split_whitespace().take(6).collect();
+    if words.is_empty() {
+        "Perbualan ArkibVision".to_string()
+    } else {
+        words.join(" ")
+    }
+}
+
+/// Deterministic 0ms fallback title extractor when the local Ollama LLM is unavailable.
+pub fn extract_title_fallback_from_messages(messages: &[Value]) -> String {
+    let mut snippet = String::new();
+    for msg in messages.iter().rev() {
+        if let Some(Value::String(s)) = msg.get("content") {
+            // Try to grab the user's message inside LibreChat's "User: ..." or "Conversation: ..." block
+            for line in s.lines() {
+                let t = line.trim();
+                let tl = t.to_ascii_lowercase();
+                if let Some(rest) = t
+                    .strip_prefix("User:")
+                    .or_else(|| t.strip_prefix("user:"))
+                    .or_else(|| t.strip_prefix("Human:"))
+                {
+                    let r = rest.trim();
+                    if !r.is_empty() {
+                        snippet = r.to_string();
+                        break;
+                    }
+                } else if !tl.contains("title")
+                    && !tl.contains("conversation:")
+                    && !tl.starts_with("provide a concise")
+                    && !tl.starts_with("reply with only")
+                    && !tl.starts_with("assistant:")
+                    && t.len() >= 4
+                    && snippet.is_empty()
+                {
+                    snippet = t.to_string();
+                }
+            }
+            if !snippet.is_empty() {
+                break;
+            }
+        }
+    }
+    let clean = snippet
+        .split_once("Attached document(s):")
+        .map(|(head, _)| head.trim())
+        .unwrap_or(snippet.trim());
+    sanitize_generated_title(clean)
+}
+
+async fn generate_conversation_title(service: &Arc<ArkibService>, messages: &[Value]) -> String {
+    let mut convo_text = String::new();
+    for msg in messages {
+        if let Some(Value::String(s)) = msg.get("content") {
+            convo_text.push_str(s.trim());
+            convo_text.push('\n');
+        }
+    }
+    let trimmed_convo: String = convo_text.chars().take(1200).collect();
+    let sys = "Return ONLY a concise 3 to 6 word title for this conversation in the same language as the user (Bahasa Melayu Malaysia or English). Do NOT use quotes, markdown, numbering, or prefixes like Title:.";
+
+    let llm_result = {
+        let _guard = crate::memory::acquire_ollama_guard().await;
+        let body = json!({
+            "model": "qwen2.5:3b",
+            "stream": false,
+            "options": {
+                "temperature": 0.1,
+                "num_predict": 24
+            },
+            "messages": [
+                { "role": "system", "content": sys },
+                { "role": "user", "content": trimmed_convo }
+            ]
+        });
+        match service
+            .http
+            .post(&service.cfg.ollama_url)
+            .timeout(std::time::Duration::from_secs(15))
+            .json(&body)
+            .send()
+            .await
+        {
+            Ok(resp) if resp.status().is_success() => resp
+                .json::<Value>()
+                .await
+                .ok()
+                .and_then(|v| {
+                    v.pointer("/message/content")
+                        .and_then(Value::as_str)
+                        .map(str::to_string)
+                }),
+            _ => None,
+        }
+    };
+
+    if let Some(raw) = llm_result {
+        let cleaned = sanitize_generated_title(&raw);
+        if !cleaned.is_empty() && cleaned != "Perbualan ArkibVision" {
+            return cleaned;
+        }
+    }
+    extract_title_fallback_from_messages(messages)
 }
 
 fn decode_data_uri_to_temp_file(uri: &str) -> Option<String> {
@@ -952,7 +1300,8 @@ async fn run_direct_pipeline_inner(
                     "Decoding via Malaysian DBP Jawi lexicon (zero harakat)",
                     "tool",
                 );
-                decode_multiline_jawi_table(service, user_text, "").await
+                let jawi_payload = crate::jawi::strip_jawi_prompt_prefix(user_text);
+                decode_multiline_jawi_table(service, &jawi_payload, "").await
             } else {
                 "Sila muat naik gambar tulisan Jawi atau taip teks Jawi untuk dibaca.".to_string()
             }
@@ -1175,6 +1524,62 @@ async fn chat_completions_handler(
         .cloned()
         .unwrap_or_default();
 
+    // Fast path for LibreChat auto-title generation (bypasses image triage, Jawi/NER routing, and heavy tools)
+    if is_title_generation_request(&messages) {
+        let title = generate_conversation_title(&service, &messages).await;
+        let id = format!("chatcmpl-arkib-title-{}", unix_now());
+        let created = unix_now();
+        return if stream {
+            let chunk_role = json!({
+                "id": id,
+                "object": "chat.completion.chunk",
+                "created": created,
+                "model": model,
+                "choices": [{ "index": 0, "delta": { "role": "assistant", "content": "" }, "finish_reason": null }]
+            });
+            let chunk_content = json!({
+                "id": id,
+                "object": "chat.completion.chunk",
+                "created": created,
+                "model": model,
+                "choices": [{ "index": 0, "delta": { "content": title }, "finish_reason": null }]
+            });
+            let chunk_done = json!({
+                "id": id,
+                "object": "chat.completion.chunk",
+                "created": created,
+                "model": model,
+                "choices": [{ "index": 0, "delta": {}, "finish_reason": "stop" }]
+            });
+            let events: Vec<Result<Event, Infallible>> = vec![
+                Ok(Event::default().data(chunk_role.to_string())),
+                Ok(Event::default().data(chunk_content.to_string())),
+                Ok(Event::default().data(chunk_done.to_string())),
+                Ok(Event::default().data("[DONE]")),
+            ];
+            Sse::new(tokio_stream::iter(events))
+                .keep_alive(KeepAlive::default())
+                .into_response()
+        } else {
+            (
+                StatusCode::OK,
+                Json(json!({
+                    "id": id,
+                    "object": "chat.completion",
+                    "created": created,
+                    "model": model,
+                    "choices": [{
+                        "index": 0,
+                        "message": { "role": "assistant", "content": title },
+                        "finish_reason": "stop"
+                    }],
+                    "usage": { "prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0 }
+                })),
+            )
+                .into_response()
+        };
+    }
+
     let (user_text, image_path) = extract_latest_user_input(&messages);
     let img_for_audit = image_path.clone();
     let _run_id = crate::orchestrator::trace_start(&model);
@@ -1356,5 +1761,139 @@ mod tests {
         let mut admin_hdrs = HeaderMap::new();
         admin_hdrs.insert("x-arkib-api-key", HeaderValue::from_static("admin-999"));
         assert!(check_route_auth("POST", "/v1/jawi-feedback/verify", &admin_hdrs, Some("secret-123"), Some("admin-999")).is_ok());
+    }
+
+    #[test]
+    fn test_extract_attached_pdf_from_system_and_base64_file_part() {
+        // 1. LibreChat system-injected Attached document(s)
+        let sys_msgs = vec![
+            json!({
+                "role": "system",
+                "content": "You are helpful.\nAttached document(s):\n```md\nIndustrial Training Report by Muhammad Hamzah\nStart Date: 15 July 2024\nEnd Date: 10 January 2025\n```"
+            }),
+            json!({
+                "role": "user",
+                "content": "Ringkaskan dokumen ini, senaraikan semua tarikh, dan terjemahkan ke bahasa Inggeris."
+            }),
+        ];
+        let (txt, img) = extract_latest_user_input(&sys_msgs);
+        assert!(img.is_none());
+        assert!(txt.contains("Attached document(s):"));
+        assert!(txt.contains("Muhammad Hamzah"));
+        assert!(txt.contains("15 July 2024"));
+
+        // 2. OpenAI `file` content part with real PDF bytes built via lopdf
+        use lopdf::dictionary;
+        let mut doc = lopdf::Document::with_version("1.5");
+        let pages_id = doc.new_object_id();
+        let font_id = doc.add_object(lopdf::dictionary! {
+            "Type" => "Font",
+            "Subtype" => "Type1",
+            "BaseFont" => "Helvetica",
+        });
+        let resources_id = doc.add_object(lopdf::dictionary! {
+            "Font" => lopdf::dictionary! { "F1" => font_id },
+        });
+        let content = lopdf::content::Content {
+            operations: vec![
+                lopdf::content::Operation::new("BT", vec![]),
+                lopdf::content::Operation::new("Tf", vec!["F1".into(), 12.into()]),
+                lopdf::content::Operation::new("Td", vec![50.into(), 700.into()]),
+                lopdf::content::Operation::new(
+                    "Tj",
+                    vec![lopdf::Object::string_literal("Industrial Training Report Muhammad Hamzah 2024")],
+                ),
+                lopdf::content::Operation::new("ET", vec![]),
+            ],
+        };
+        let content_id = doc.add_object(lopdf::Stream::new(
+            lopdf::dictionary! {},
+            content.encode().unwrap(),
+        ));
+        let page_id = doc.add_object(lopdf::dictionary! {
+            "Type" => "Page",
+            "Parent" => pages_id,
+            "Contents" => content_id,
+            "Resources" => resources_id,
+            "MediaBox" => vec![0.into(), 0.into(), 595.into(), 842.into()],
+        });
+        doc.objects.insert(
+            pages_id,
+            lopdf::Object::Dictionary(lopdf::dictionary! {
+                "Type" => "Pages",
+                "Kids" => vec![page_id.into()],
+                "Count" => 1,
+            }),
+        );
+        let catalog_id = doc.add_object(lopdf::dictionary! {
+            "Type" => "Catalog",
+            "Pages" => pages_id,
+        });
+        doc.trailer.set("Root", catalog_id);
+        let mut pdf_buf = Vec::new();
+        doc.save_to(&mut pdf_buf).unwrap();
+        let b64_pdf = format!(
+            "data:application/pdf;base64,{}",
+            base64::engine::general_purpose::STANDARD.encode(&pdf_buf)
+        );
+        let file_msgs = vec![json!({
+            "role": "user",
+            "content": [
+                { "type": "text", "text": "Summarize this PDF and list dates." },
+                {
+                    "type": "file",
+                    "file": {
+                        "filename": "Industrial_Training_Report_Muhammad_Hamzah.pdf",
+                        "file_data": b64_pdf
+                    }
+                }
+            ]
+        })];
+        let (txt2, img2) = extract_latest_user_input(&file_msgs);
+        assert!(img2.is_none());
+        assert!(txt2.contains("Attached document(s):"));
+        assert!(
+            txt2.contains("Muhammad Hamzah"),
+            "Expected extracted PDF text in user_text, got: {txt2}"
+        );
+    }
+
+    #[test]
+    fn test_librechat_title_generation_detection_and_sanitization() {
+        let msgs = vec![
+            json!({
+                "role": "system",
+                "content": "Provide a concise, 5-word-or-less title for the conversation, using title case conventions. Only return the title itself."
+            }),
+            json!({
+                "role": "user",
+                "content": "Conversation:\nUser: Ringkaskan laporan latihan industri Muhammad Hamzah dan senaraikan tarikh penting.\nAssistant: Laporan latihan industri tersebut merangkumi tempoh Julai 2024 hingga Januari 2025.\nTitle:"
+            }),
+        ];
+        assert!(is_title_generation_request(&msgs));
+        let fallback = extract_title_fallback_from_messages(&msgs);
+        let word_count = fallback.split_whitespace().count();
+        assert!(
+            (1..=6).contains(&word_count),
+            "Fallback title must be 1-6 words, got '{fallback}' ({word_count} words)"
+        );
+        assert!(!fallback.contains('"') && !fallback.contains('*') && !fallback.contains('#'));
+
+        // Sanitizer strips quotes, markdown, and Title: prefix cleanly
+        assert_eq!(
+            sanitize_generated_title("Title: \"**Laporan Latihan Industri Hamzah**\""),
+            "Laporan Latihan Industri Hamzah"
+        );
+        assert_eq!(
+            sanitize_generated_title("# Jawi Translation of Historical Letter Extra Words Here"),
+            "Jawi Translation of Historical Letter Extra"
+        );
+
+        // Normal user prompt must NOT trigger title fast path
+        let normal_msgs = vec![json!({
+            "role": "user",
+            "content": "Tukarkan teks Jawi ini ke Rumi: سجاره نݢارا"
+        })];
+        assert!(!is_title_generation_request(&normal_msgs));
     }
 }

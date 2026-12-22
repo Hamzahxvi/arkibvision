@@ -179,20 +179,82 @@ async fn call_tool(service: &Arc<ArkibService>, name: &str, args: Value) -> Valu
     }
 }
 
+/// Splits user text into `(prompt_only, Option<attached_doc_body>)` cleanly, stripping fenced
+/// Markdown wrappers from LibreChat's `Attached document(s):` injection.
+pub fn split_prompt_and_attached_doc(user_text: &str) -> (&str, Option<&str>) {
+    let markers = ["Attached document(s):", "# Document:", "<attached_document>"];
+    for marker in markers {
+        if let Some(idx) = user_text.find(marker) {
+            let prompt = user_text[..idx].trim();
+            let raw_body = user_text[idx + marker.len()..].trim();
+            let clean_body = raw_body
+                .trim_start_matches("```md")
+                .trim_start_matches("```markdown")
+                .trim_start_matches("```")
+                .trim_end_matches("```")
+                .trim_end_matches("</attached_document>")
+                .trim();
+            if !clean_body.is_empty() {
+                return (prompt, Some(clean_body));
+            }
+        }
+    }
+    (user_text.trim(), None)
+}
+
 /// Layer 0 — Deterministic Router (~1ms, 0 LLM tokens).
 /// Builds a 1-step or multi-step ordered `ExecutionPlan` directly from user text + attachment state.
 pub fn plan_deterministic(user_text: &str, has_image: bool) -> ExecutionPlan {
     let task_id = format!("task_{}", unix_now());
     // Separate the user's actual instruction from LibreChat's injected `Attached document(s):` body
     // so keywords inside an English PDF/DOCX (like "Jawi" or "Kraken" on a resume) NEVER hijack routing!
-    let (prompt_only, attached_doc_body) = if let Some(idx) = user_text.find("Attached document(s):") {
-        (user_text[..idx].trim(), Some(user_text[idx..].trim()))
-    } else {
-        (user_text.trim(), None)
-    };
+    let (prompt_only, attached_doc_body) = split_prompt_and_attached_doc(user_text);
     let low = prompt_only.to_ascii_lowercase();
     let mut steps: Vec<SkillStep> = Vec::new();
     let mut reasons: Vec<&str> = Vec::new();
+
+    // 0. Attached Document (PDF/DOCX/TXT) with explicit user prompt (summarize, extract dates, QA, multi-step translate):
+    // Route directly to grounded `document_qa` so the real extracted PDF text is injected into the LLM
+    // with a strict grounding rule (and zero unrelated episodic memory contamination).
+    let wants_doc_analysis = low.contains("ringkas")
+        || low.contains("rumus")
+        || low.contains("summar")
+        || low.contains("tarikh")
+        || low.contains("date")
+        || low.contains("senarai")
+        || low.contains("list")
+        || low.contains("extract")
+        || low.contains("ekstrak")
+        || low.contains("terang")
+        || low.contains("jelas")
+        || low.contains("explain")
+        || low.contains("analy")
+        || low.contains("analisis")
+        || low.contains("apa ")
+        || low.contains("what ")
+        || low.contains("who ")
+        || low.contains("siapa");
+    if attached_doc_body.is_some() && !has_image && !prompt_only.is_empty() {
+        let prompt_has_jawi_chars = prompt_only
+            .chars()
+            .any(|c| ('\u{0600}'..='\u{077F}').contains(&c));
+        let pure_translate_only = (low.contains("translate") || low.contains("terjemah"))
+            && !wants_doc_analysis;
+        if !prompt_has_jawi_chars && !pure_translate_only {
+            steps.push(SkillStep {
+                agent: "document_qa".into(),
+                action: "grounded_doc_qa".into(),
+                params: json!({}),
+            });
+            reasons.push("grounded attached-document QA & multi-step analysis");
+            return ExecutionPlan {
+                task_id,
+                router_layer: "layer0_deterministic".into(),
+                steps,
+                reasoning: reasons.join(" → "),
+            };
+        }
+    }
 
     // 1. Restoration / Enhancement / Upscale (always runs FIRST if chained with OCR/Jawi!)
     let wants_enhance = low.contains("enhance")
@@ -1214,6 +1276,38 @@ pub fn split_multicolumn_jawi_crops_rtl(image_path: &str) -> Vec<(String, String
     if body_h < 120 {
         return Vec::new();
     }
+
+    // Guard against slicing short 1-5 line signboards/banners vertically across word spaces:
+    // A genuine multi-column newspaper body always has >= 6 horizontal text-line bands.
+    let row_ink_min = ((w as f32) * 0.015).max(3.0) as u32;
+    let mut body_bands = 0usize;
+    let mut in_body_band = false;
+    let mut band_start_y = body_y0;
+    for py in body_y0..h {
+        let mut r_dark = 0u32;
+        for px in 0..w {
+            if gray.get_pixel(px, py)[0] < dark_thr {
+                r_dark += 1;
+            }
+        }
+        if r_dark >= row_ink_min {
+            if !in_body_band {
+                band_start_y = py;
+                in_body_band = true;
+            }
+        } else if in_body_band {
+            if py.saturating_sub(band_start_y) >= 3 {
+                body_bands += 1;
+            }
+            in_body_band = false;
+        }
+    }
+    if in_body_band && h.saturating_sub(band_start_y) >= 3 {
+        body_bands += 1;
+    }
+    if body_bands < 12 {
+        return Vec::new();
+    }
     let mut col_ink = vec![0u32; w as usize];
     for py in body_y0..h {
         for px in 0..w {
@@ -1412,6 +1506,14 @@ pub fn split_multicolumn_jawi_crops_rtl(image_path: &str) -> Vec<(String, String
     out
 }
 
+/// Strict Dual-Track trigger: only run full-frame Scene & Object analysis alongside
+/// cropped-ROI OCR/HTR when the image is a genuine natural-scene photo (`is_natural_scene`)
+/// with sparse text coverage (`text_ratio < 0.40`, e.g., outdoor park signboard with people/objects).
+/// Pure documents, newspapers, and manuscripts always stay fast single-track OCR/HTR.
+pub fn should_run_dual_track_scene_and_text(is_natural_scene: bool, text_ratio: f64) -> bool {
+    is_natural_scene && text_ratio < 0.40
+}
+
 pub async fn call_jawi_qwen_guarded(image_path: &str, expected_lines: usize) -> Option<String> {
     let _guard = acquire_ollama_guard().await;
     let client = reqwest::Client::builder()
@@ -1607,8 +1709,15 @@ pub fn format_jawi_two_stage(base: &Path, raw_ocr_jawi: &str, dec: &Value) -> St
 /// Lightweight Layer 1 conversational reasoning (`qwen2.5:3b` behind `OLLAMA_TURN_LOCK`)
 /// with RAG-reranked episodic memory + reflection lessons injected cleanly (~250 tokens max).
 async fn call_layer1_reasoning(base: &Path, user_text: &str) -> String {
-    let eps = crate::rag_router::retrieve_relevant_episodes(base, user_text, 2).await;
-    let refs = crate::rag_router::retrieve_relevant_reflections(base, user_text, 2).await;
+    let (_, attached_doc_opt) = split_prompt_and_attached_doc(user_text);
+    // Never contaminate grounded document QA with unrelated historical episodic memory
+    let (eps, refs) = if attached_doc_opt.is_some() {
+        (Vec::new(), Vec::new())
+    } else {
+        let e = crate::rag_router::retrieve_relevant_episodes(base, user_text, 2).await;
+        let r = crate::rag_router::retrieve_relevant_reflections(base, user_text, 2).await;
+        (e, r)
+    };
     let _guard = acquire_ollama_guard().await;
     let mut mem_ctx = String::new();
     if !eps.is_empty() {
@@ -1625,10 +1734,14 @@ async fn call_layer1_reasoning(base: &Path, user_text: &str) -> String {
             .collect();
         mem_ctx.push_str(&format!("\nLearned reflection rules:\n{}\n", lines.join("\n")));
     }
-    let sys = format!(
-        "You are ArkibVision Orchestrator (Standard Bahasa Melayu Malaysia DBP & English only; zero Indonesian words). Reply concisely in 1-4 sentences.{}",
-        mem_ctx
-    );
+    let sys = if attached_doc_opt.is_some() {
+        "You are ArkibVision Document Analyst (Standard Bahasa Melayu Malaysia DBP & English only; zero Indonesian words). Answer STRICTLY and ONLY from the attached document text provided by the user. NEVER invent or bring in outside history or facts not present in the attached document. Complete every part of the user's request.".to_string()
+    } else {
+        format!(
+            "You are ArkibVision Orchestrator (Standard Bahasa Melayu Malaysia DBP & English only; zero Indonesian words). Reply concisely in 1-4 sentences.{}",
+            mem_ctx
+        )
+    };
     let Ok(client) = reqwest::Client::builder()
         .no_proxy()
         .timeout(std::time::Duration::from_secs(60))
@@ -1812,7 +1925,7 @@ pub async fn execute_plan(
                         String::new()
                     }
                 } else {
-                    current_text.clone()
+                    crate::jawi::strip_jawi_prompt_prefix(&current_text)
                 };
 
                 trace_push(
@@ -2040,9 +2153,36 @@ pub async fn execute_plan(
                     "Extracting PERSON, ORG, LOCATION, DATE_MASIHI, DATE_HIJRI & REF_CODE",
                     "tool",
                 );
-                let ner = crate::idp::extract_archival_ner(&current_text);
-                sections.push(crate::idp::format_ner_markdown(&ner));
-                bus_msg.payload = serde_json::to_value(&ner).unwrap_or_else(|_| json!({}));
+                let ner_input = crate::idp::strip_ner_prompt_prefix(&current_text);
+                let ner = crate::idp::extract_archival_ner(ner_input);
+                let mut md = crate::idp::format_ner_markdown(&ner);
+                let has_hijri_entity = ner.entities.iter().any(|e| e.label == "DATE_HIJRI");
+                let low_u = user_text.to_ascii_lowercase();
+                let wants_hijri_conv = low_u.contains("hijri")
+                    || low_u.contains("hijrah")
+                    || low_u.contains("masihi");
+                let hijri_dates = if has_hijri_entity || wants_hijri_conv {
+                    crate::jawi::extract_hijri_colophon_dates(ner_input)
+                } else {
+                    Vec::new()
+                };
+                if !hijri_dates.is_empty() {
+                    md.push_str("\n\n### Penukaran Tarikh Hijri → Masihi\n\n| Tarikh Hijri | Tarikh Masihi (Gregorian) | Ketepatan |\n| :--- | :--- | :--- |\n");
+                    for h in &hijri_dates {
+                        let hd = h.get("hijri_date").and_then(Value::as_str).unwrap_or("-");
+                        let gd = h
+                            .get("gregorian_date_masihi")
+                            .and_then(Value::as_str)
+                            .unwrap_or("-");
+                        let prec = h.get("precision").and_then(Value::as_str).unwrap_or("-");
+                        md.push_str(&format!("| `{hd}` | `{gd}` | `{prec}` |\n"));
+                    }
+                }
+                sections.push(md);
+                bus_msg.payload = json!({
+                    "ner": ner,
+                    "hijri_conversions": hijri_dates,
+                });
             }
             "idp_omr" => {
                 trace_push(
@@ -2107,23 +2247,86 @@ pub async fn execute_plan(
                             ),
                             "done",
                         );
-                        let img_for_prep = current_image.clone();
-                        let (cleaned_1x, cleaned_2x, _) = crate::biometrics::run_heavy_blocking(move || {
-                            preprocess_jawi_image_for_ocr(&img_for_prep)
-                        })
-                        .await
-                        .unwrap_or_else(|_| (current_image.clone(), current_image.clone(), String::new()));
+                        // For sparse scene-text photos (e.g., park signboard with text area < 40%),
+                        // crop to the padded DocLayout-YOLO text-zone union before preprocessing,
+                        // multi-column RTL splitting, and VLM escalation.
+                        let mut effective_ocr_img = current_image.clone();
+                        let mut run_dual_track = false;
+                        if text_ratio < 0.40 {
+                            let cfg_crop = service.cfg.clone();
+                            let crop_src = std::path::PathBuf::from(&current_image);
+                            if let Ok((Some(cropped_union), is_nat_scene)) =
+                                crate::biometrics::run_heavy_blocking(move || {
+                                    let cropped = crate::ocr_pipeline::crop_sparse_doclayout_text_union(
+                                        &cfg_crop,
+                                        &crop_src,
+                                    );
+                                    let is_nat = if cropped.is_some() {
+                                        image::open(&crop_src)
+                                            .map(|im| {
+                                                crate::conservation::classify_image_domain(&im.to_rgb8())
+                                                    .is_natural_scene
+                                            })
+                                            .unwrap_or(false)
+                                    } else {
+                                        false
+                                    };
+                                    (cropped, is_nat)
+                                })
+                                .await
+                            {
+                                trace_push(
+                                    "Scene-text ROI crop",
+                                    format!(
+                                        "Cropped sparse DocLayout-YOLO text-zone union ({:.0}% area) before OCR/VLM",
+                                        text_ratio * 100.0
+                                    ),
+                                    "done",
+                                );
+                                effective_ocr_img = cropped_union;
+                                run_dual_track =
+                                    should_run_dual_track_scene_and_text(is_nat_scene, text_ratio);
+                            }
+                        }
 
-                        let mut handled_jawi = false;
-                        if let Some((mut txt, lc)) = call_kraken_fast(&cleaned_1x).await {
-                            let arabic_chars = txt
-                                .chars()
-                                .filter(|c| ('\u{0600}'..='\u{06FF}').contains(c) || ('\u{0750}'..='\u{077F}').contains(c))
-                                .count();
-                            if arabic_chars >= 8 {
-                                let mut dec = call_tool(service, "arkib_decode_jawi", json!({ "text": txt })).await;
-                                let cov = dec.get("coverage_pct").and_then(Value::as_f64).unwrap_or(0.0);
-                                if cov >= 35.0 {
+                        // Track 1 (Cropped ROI OCR/HTR) + Track 2 (Full-frame Scene/Objects/Faces)
+                        // Executed in PARALLEL via `tokio::join!` when `run_dual_track == true`.
+                        let mut graph_state = crate::agent_graph::AgentGraphState::new("smart_image_triage", 2);
+                        let triage_signals = crate::agent_graph::TriageSignals {
+                            is_doc_dominant,
+                            text_ratio,
+                            is_natural_scene: run_dual_track,
+                            has_sparse_roi_crop: effective_ocr_img != current_image,
+                            laplacian_var: 100.0,
+                            face_count: 0,
+                            jawi_card_matched: false,
+                        };
+                        let next_st = crate::agent_graph::next_triage_state(
+                            crate::agent_graph::TriageState::SparseRoiCrop,
+                            &triage_signals,
+                        );
+                        graph_state.current_node = format!("{next_st:?}");
+
+                        let track1_fut = async {
+                            let img_for_prep = effective_ocr_img.clone();
+                            let (cleaned_1x, cleaned_2x, _) = crate::biometrics::run_heavy_blocking(move || {
+                                preprocess_jawi_image_for_ocr(&img_for_prep)
+                            })
+                            .await
+                            .unwrap_or_else(|_| (effective_ocr_img.clone(), effective_ocr_img.clone(), String::new()));
+
+                            let mut handled_jawi = false;
+                            let mut t1_section = String::new();
+                            let mut t1_payload = json!({});
+
+                            if let Some((mut txt, lc)) = call_kraken_fast(&cleaned_1x).await {
+                                let arabic_chars = txt
+                                    .chars()
+                                    .filter(|c| ('\u{0600}'..='\u{06FF}').contains(c) || ('\u{0750}'..='\u{077F}').contains(c))
+                                    .count();
+                                if arabic_chars >= 8 {
+                                    let mut dec = call_tool(service, "arkib_decode_jawi", json!({ "text": txt })).await;
+                                    let mut cov = dec.get("coverage_pct").and_then(Value::as_f64).unwrap_or(0.0);
                                     if cov < 80.0 && !cleaned_2x.is_empty() {
                                         trace_push(
                                             "Accuracy gate → jawi-ocr-qwen-v2",
@@ -2136,48 +2339,213 @@ pub async fn execute_plan(
                                             if qwen_cov >= cov {
                                                 txt = qwen_txt;
                                                 dec = qwen_dec;
+                                                cov = qwen_cov;
                                             }
                                         }
                                         trace_update_last("Accuracy gate → jawi-ocr-qwen-v2", "VLM escalation complete", "done");
                                     }
-                                    sections.push(format_jawi_two_stage(base, &txt, &dec));
-                                    bus_msg.payload = dec;
-                                    handled_jawi = true;
+                                    if cov >= 35.0 {
+                                        t1_section = format_jawi_two_stage(base, &txt, &dec);
+                                        t1_payload = dec;
+                                        handled_jawi = true;
+                                    }
+                                }
+                            } else if !cleaned_2x.is_empty() {
+                                if let Some(qwen_txt) = call_jawi_qwen_guarded(&cleaned_2x, 0).await {
+                                    let arabic_chars = qwen_txt
+                                        .chars()
+                                        .filter(|c| ('\u{0600}'..='\u{06FF}').contains(c) || ('\u{0750}'..='\u{077F}').contains(c))
+                                        .count();
+                                    if arabic_chars >= 8 {
+                                        let dec = call_tool(service, "arkib_decode_jawi", json!({ "text": qwen_txt })).await;
+                                        t1_section = format_jawi_two_stage(base, &qwen_txt, &dec);
+                                        t1_payload = dec;
+                                        handled_jawi = true;
+                                    }
                                 }
                             }
-                        } else if !cleaned_2x.is_empty() {
-                            // Kraken failed/timed out -> graceful escalation to jawi-ocr-qwen-v2
-                            if let Some(qwen_txt) = call_jawi_qwen_guarded(&cleaned_2x, 0).await {
-                                let arabic_chars = qwen_txt
-                                    .chars()
-                                    .filter(|c| ('\u{0600}'..='\u{06FF}').contains(c) || ('\u{0750}'..='\u{077F}').contains(c))
-                                    .count();
-                                if arabic_chars >= 8 {
-                                    let dec = call_tool(service, "arkib_decode_jawi", json!({ "text": qwen_txt })).await;
-                                    sections.push(format_jawi_two_stage(base, &qwen_txt, &dec));
-                                    bus_msg.payload = dec;
-                                    handled_jawi = true;
-                                }
-                            }
-                        }
 
-                        if !handled_jawi {
-                            // Printed Rumi / English document layout -> route to Document OCR
-                            let ocr_res = call_tool(
+                            if !handled_jawi {
+                                let ocr_res = call_tool(
+                                    service,
+                                    "arkib_ocr_document",
+                                    json!({ "file_path": effective_ocr_img }),
+                                )
+                                .await;
+                                let extracted = ocr_res
+                                    .get("formatted_markdown")
+                                    .or_else(|| ocr_res.get("extracted_text"))
+                                    .or_else(|| ocr_res.get("raw_text"))
+                                    .and_then(Value::as_str)
+                                    .map(str::trim)
+                                    .filter(|s| !s.is_empty());
+                                t1_section = if let Some(txt) = extracted {
+                                    let arabic_cnt = txt
+                                        .chars()
+                                        .filter(|c| ('\u{0600}'..='\u{06FF}').contains(c) || ('\u{0750}'..='\u{077F}').contains(c))
+                                        .count();
+                                    if arabic_cnt >= 6 {
+                                        let dec = call_tool(service, "arkib_decode_jawi", json!({ "text": txt })).await;
+                                        format_jawi_two_stage(base, txt, &dec)
+                                    } else {
+                                        format!("### Teks Diekstrak (OCR)\n\n{txt}")
+                                    }
+                                } else {
+                                    "### Analisis Dokumen (OCR)\n\nTiada teks yang jelas dapat diekstrak daripada imej ini. Sila cuba muat naik imej yang lebih jelas atau potong bahagian teks sahaja.".to_string()
+                                };
+                                t1_payload = ocr_res;
+                            }
+                            (t1_section, t1_payload)
+                        };
+
+                        let track2_fut = async {
+                            if !run_dual_track {
+                                return None;
+                            }
+                            trace_push(
+                                "dual_track_scene_analysis",
+                                "Parallel fan-out: Track 2 (YOLOv8n + YuNet + Scene Description) running concurrently with Track 1",
+                                "tool",
+                            );
+                            let cfg_yolo = service.cfg.clone();
+                            let full_img_path = std::path::PathBuf::from(&current_image);
+                            let yolo_fut = crate::biometrics::run_heavy_blocking(move || {
+                                let Ok(orig) = image::open(&full_img_path) else {
+                                    return Vec::new();
+                                };
+                                let Ok(objs) =
+                                    crate::ocr_pipeline::detect_objects_yolov8n(&cfg_yolo, &orig)
+                                else {
+                                    return Vec::new();
+                                };
+                                let mut counts: std::collections::BTreeMap<String, usize> =
+                                    std::collections::BTreeMap::new();
+                                for o in objs {
+                                    if o.confidence >= 0.35 {
+                                        *counts.entry(o.label).or_insert(0) += 1;
+                                    }
+                                }
+                                counts
+                                    .into_iter()
+                                    .map(|(k, c)| if c > 1 { format!("{k} (×{c})") } else { k })
+                                    .collect()
+                            });
+                            let face_fut = call_tool(
                                 service,
-                                "arkib_ocr_document",
+                                "arkib_recognize_face",
                                 json!({ "image_path": current_image }),
+                            );
+                            let (yolo_res, face_res) = tokio::join!(yolo_fut, face_fut);
+                            let detected_objs: Vec<String> = yolo_res.unwrap_or_default();
+                            let face_cnt = face_res
+                                .get("faces_detected")
+                                .and_then(Value::as_u64)
+                                .or_else(|| {
+                                    face_res
+                                        .get("faces")
+                                        .and_then(Value::as_array)
+                                        .map(|a| a.len() as u64)
+                                })
+                                .unwrap_or(0);
+
+                            let sc = call_tool(
+                                service,
+                                "arkib_describe_scene",
+                                json!({
+                                    "image_path": current_image,
+                                    "prompt": "Huraikan subjek manusia, haiwan, objek utama, dan suasana latar belakang dalam gambar ini secara ringkas dan tepat dalam Bahasa Melayu standard Malaysia (ms-MY)."
+                                }),
                             )
                             .await;
-                            let md = ocr_res
-                                .get("formatted_markdown")
-                                .or_else(|| ocr_res.get("extracted_text"))
+                            let scene_desc = sc
+                                .get("description")
+                                .or_else(|| sc.get("malay_description"))
+                                .or_else(|| sc.get("scene_description"))
+                                .or_else(|| sc.get("caption"))
+                                .or_else(|| sc.get("formatted_markdown"))
+                                .or_else(|| sc.get("text"))
                                 .and_then(Value::as_str)
-                                .map(str::to_string)
-                                .unwrap_or_else(|| serde_json::to_string_pretty(&ocr_res).unwrap_or_default());
-                            sections.push(md);
-                            bus_msg.payload = ocr_res;
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty());
+
+                            let mut visual_md = String::from("\n---\n\n### Keterangan Visual & Subjek\n\n");
+                            if let Some(desc) = scene_desc {
+                                visual_md.push_str(desc);
+                                visual_md.push_str("\n\n");
+                            }
+                            if !detected_objs.is_empty() {
+                                visual_md.push_str(&format!(
+                                    "- **Objek Dikesan (YOLOv8n):** {}\n",
+                                    detected_objs.join(", ")
+                                ));
+                            }
+                            if face_cnt > 0 {
+                                visual_md.push_str(&format!(
+                                    "- **Wajah Dikesan (YuNet):** {face_cnt} wajah\n"
+                                ));
+                            }
+                            trace_update_last(
+                                "dual_track_scene_analysis",
+                                format!(
+                                    "Track 2 complete ({} object types, {} face(s))",
+                                    detected_objs.len(),
+                                    face_cnt
+                                ),
+                                "done",
+                            );
+                            if scene_desc.is_some() || !detected_objs.is_empty() || face_cnt > 0 {
+                                Some(visual_md)
+                            } else {
+                                None
+                            }
+                        };
+
+                        let ((t1_section, t1_payload), t2_opt) = tokio::join!(track1_fut, track2_fut);
+                        graph_state.mark_completed("track1_ocr_htr");
+                        if run_dual_track {
+                            graph_state.parallel_branches = vec!["track1_ocr_htr".into(), "track2_scene_objects".into()];
+                            graph_state.mark_completed("track2_scene_objects");
                         }
+
+                        // Judge / Critic Node: evaluate output quality, log verdict to JSONL, and replan if stub/empty
+                        let verdict = crate::agent_graph::judge_step_output(
+                            &graph_state.current_node,
+                            &t1_section,
+                            graph_state.attempt,
+                            graph_state.max_attempts,
+                        );
+                        crate::agent_graph::log_judge_verdict(base, &verdict);
+                        graph_state.verdicts.push(verdict.clone());
+                        trace_push(
+                            "judge_verdict",
+                            format!("Judge evaluated {}: {:?}", graph_state.current_node, verdict.decision),
+                            "done",
+                        );
+
+                        if matches!(
+                            verdict.decision,
+                            crate::agent_graph::JudgeDecision::Replan { .. }
+                        ) {
+                            let fb = call_tool(
+                                service,
+                                "arkib_describe_scene",
+                                json!({ "image_path": current_image, "prompt": "Huraikan teks dan visual dalam imej ini dengan jelas dalam Bahasa Melayu standard." }),
+                            )
+                            .await;
+                            let fb_txt = fb
+                                .get("description")
+                                .or_else(|| fb.get("caption"))
+                                .or_else(|| fb.get("formatted_markdown"))
+                                .and_then(Value::as_str)
+                                .unwrap_or(&t1_section);
+                            sections.push(fb_txt.to_string());
+                        } else {
+                            sections.push(t1_section);
+                        }
+                        if let Some(t2_md) = t2_opt {
+                            sections.push(t2_md);
+                        }
+                        bus_msg.payload = t1_payload;
                     } else {
                         // 2. Non-document photo region: NOW apply Laplacian blur gate -> Photo Restoration
                         let blur_img = current_image.clone();
@@ -2245,28 +2613,300 @@ pub async fn execute_plan(
                                 sections.push(md);
                                 bus_msg.payload = face_res;
                             } else {
-                                trace_update_last(
-                                    "Smart Visual Triage (Layout-First)",
-                                    "Non-document visual scene detected -> routing to Scene Description",
-                                    "done",
-                                );
-                                let sc = call_tool(
-                                    service,
-                                    "arkib_describe_scene",
-                                    json!({ "image_path": current_image, "prompt": "Huraikan imej ini dengan jelas dan tepat dalam Bahasa Melayu standard." }),
-                                )
-                                .await;
-                                let desc = sc
-                                    .get("description")
-                                    .or_else(|| sc.get("formatted_markdown"))
-                                    .and_then(Value::as_str)
-                                    .unwrap_or("Imej telah dianalisis.");
-                                sections.push(desc.to_string());
-                                bus_msg.payload = sc;
+                                // Stylized Jawi graphic / poster / pantun card fallback before Scene Description:
+                                // DocLayout-YOLO can miss decorative colored cards, so run a fast Kraken Jawi probe first.
+                                let img_for_prep = current_image.clone();
+                                let (cleaned_1x, cleaned_2x, _) = crate::biometrics::run_heavy_blocking(move || {
+                                    preprocess_jawi_image_for_ocr(&img_for_prep)
+                                })
+                                .await
+                                .unwrap_or_else(|_| (current_image.clone(), current_image.clone(), String::new()));
+
+                                let mut handled_jawi_card = false;
+                                if let Some((mut txt, lc)) = call_kraken_fast(&cleaned_1x).await {
+                                    let arabic_chars = txt
+                                        .chars()
+                                        .filter(|c| ('\u{0600}'..='\u{06FF}').contains(c) || ('\u{0750}'..='\u{077F}').contains(c))
+                                        .count();
+                                    if arabic_chars >= 8 {
+                                        let mut dec = call_tool(service, "arkib_decode_jawi", json!({ "text": txt })).await;
+                                        let cov = dec.get("coverage_pct").and_then(Value::as_f64).unwrap_or(0.0);
+                                        if cov >= 35.0 {
+                                            trace_update_last(
+                                                "Smart Visual Triage (Layout-First)",
+                                                format!("Jawi graphic/card detected ({arabic_chars} chars, {cov:.0}% DBP) -> routed to Jawi HTR"),
+                                                "done",
+                                            );
+                                            if cov < 80.0 && !cleaned_2x.is_empty() {
+                                                trace_push(
+                                                    "Accuracy gate → jawi-ocr-qwen-v2",
+                                                    format!("Kraken DBP coverage {cov:.0}% (<80%) · escalating to jawi-ocr-qwen-v2"),
+                                                    "adapt",
+                                                );
+                                                if let Some(qwen_txt) = call_jawi_qwen_guarded(&cleaned_2x, lc).await {
+                                                    let qwen_dec = call_tool(service, "arkib_decode_jawi", json!({ "text": qwen_txt })).await;
+                                                    let qwen_cov = qwen_dec.get("coverage_pct").and_then(Value::as_f64).unwrap_or(0.0);
+                                                    if qwen_cov >= cov {
+                                                        txt = qwen_txt;
+                                                        dec = qwen_dec;
+                                                    }
+                                                }
+                                                trace_update_last("Accuracy gate → jawi-ocr-qwen-v2", "VLM escalation complete", "done");
+                                            }
+                                            sections.push(format_jawi_two_stage(base, &txt, &dec));
+                                            bus_msg.payload = dec;
+                                            handled_jawi_card = true;
+
+                                            // Track 2 (Dual-Track on non-document Jawi outdoor/scene photo):
+                                            // If natural scene OR YOLOv8n detects visible subjects (cat, dog, person, etc.),
+                                            // append `### Keterangan Visual & Subjek` while keeping plain pantun cards single-track.
+                                            let cfg_dt = service.cfg.clone();
+                                            let full_p = std::path::PathBuf::from(&current_image);
+                                            let (is_nat_card, card_objs): (bool, Vec<String>) =
+                                                crate::biometrics::run_heavy_blocking(move || {
+                                                    let Ok(orig) = image::open(&full_p) else {
+                                                        return (false, Vec::new());
+                                                    };
+                                                    let is_nat = crate::conservation::classify_image_domain(&orig.to_rgb8()).is_natural_scene;
+                                                    let objs = crate::ocr_pipeline::detect_objects_yolov8n(&cfg_dt, &orig)
+                                                        .unwrap_or_default();
+                                                    let mut counts: std::collections::BTreeMap<String, usize> =
+                                                        std::collections::BTreeMap::new();
+                                                    for o in objs {
+                                                        if o.confidence >= 0.35 {
+                                                            *counts.entry(o.label).or_insert(0) += 1;
+                                                        }
+                                                    }
+                                                    let labels: Vec<String> = counts
+                                                        .into_iter()
+                                                        .map(|(k, c)| if c > 1 { format!("{k} (×{c})") } else { k })
+                                                        .collect();
+                                                    (is_nat, labels)
+                                                })
+                                                .await
+                                                .unwrap_or((false, Vec::new()));
+
+                                            if is_nat_card || !card_objs.is_empty() {
+                                                trace_push(
+                                                    "dual_track_scene_analysis",
+                                                    "Running Track 2 (YOLOv8n + Scene Description) on outdoor scene photo",
+                                                    "tool",
+                                                );
+                                                let sc = call_tool(
+                                                    service,
+                                                    "arkib_describe_scene",
+                                                    json!({
+                                                        "image_path": current_image,
+                                                        "prompt": "Huraikan subjek manusia, haiwan, objek utama, dan suasana latar belakang dalam gambar ini secara ringkas dan tepat dalam Bahasa Melayu standard Malaysia (ms-MY)."
+                                                    }),
+                                                )
+                                                .await;
+                                                let scene_desc = sc
+                                                    .get("description")
+                                                    .or_else(|| sc.get("malay_description"))
+                                                    .or_else(|| sc.get("scene_description"))
+                                                    .or_else(|| sc.get("caption"))
+                                                    .or_else(|| sc.get("formatted_markdown"))
+                                                    .or_else(|| sc.get("text"))
+                                                    .and_then(Value::as_str)
+                                                    .map(str::trim)
+                                                    .filter(|s| !s.is_empty());
+
+                                                let mut visual_md = String::from("\n---\n\n### Keterangan Visual & Subjek\n\n");
+                                                if let Some(desc) = scene_desc {
+                                                    visual_md.push_str(desc);
+                                                    visual_md.push_str("\n\n");
+                                                }
+                                                if !card_objs.is_empty() {
+                                                    visual_md.push_str(&format!(
+                                                        "- **Objek Dikesan (YOLOv8n):** {}\n",
+                                                        card_objs.join(", ")
+                                                    ));
+                                                }
+                                                if scene_desc.is_some() || !card_objs.is_empty() {
+                                                    sections.push(visual_md);
+                                                }
+                                                trace_update_last(
+                                                    "dual_track_scene_analysis",
+                                                    format!("Track 2 complete ({} object types)", card_objs.len()),
+                                                    "done",
+                                                );
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if !handled_jawi_card {
+                                    trace_update_last(
+                                        "Smart Visual Triage (Layout-First)",
+                                        "Non-document visual scene detected -> routing to Scene Description",
+                                        "done",
+                                    );
+                                    trace_push(
+                                        "Describing visual scene (ms-MY)",
+                                        "Running local Vision model + YOLOv8n object detection",
+                                        "tool",
+                                    );
+                                    let sc = call_tool(
+                                        service,
+                                        "arkib_describe_scene",
+                                        json!({ "image_path": current_image, "prompt": "Huraikan subjek utama, haiwan, manusia, objek, aksi, dan latar belakang imej ini dengan jelas dan tepat dalam Bahasa Melayu standard Malaysia (ms-MY)." }),
+                                    )
+                                    .await;
+                                    let desc = sc
+                                        .get("description")
+                                        .or_else(|| sc.get("malay_description"))
+                                        .or_else(|| sc.get("scene_description"))
+                                        .or_else(|| sc.get("caption"))
+                                        .or_else(|| sc.get("formatted_markdown"))
+                                        .or_else(|| sc.get("text"))
+                                        .and_then(Value::as_str)
+                                        .map(str::trim)
+                                        .filter(|s| !s.is_empty());
+                                    let objs: Vec<String> = sc
+                                        .get("objects_detected")
+                                        .and_then(Value::as_array)
+                                        .map(|arr| {
+                                            arr.iter()
+                                                .filter_map(Value::as_str)
+                                                .map(str::to_string)
+                                                .collect()
+                                        })
+                                        .unwrap_or_default();
+                                    let mut scene_md = String::new();
+                                    if let Some(d) = desc {
+                                        scene_md.push_str(d);
+                                    } else if !objs.is_empty() {
+                                        scene_md.push_str(&format!(
+                                            "Imej ini memaparkan objek utama yang dikesan: {}.",
+                                            objs.join(", ")
+                                        ));
+                                    } else if let Some(err) = sc.get("error").and_then(Value::as_str) {
+                                        scene_md.push_str(&format!(
+                                            "Penerangan visual imej tidak dapat dijana buat masa ini ({err})."
+                                        ));
+                                    } else {
+                                        scene_md.push_str("Penerangan visual imej tidak dapat dijana buat masa ini; sila pastikan model visi tempatan aktif.");
+                                    }
+                                    if !objs.is_empty() && desc.is_some() {
+                                        scene_md.push_str(&format!(
+                                            "\n\n- **Objek Dikesan (YOLOv8n):** {}",
+                                            objs.join(", ")
+                                        ));
+                                    }
+                                    trace_update_last(
+                                        "Describing visual scene (ms-MY)",
+                                        "Scene description complete",
+                                        "done",
+                                    );
+                                    sections.push(scene_md);
+                                    bus_msg.payload = sc;
+                                }
                             }
                         }
                     }
                 }
+            }
+            "document_qa" => {
+                trace_push(
+                    "Grounded Document Analysis",
+                    "Injecting extracted PDF/document text into LLM with strict grounding rule",
+                    "tool",
+                );
+                let (prompt_only, attached_body_opt) = split_prompt_and_attached_doc(&current_text);
+                let clean_doc = attached_body_opt.unwrap_or(current_text.trim());
+                let ner = crate::idp::extract_archival_ner(clean_doc);
+                let extracted_dates: Vec<String> = ner
+                    .entities
+                    .iter()
+                    .filter(|e| e.label == "DATE_MASIHI" || e.label == "DATE_HIJRI")
+                    .map(|e| e.text.clone())
+                    .collect();
+
+                let doc_excerpt: String = clean_doc.chars().take(12_000).collect();
+                let dates_hint = if extracted_dates.is_empty() {
+                    String::new()
+                } else {
+                    format!(
+                        "\nDates deterministically detected in the document: {}\n",
+                        extracted_dates.join(", ")
+                    )
+                };
+                let sys_grounded = "You are ArkibVision Document Analyst (Standard Bahasa Melayu Malaysia DBP & English; zero Indonesian words).\n\
+                    STRICT GROUNDING RULE: Answer ONLY using the exact facts, names, dates, and content inside <ATTACHED_DOCUMENT>...</ATTACHED_DOCUMENT>.\n\
+                    NEVER invent, speculate, or bring in unrelated external history (e.g., 1957 Merdeka) that is not written in the attached document.\n\
+                    Execute EVERY part of the user's request completely and clearly (e.g. summary, full list of dates from the document, and translation to English if requested).";
+                let user_grounded = format!(
+                    "User Request:\n{}\n{}\n<ATTACHED_DOCUMENT>\n{}\n</ATTACHED_DOCUMENT>",
+                    prompt_only, dates_hint, doc_excerpt
+                );
+
+                let llm_reply = {
+                    let _guard = acquire_ollama_guard().await;
+                    let body = json!({
+                        "model": "qwen2.5:3b",
+                        "stream": false,
+                        "options": {
+                            "temperature": 0.1,
+                            "num_predict": 1024,
+                            "num_ctx": crate::config::OLLAMA_UNIFORM_NUM_CTX
+                        },
+                        "messages": [
+                            { "role": "system", "content": sys_grounded },
+                            { "role": "user", "content": user_grounded }
+                        ]
+                    });
+                    match service
+                        .http
+                        .post(&service.cfg.ollama_url)
+                        .timeout(std::time::Duration::from_secs(90))
+                        .json(&body)
+                        .send()
+                        .await
+                    {
+                        Ok(r) if r.status().is_success() => r
+                            .json::<Value>()
+                            .await
+                            .ok()
+                            .and_then(|v| {
+                                v.pointer("/message/content")
+                                    .and_then(Value::as_str)
+                                    .map(|s| s.trim().to_string())
+                            })
+                            .filter(|s| !s.is_empty()),
+                        _ => None,
+                    }
+                };
+
+                let final_answer = if let Some(ans) = llm_reply {
+                    ans
+                } else {
+                    // Deterministic grounded fallback when Ollama is offline
+                    let preview: String = clean_doc.chars().take(800).collect();
+                    let mut fb = format!("### Ringkasan Dokumen Dilampirkan\n\n{preview}");
+                    if !extracted_dates.is_empty() {
+                        fb.push_str("\n\n### Tarikh Dikesan dalam Dokumen\n");
+                        for d in &extracted_dates {
+                            fb.push_str(&format!("- {d}\n"));
+                        }
+                    }
+                    fb
+                };
+                sections.push(final_answer);
+                trace_update_last(
+                    "Grounded Document Analysis",
+                    format!(
+                        "Analyzed {} chars & {} detected date(s) strictly from attached document",
+                        clean_doc.chars().count(),
+                        extracted_dates.len()
+                    ),
+                    "done",
+                );
+                bus_msg.payload = json!({
+                    "doc_chars": clean_doc.chars().count(),
+                    "dates_detected": extracted_dates,
+                    "ner": ner,
+                });
             }
             "document_idp" => {
                 trace_push(
@@ -2586,5 +3226,29 @@ mod tests {
         for (_, p) in &crops {
             let _ = std::fs::remove_file(p);
         }
+    }
+
+    #[test]
+    fn test_should_run_dual_track_scene_and_text() {
+        assert!(should_run_dual_track_scene_and_text(true, 0.16));
+        assert!(!should_run_dual_track_scene_and_text(false, 0.16));
+        assert!(!should_run_dual_track_scene_and_text(true, 0.65));
+        assert!(!should_run_dual_track_scene_and_text(true, 0.40));
+    }
+
+    #[test]
+    fn test_attached_pdf_multistep_routes_to_grounded_document_qa() {
+        let prompt = "Ringkaskan dokumen ini, senaraikan semua tarikh penting, dan terjemahkan ke bahasa Inggeris.\n\nAttached document(s):\n```md\nIndustrial Training Report\nStudent: Muhammad Hamzah\nPeriod: 15 July 2024 to 10 January 2025\n```";
+        let (p_only, doc_opt) = split_prompt_and_attached_doc(prompt);
+        assert!(p_only.starts_with("Ringkaskan dokumen ini"));
+        let doc = doc_opt.expect("attached doc body must be extracted");
+        assert!(doc.contains("Muhammad Hamzah"));
+        assert!(!doc.contains("```"));
+
+        let plan = plan_deterministic(prompt, false);
+        assert_eq!(plan.router_layer, "layer0_deterministic");
+        assert_eq!(plan.steps.len(), 1);
+        assert_eq!(plan.steps[0].agent, "document_qa");
+        assert_eq!(plan.steps[0].action, "grounded_doc_qa");
     }
 }

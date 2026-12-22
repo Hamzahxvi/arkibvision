@@ -1859,6 +1859,124 @@ impl ArkibService {
         })
     }
 
+    /// Describes a natural-scene or non-document image directly in Standard Bahasa Melayu Malaysia (`ms-MY`)
+    /// using the local Ollama Vision model (`cfg.vision_model`), post-filtered through the DBP lexical gate,
+    /// with a deterministic YOLOv8n + image-metadata fallback if the VLM is unavailable.
+    pub async fn tool_describe_scene(&self, image_path: &str, prompt: &str) -> Value {
+        let resolved = match self.resolve_image_path(image_path) {
+            Ok(p) => p,
+            Err(reason) => return json!({ "status": "unresolved", "error": reason }),
+        };
+
+        let rp_yolo = resolved.clone();
+        let cfg_yolo = self.cfg.clone();
+        let (img_b64_opt, detected_objs, dims) = tokio::task::spawn_blocking(move || {
+            use base64::Engine as _;
+            let b64 = fs::read(&rp_yolo)
+                .ok()
+                .map(|b| base64::engine::general_purpose::STANDARD.encode(b));
+            let (objs, dims) = match image::open(&rp_yolo) {
+                Ok(img) => {
+                    let d = (img.width(), img.height());
+                    let found = crate::ocr_pipeline::detect_objects_yolov8n(&cfg_yolo, &img)
+                        .unwrap_or_default();
+                    let mut counts: std::collections::BTreeMap<String, usize> =
+                        std::collections::BTreeMap::new();
+                    for o in found {
+                        if o.confidence >= 0.35 {
+                            *counts.entry(o.label).or_insert(0) += 1;
+                        }
+                    }
+                    let labels: Vec<String> = counts
+                        .into_iter()
+                        .map(|(k, c)| if c > 1 { format!("{k} (×{c})") } else { k })
+                        .collect();
+                    (labels, d)
+                }
+                Err(_) => (Vec::new(), (0, 0)),
+            };
+            (b64, objs, dims)
+        })
+        .await
+        .unwrap_or((None, Vec::new(), (0, 0)));
+
+        let user_prompt = if prompt.trim().is_empty() {
+            "Huraikan subjek utama, haiwan, manusia, objek, aksi, dan suasana latar belakang dalam gambar ini secara jelas, tepat, dan semula jadi dalam Bahasa Melayu standard Malaysia (ms-MY).".to_string()
+        } else {
+            prompt.trim().to_string()
+        };
+
+        let sys_prompt = "Anda ialah penganalisis visual ArkibVision (Arkib Negara Malaysia). \
+            Huraikan apa yang kelihatan dalam imej secara tepat, ringkas (2-4 ayat), dan jelas dalam Bahasa Melayu standard Malaysia (ms-MY, DBP). \
+            JANGAN gunakan perkataan Indonesia. JANGAN reka teks yang tiada dalam gambar.";
+
+        let mut vlm_desc: Option<String> = None;
+        if let Some(b64) = img_b64_opt {
+            let _guard = crate::memory::acquire_ollama_guard().await;
+            let body = json!({
+                "model": self.cfg.vision_model,
+                "stream": false,
+                "think": false,
+                "keep_alive": "30m",
+                "options": {
+                    "temperature": 0.2,
+                    "num_predict": 320,
+                    "num_ctx": OLLAMA_UNIFORM_NUM_CTX
+                },
+                "messages": [
+                    { "role": "system", "content": sys_prompt },
+                    { "role": "user", "content": user_prompt, "images": [b64] }
+                ]
+            });
+            if let Ok(resp) = self
+                .http
+                .post(&self.cfg.ollama_url)
+                .timeout(std::time::Duration::from_secs(90))
+                .json(&body)
+                .send()
+                .await
+                && resp.status().is_success()
+                && let Ok(val) = resp.json::<Value>().await
+            {
+                let raw = val
+                    .pointer("/message/content")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty());
+                if let Some(txt) = raw {
+                    let (dbp_clean, _, _) = crate::translate::apply_dbp_lexical_gate(txt);
+                    vlm_desc = Some(dbp_clean);
+                }
+            }
+        }
+
+        let final_desc = if let Some(desc) = vlm_desc {
+            desc
+        } else if !detected_objs.is_empty() {
+            format!(
+                "Imej visual ({}×{} piksel) ini memaparkan objek utama yang dikesan: {}.",
+                dims.0,
+                dims.1,
+                detected_objs.join(", ")
+            )
+        } else {
+            format!(
+                "Imej visual ({}×{} piksel) telah dimuatkan; tiada teks dokumen atau wajah berdaftar dikesan, dan model penerangan visual tempatan tidak tersedia buat masa ini.",
+                dims.0, dims.1
+            )
+        };
+
+        json!({
+            "status": "ok",
+            "file": resolved.file_name().and_then(|s| s.to_str()).unwrap_or(""),
+            "description": final_desc,
+            "malay_description": final_desc,
+            "objects_detected": detected_objs,
+            "dimensions": { "width": dims.0, "height": dims.1 },
+            "locale": "ms-MY"
+        })
+    }
+
     fn persist_diagnostic_report(&self, kind: &str, report: &Value) -> Option<String> {
         let dir = self
             .cfg
