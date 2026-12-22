@@ -960,9 +960,50 @@ pub fn prefers_english_for_image_prompt(prompt_only: &str) -> bool {
 }
 
 /// Builds the structured multimodal system & user prompts for `qwen3-vl` holistic image breakdown.
+/// - `has_text == true`: 3-section archival document/signage breakdown (`Tajuk & Teks Utama`, `Visual & Fokus Tulisan`, `Butiran Tambahan / Metadata`).
+/// - `has_text == false`: concise 1–2 natural paragraphs for general photos (animals, portraits, objects, scenes) with zero archival headings or negative filler.
 /// Returns `(system_prompt, user_prompt, is_english)`.
-pub fn build_holistic_image_prompt(prompt_only: &str) -> (String, String, bool) {
+pub fn build_holistic_image_prompt_for_type(
+    prompt_only: &str,
+    has_text: bool,
+) -> (String, String, bool) {
     let is_en = prefers_english_for_image_prompt(prompt_only);
+    if !has_text {
+        if is_en {
+            let sys = "You are ArkibVision Visual Analyst. Describe this photo naturally in 1–2 concise paragraphs in English, covering the main subject, appearance/action, setting, and lighting or image quality.\n\
+                STRICT RULES:\n\
+                1. Describe ONLY what is visibly present in the photo—never invent details.\n\
+                2. Do NOT use archival document headings (such as 'Topic & Main Text' or 'Footer & Metadata Details') and NEVER write negative filler like 'No text visible', 'No Jawi script', or 'No metadata'.\n\
+                3. Never output raw HTML tags (`<details>`), bounding boxes, or Workbench links.".to_string();
+            let usr = if prompt_only.trim().is_empty() {
+                "Describe this photo naturally in 1–2 concise paragraphs in English.".to_string()
+            } else {
+                format!(
+                    "User request: {}\n\nAnswer naturally and concisely in English based strictly on what is visible in the photo.",
+                    prompt_only.trim()
+                )
+            };
+            return (sys, usr, true);
+        } else {
+            let sys = "Anda ialah Penganalisis Visual ArkibVision. Huraikan foto ini secara semula jadi dalam 1–2 perenggan ringkas dalam **Bahasa Melayu Malaysia standard (DBP)** sahaja (gunakan 'kusut' bukannya 'berantakan', utamakan 'tiada' bukannya 'tidak ada', dan SIFAR perkataan Indonesia seperti 'unduh', 'informasi', 'kantor', 'karena', 'bisa', 'terkait').\n\
+                Fokus kepada subjek utama, rupa/aksi, latar tempat, serta pencahayaan atau kualiti gambar.\n\
+                PERATURAN KETAT:\n\
+                1. Huraikan HANYA apa yang benar-benar kelihatan dalam foto—jangan reka butiran.\n\
+                2. JANGAN gunakan tajuk dokumen arkib seperti 'Tajuk & Teks Utama', 'Visual & Fokus Tulisan', atau 'Butiran Tambahan / Metadata'.\n\
+                3. JANGAN tulis ayat pengisi negatif seperti 'Tiada teks kelihatan', 'Tidak ada tulisan Jawi', atau 'Tiada metadata'.\n\
+                4. JANGAN paparkan tag HTML `<details>` atau pautan Workbench.".to_string();
+            let usr = if prompt_only.trim().is_empty() {
+                "Huraikan foto ini secara semula jadi dalam 1–2 perenggan ringkas dalam Bahasa Melayu (DBP).".to_string()
+            } else {
+                format!(
+                    "Arahan pengguna: {}\n\nJawab dengan semula jadi dan ringkas dalam Bahasa Melayu (DBP) berdasarkan apa yang kelihatan dalam foto ini.",
+                    prompt_only.trim()
+                )
+            };
+            return (sys, usr, false);
+        }
+    }
+
     if is_en {
         let sys = "You are ArkibVision Visual Analyst. Provide a clean, structured, human-readable multimodal breakdown of the attached image in English.\n\
             STRICT RULES:\n\
@@ -983,7 +1024,7 @@ pub fn build_holistic_image_prompt(prompt_only: &str) -> (String, String, bool) 
         };
         (sys, usr, true)
     } else {
-        let sys = "Anda ialah Penganalisis Visual ArkibVision. Berikan huraian multimodal yang bersih, tersusun, dan mudah dibaca dalam **Bahasa Melayu Malaysia standard (DBP)** sahaja (SIFAR perkataan Indonesia seperti 'unduh', 'informasi', 'kantor', 'karena', 'bisa', 'terkait', 'berikut ini' — gunakan 'muat turun', 'maklumat', 'pejabat', 'kerana', 'boleh', 'berkaitan', 'berikut').\n\
+        let sys = "Anda ialah Penganalisis Visual ArkibVision. Berikan huraian multimodal yang bersih, tersusun, dan mudah dibaca dalam **Bahasa Melayu Malaysia standard (DBP)** sahaja (gunakan 'kusut' bukannya 'berantakan', utamakan 'tiada' bukannya 'tidak ada', dan SIFAR perkataan Indonesia seperti 'unduh', 'informasi', 'kantor', 'karena', 'bisa', 'terkait', 'berikut ini' — gunakan 'muat turun', 'maklumat', 'pejabat', 'kerana', 'boleh', 'berkaitan', 'berikut').\n\
             PERATURAN KETAT:\n\
             1. Setiap transkripsi teks dan perincian visual MESTI bersumberkan apa yang benar-benar kelihatan dalam imej—JANGAN sekali-kali mereka-reka teks yang tidak wujud.\n\
             2. JANGAN paparkan kotak sempadan OCR mentah, tag HTML `<details>`, jadual `REF_CODE`, atau pautan `[Open in Jawi OCR Workbench]`.\n\
@@ -1004,6 +1045,11 @@ pub fn build_holistic_image_prompt(prompt_only: &str) -> (String, String, bool) 
     }
 }
 
+/// Backward-compatible wrapper defaulting to the 3-section document breakdown (`has_text = true`).
+pub fn build_holistic_image_prompt(prompt_only: &str) -> (String, String, bool) {
+    build_holistic_image_prompt_for_type(prompt_only, true)
+}
+
 fn is_negative_empty_metadata_line(line: &str) -> bool {
     let t = line.trim();
     let is_bullet = t.starts_with("- ")
@@ -1019,10 +1065,33 @@ fn is_negative_empty_metadata_line(line: &str) -> bool {
         || low.contains("not visible")
 }
 
-/// Cleans a holistic VLM response (strips any stray `<details>` or Workbench links,
-/// removes negative empty-metadata placeholder bullets, drops empty `### 3.` headings) and,
-/// if Arabic/Jawi script appears in the response, verifies its Rumi reading via the internal DBP FST helper.
-pub fn polish_holistic_vlm_reply(raw_reply: &str, is_english: bool) -> String {
+fn is_non_text_negative_filler_line(line: &str) -> bool {
+    let low = line.trim().to_ascii_lowercase();
+    low.contains("tiada teks")
+        || low.contains("tidak ada teks")
+        || low.contains("tiada tulisan jawi")
+        || low.contains("tidak ada tulisan jawi")
+        || low.contains("tiada metadata")
+        || low.contains("tidak ada metadata")
+        || low.contains("no text visible")
+        || low.contains("no jawi script")
+        || low.contains("no metadata visible")
+}
+
+fn apply_dbp_casual_phrasing_polish(text: &str) -> String {
+    text.replace("berantakan", "kusut")
+        .replace("Berantakan", "Kusut")
+        .replace("Tidak ada ", "Tiada ")
+        .replace("tidak ada ", "tiada ")
+}
+
+/// Cleans a holistic VLM response (strips stray `<details>`/Workbench links, negative metadata/filler
+/// lines, applies DBP casual phrasing polish, and verifies Jawi spans via internal DBP FST helper).
+pub fn polish_holistic_vlm_reply_with_mode(
+    raw_reply: &str,
+    is_english: bool,
+    has_text: bool,
+) -> String {
     let base_lines: Vec<String> = raw_reply
         .replace("<details>", "")
         .replace("</details>", "")
@@ -1031,6 +1100,7 @@ pub fn polish_holistic_vlm_reply(raw_reply: &str, is_english: bool) -> String {
         .lines()
         .filter(|l| !l.contains("Open in Jawi OCR Workbench"))
         .filter(|l| !is_negative_empty_metadata_line(l))
+        .filter(|l| has_text || !is_non_text_negative_filler_line(l))
         .map(str::to_string)
         .collect();
 
@@ -1062,7 +1132,10 @@ pub fn polish_holistic_vlm_reply(raw_reply: &str, is_english: bool) -> String {
         i += 1;
     }
 
-    let cleaned = final_lines.join("\n").trim().to_string();
+    let mut cleaned = final_lines.join("\n").trim().to_string();
+    if !is_english {
+        cleaned = apply_dbp_casual_phrasing_polish(&cleaned);
+    }
 
     // Extract any Jawi/Arabic tokens present in the VLM reply for deterministic DBP FST verification
     let jawi_words: Vec<&str> = cleaned
@@ -1096,6 +1169,10 @@ pub fn polish_holistic_vlm_reply(raw_reply: &str, is_english: bool) -> String {
     }
 
     cleaned
+}
+
+pub fn polish_holistic_vlm_reply(raw_reply: &str, is_english: bool) -> String {
+    polish_holistic_vlm_reply_with_mode(raw_reply, is_english, true)
 }
 
 /// Fast local check determining whether a restored image genuinely contains readable text/document
@@ -3773,7 +3850,15 @@ pub async fn execute_plan(
             "holistic_image_analysis" => {
                 if !current_image.is_empty() {
                     let (prompt_only, _) = split_prompt_and_attached_doc(&current_text);
-                    let (sys_vlm, user_vlm, is_en) = build_holistic_image_prompt(&prompt_only);
+                    let cfg_chk = service.cfg.clone();
+                    let chk_path = current_image.clone();
+                    let has_text = crate::biometrics::run_heavy_blocking(move || {
+                        detect_restored_image_has_text(&cfg_chk, &chk_path, "auto", false)
+                    })
+                    .await
+                    .unwrap_or(false);
+                    let (sys_vlm, user_vlm, is_en) =
+                        build_holistic_image_prompt_for_type(&prompt_only, has_text);
                     let (step_title, step_desc) = if is_en {
                         ("Analyzing image...", "Reading visible text and visual elements")
                     } else {
@@ -3844,7 +3929,7 @@ pub async fn execute_plan(
 
                     match vlm_result {
                         Ok(reply) => {
-                            let polished = polish_holistic_vlm_reply(&reply, is_en);
+                            let polished = polish_holistic_vlm_reply_with_mode(&reply, is_en, has_text);
                             sections.push(polished.clone());
                             trace_update_last(
                                 if is_en { "Analyzing image..." } else { "Menganalisis imej..." },
@@ -5131,6 +5216,21 @@ mod tests {
         assert!(sys_en.contains("### 1. Topic & Main Text"));
         assert!(sys_en.contains("### 2. Visuals & Script Focus"));
         assert!(sys_en.contains("### 3. Footer & Metadata Details"));
+
+        // 4b. Non-text photo prompt (has_text=false) uses natural 1-2 paragraph description with NO archival headings
+        let (sys_photo_ms, _, is_en_p) = build_holistic_image_prompt_for_type("", false);
+        assert!(!is_en_p);
+        assert!(sys_photo_ms.contains("1–2 perenggan ringkas"));
+        assert!(sys_photo_ms.contains("kusut"));
+        let stripped_photo = polish_holistic_vlm_reply_with_mode(
+            "Foto ini memaparkan seekor kucing oren dengan bulu berantakan.\nTiada teks yang kelihatan.\nTidak ada tulisan Jawi dalam imej.\nTiada metadata tambahan.",
+            false,
+            false,
+        );
+        assert!(stripped_photo.contains("bulu kusut"), "Expected DBP 'berantakan' -> 'kusut': {stripped_photo}");
+        assert!(!stripped_photo.contains("Tiada teks"), "Must strip non-text filler: {stripped_photo}");
+        assert!(!stripped_photo.contains("tulisan Jawi"), "Must strip non-text Jawi filler: {stripped_photo}");
+        assert!(!stripped_photo.contains("Tiada metadata"), "Must strip non-text metadata filler: {stripped_photo}");
 
         // 5. polish_holistic_vlm_reply strips negative empty-metadata bullets and drops empty ### 3. heading
         let noisy_vlm = "Halaman poster sejarah.\n\n### 1. Tajuk & Teks Utama\n- Merdeka 1957\n\n### 3. Butiran Tambahan / Metadata\n- Tiada kod rujukan yang kelihatan.\n- Tiada maklumat tambahan.\n- None visible.";

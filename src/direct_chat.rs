@@ -1203,6 +1203,14 @@ fn is_generic_placeholder_title(title: &str) -> bool {
         || low.starts_with("file attached")
         || low.starts_with("image attached")
         || low.starts_with("attached document")
+        || low.contains("attached file(s)")
+        || low.contains("attached files")
+        || low.contains("clipboard_")
+        || low.contains("direct_")
+        || low.contains(".png")
+        || low.contains(".jpg")
+        || low.contains(".jpeg")
+        || low.contains(".webp")
         || low.contains("gagal")
         || low.contains("mendeteksi")
         || low.contains("konten")
@@ -1360,6 +1368,9 @@ fn is_attachment_only_user_text(s: &str) -> bool {
         low.as_str(),
         "file attached" | "[image]" | "[file]" | "image" | "file" | "(empty)" | "none"
     ) || low.starts_with("attached document(s):")
+        || low.starts_with("attached file(s)")
+        || low.starts_with("attached files")
+        || low.starts_with("clipboard_")
         || low.starts_with("filename:")
         || low.starts_with("data:image/")
 }
@@ -2857,6 +2868,24 @@ mod tests {
             sanitize_generated_title("Analisis Dokumen Sejarah dan"),
             "Analisis Dokumen Sejarah"
         );
+
+        // (f) Reject clipboard / attached file(s) / bare image extension slugs as placeholder titles
+        assert!(is_generic_placeholder_title("Attached file(s) clipboard_1797926820657_image.png"));
+        assert!(is_generic_placeholder_title("clipboard_1797926820657_image.png"));
+        assert!(is_generic_placeholder_title("photo_cat.jpg"));
+        let clipboard_msgs = vec![
+            json!({
+                "role": "system",
+                "content": "Provide a concise title in 5 words or less."
+            }),
+            json!({
+                "role": "user",
+                "content": "Conversation:\nUser: Attached file(s) clipboard_1797926820657_image.png\nAssistant: Foto ini memaparkan seekor kucing oren berbelang yang sedang duduk.\nTitle:"
+            }),
+        ];
+        let cb_title = extract_title_fallback_from_messages(&clipboard_msgs);
+        assert!(!is_generic_placeholder_title(&cb_title), "Must not leak clipboard slug: {cb_title}");
+        assert!(!cb_title.contains("clipboard_") && !cb_title.contains(".png"), "Got: {cb_title}");
     }
 
     #[test]
