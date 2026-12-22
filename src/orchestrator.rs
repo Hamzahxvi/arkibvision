@@ -1098,8 +1098,9 @@ pub fn polish_holistic_vlm_reply(raw_reply: &str, is_english: bool) -> String {
     cleaned
 }
 
-/// Fast local check determining whether a restored image likely contains text/document content
-/// so post-restoration follow-up suggestions only offer OCR/Jawi when relevant.
+/// Fast local check determining whether a restored image genuinely contains readable text/document
+/// content so post-restoration follow-up suggestions only offer OCR/Jawi on real documents/signage
+/// (never on natural animal/portrait/object photos with stripes or high-contrast fur).
 pub fn detect_restored_image_has_text(
     cfg: &crate::config::AppConfig,
     img_path: &str,
@@ -1119,17 +1120,57 @@ pub fn detect_restored_image_has_text(
     if !p.is_file() {
         return false;
     }
+    let Ok(dyn_img) = image::open(p) else {
+        return false;
+    };
+    let rgb = dyn_img.to_rgb8();
+
     // 1. Fast pure-Rust color/saturation domain check (~5ms)
-    let is_natural_scene = image::open(p)
-        .map(|im| crate::conservation::classify_image_domain(&im.to_rgb8()).is_natural_scene)
-        .unwrap_or(true);
-    // 2. Layout/text-band detector (DocLayout-YOLO / text-band heuristic)
-    let (is_doc_dominant, text_zones, text_ratio, _) =
+    let domain = crate::conservation::classify_image_domain(&rgb);
+
+    // 2. Layout / text-region detector (DocLayout-YOLO ONNX when available, else text-band heuristic)
+    let (is_doc_dominant, text_zones, text_ratio, engine) =
         crate::ocr_pipeline::detect_document_layout_ratio(cfg, p);
-    if is_doc_dominant || (text_zones >= 2 && text_ratio >= 0.08) {
-        return true;
+
+    // If DocLayout-YOLO ONNX ran, trust its explicit text-block detection strictly:
+    // 0 text zones on a natural photo -> immediately false!
+    if engine == "DocLayout-YOLO ONNX" {
+        return is_doc_dominant || (text_zones >= 2 && text_ratio >= 0.10);
     }
-    !is_natural_scene
+
+    // 3. Heuristic fallback gate: reject colorful/natural photos (e.g. orange tabby cat fur stripes)
+    // unless bimodal paper/text signature is strong AND confirmed by real document-like brightness.
+    if domain.is_natural_scene || domain.high_saturation_pct >= 8.0 {
+        return false;
+    }
+
+    // For low-saturation images, require strong document layout AND bright uniform paper background
+    // (or high-contrast dark-mode text) to avoid false positives on grey/sepia animal/object photos.
+    let gray = dyn_img.to_luma8();
+    let (gw, gh) = gray.dimensions();
+    let step_x = (gw / 160).max(1);
+    let step_y = (gh / 160).max(1);
+    let mut samples: Vec<u8> = Vec::with_capacity(26000);
+    let mut y = 0u32;
+    while y < gh {
+        let mut x = 0u32;
+        while x < gw {
+            samples.push(gray.get_pixel(x, y)[0]);
+            x += step_x;
+        }
+        y += step_y;
+    }
+    if samples.len() < 64 {
+        return false;
+    }
+    samples.sort_unstable();
+    let n = samples.len();
+    let p15 = samples[(n * 15) / 100];
+    let p75 = samples[(n * 75) / 100];
+    let p90 = samples[(n * 90) / 100];
+    let bright_paper_bg = p75 >= 175 && p90 >= 200 && p75.saturating_sub(p15) >= 45;
+
+    bright_paper_bg && (is_doc_dominant || (text_zones >= 3 && text_ratio >= 0.10))
 }
 
 /// Returns context-aware post-restoration follow-up actions `(label, sub, prompt)`:
@@ -5185,5 +5226,81 @@ mod tests {
         assert!(!wants_enhanced_copy_forensics("Semak ketulenan dan tanda AI pada imej ini."));
         assert!(wants_enhanced_copy_forensics("Semak ketulenan salinan dipertingkat ini."));
         assert!(wants_enhanced_copy_forensics("Check authenticity of the enhanced image copy."));
+
+        // 5. Regression: striped orange tabby photo returns has_text=false & preserves shadow luminance in auto mode
+        let cfg = crate::config::AppConfig::load();
+        let mut cat_img = image::RgbImage::new(320, 240);
+        for y in 0..240u32 {
+            for x in 0..320u32 {
+                // Warm orange tabby fur stripes + dark shadow areas around eyes
+                let stripe = ((y / 8) + (x / 24)) % 2 == 0;
+                let in_eye = ((x as i32 - 110).pow(2) + (y as i32 - 110).pow(2) < 400)
+                    || ((x as i32 - 210).pow(2) + (y as i32 - 110).pow(2) < 400);
+                let px = if in_eye {
+                    image::Rgb([35u8, 28u8, 20u8])
+                } else if stripe {
+                    image::Rgb([215u8, 138u8, 62u8])
+                } else {
+                    image::Rgb([165u8, 96u8, 42u8])
+                };
+                cat_img.put_pixel(x, y, px);
+            }
+        }
+        let cat_path = std::env::temp_dir().join(format!("arkib_test_cat_{}.jpg", unix_now_ms()));
+        cat_img.save(&cat_path).unwrap();
+        let cat_has_text = detect_restored_image_has_text(&cfg, cat_path.to_str().unwrap(), "auto", false);
+        assert!(!cat_has_text, "Orange tabby photo without text must return has_text=false");
+
+        // Verify shadow-safe photo autocontrast does NOT crush dark eye shadows
+        let safe_cat = crate::conservation::autocontrast_photo_shadow_safe(&cat_img);
+        let dark_luma = |im: &image::RgbImage| -> f64 {
+            let mut sum = 0.0_f64;
+            let mut cnt = 0.0_f64;
+            for y in 95..125 {
+                for x in 95..125 {
+                    let [r, g, b] = im.get_pixel(x, y).0;
+                    sum += 0.299 * f64::from(r) + 0.587 * f64::from(g) + 0.114 * f64::from(b);
+                    cnt += 1.0;
+                }
+            }
+            sum / cnt.max(1.0)
+        };
+        assert!(
+            dark_luma(&safe_cat) >= dark_luma(&cat_img) * 0.95,
+            "Shadow-safe photo contrast must not crush dark eye shadows (before={:.1}, after={:.1})",
+            dark_luma(&cat_img),
+            dark_luma(&safe_cat)
+        );
+        let _ = std::fs::remove_file(&cat_path);
+
+        // 6. Regression: genuine document/text page returns has_text=true
+        let mut doc_img = image::RgbImage::from_pixel(400, 300, image::Rgb([248u8, 248u8, 245u8]));
+        for line_idx in 0..8u32 {
+            let y0 = 24 + line_idx * 30;
+            for y in y0..(y0 + 10) {
+                for x in 30..370 {
+                    // Simulate word characters with crisp ink transitions
+                    if (x % 9) < 5 && (x % 42) < 34 {
+                        doc_img.put_pixel(x, y, image::Rgb([25u8, 25u8, 25u8]));
+                    }
+                }
+            }
+        }
+        let doc_path = std::env::temp_dir().join(format!("arkib_test_doc_{}.png", unix_now_ms()));
+        doc_img.save(&doc_path).unwrap();
+        let doc_has_text = detect_restored_image_has_text(&cfg, doc_path.to_str().unwrap(), "auto", false);
+        let _ = std::fs::remove_file(&doc_path);
+        assert!(doc_has_text, "Crisp printed document page must return has_text=true");
+
+        // 7. Regression: friendly Content-Disposition filename never leaks direct_<timestamp>
+        assert_eq!(
+            crate::admin::friendly_enhanced_download_name("direct_1797925553_528603_enhanced_4165c0.jpg"),
+            "ArkibVision_Dipulihara.jpg"
+        );
+        assert_eq!(
+            crate::admin::friendly_enhanced_download_name("ArkibVision_Dipertingkat_4x_enhanced_a1b2c3.jpg"),
+            "ArkibVision_Dipertingkat_4x.jpg"
+        );
+        assert!(!crate::admin::friendly_enhanced_download_name("direct_1797925553_528603_enhanced_4165c0.jpg").contains("direct_"));
     }
 }

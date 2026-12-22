@@ -1263,50 +1263,66 @@ pub fn enhance_archival_image_with_faces(
         } else {
             let mut rgb = orig.to_rgb8();
             let mut steps: Vec<&str> = Vec::new();
+            let domain_rep = classify_image_domain(&rgb);
+            let is_natural_photo = !matches!(mode_clean.as_str(), "manuscript_ocr" | "deyellow_restore")
+                && (domain_rep.is_natural_scene || domain_rep.high_saturation_pct >= 8.0);
 
-            // 1. De-yellowing / Gray-World White Balance (when aging/yellowing detected or requested)
-            if mode_clean == "deyellow_restore"
-                || (matches!(mode_clean.as_str(), "" | "auto" | "manuscript_ocr")
-                    && before_stats.aging_score >= 0.22)
-            {
-                rgb = white_balance_deyellow(&rgb, 0.72);
-                steps.push("gray_world_deyellow_white_balance");
+            if is_natural_photo {
+                // Gentle shadow-preserving photo profile: never crush dark shadows or strip warm natural tones
+                if before_stats.mean_luma < 80.0 {
+                    rgb = apply_gamma(&rgb, 0.85);
+                    steps.push("gentle_photo_shadow_lift");
+                }
+                rgb = autocontrast_photo_shadow_safe(&rgb);
+                steps.push("photo_shadow_safe_contrast");
+                rgb = unsharp_mask_rgb(&rgb, 0.50);
+                steps.push("gentle_photo_unsharp_mask");
+            } else {
+                // Crisp archival document / manuscript cleanup profile
+                // 1. De-yellowing / Gray-World White Balance (when aging/yellowing detected or requested)
+                if mode_clean == "deyellow_restore"
+                    || (matches!(mode_clean.as_str(), "" | "auto" | "manuscript_ocr")
+                        && before_stats.aging_score >= 0.22)
+                {
+                    rgb = white_balance_deyellow(&rgb, 0.72);
+                    steps.push("gray_world_deyellow_white_balance");
+                }
+
+                // 2. Adaptive Gamma / Lighting Exposure Correction
+                let gamma = if before_stats.mean_luma < 85.0 {
+                    0.72
+                } else if before_stats.mean_luma > 205.0 {
+                    1.32
+                } else if mode_clean == "contrast_lighting" {
+                    0.88
+                } else {
+                    1.0
+                };
+                if (gamma - 1.0_f64).abs() > 0.01 {
+                    rgb = apply_gamma(&rgb, gamma);
+                    steps.push("adaptive_gamma_lighting_correction");
+                }
+
+                // 3. Percentile Autocontrast Stretch (1.2%–2.0% cutoff for crisp ink-on-paper)
+                let cutoff = if mode_clean == "manuscript_ocr" {
+                    2.0
+                } else {
+                    1.2
+                };
+                rgb = autocontrast_rgb(&rgb, cutoff);
+                steps.push("percentile_autocontrast_stretch");
+
+                // 4. Unsharp Masking (sharpens faded text strokes & fine archival detail)
+                let sharpen_amt = if mode_clean == "manuscript_ocr" {
+                    1.75
+                } else if mode_clean == "denoise_sharpen" {
+                    1.60
+                } else {
+                    1.45
+                };
+                rgb = unsharp_mask_rgb(&rgb, sharpen_amt);
+                steps.push("unsharp_mask_readability_boost");
             }
-
-            // 2. Adaptive Gamma / Lighting Exposure Correction
-            let gamma = if before_stats.mean_luma < 85.0 {
-                0.72
-            } else if before_stats.mean_luma > 205.0 {
-                1.32
-            } else if mode_clean == "contrast_lighting" {
-                0.88
-            } else {
-                1.0
-            };
-            if (gamma - 1.0_f64).abs() > 0.01 {
-                rgb = apply_gamma(&rgb, gamma);
-                steps.push("adaptive_gamma_lighting_correction");
-            }
-
-            // 3. Percentile Autocontrast Stretch (1.5% cutoff)
-            let cutoff = if mode_clean == "manuscript_ocr" {
-                2.0
-            } else {
-                1.2
-            };
-            rgb = autocontrast_rgb(&rgb, cutoff);
-            steps.push("percentile_autocontrast_stretch");
-
-            // 4. Unsharp Masking (sharpens faded text strokes & fine architectural detail)
-            let sharpen_amt = if mode_clean == "manuscript_ocr" {
-                1.75
-            } else if mode_clean == "denoise_sharpen" {
-                1.60
-            } else {
-                1.45
-            };
-            rgb = unsharp_mask_rgb(&rgb, sharpen_amt);
-            steps.push("unsharp_mask_readability_boost");
 
             (
                 DynamicImage::ImageRgb8(rgb),
@@ -1329,15 +1345,34 @@ pub fn enhance_archival_image_with_faces(
     let lc_out_dir = cfg.librechat_dir.join("images").join("enhanced");
     let _ = fs::create_dir_all(&lc_out_dir);
 
-    let stem = profile_slug(
+    let raw_stem = profile_slug(
         image_path
             .file_stem()
             .and_then(|s| s.to_str())
             .unwrap_or("image"),
     );
     let short = &Uuid::new_v4().simple().to_string()[..6];
-    let safe_stem = if stem.is_empty() { "image" } else { &stem };
-    let before_name = format!("{safe_stem}_before_{short}.jpg");
+    let is_temp_upload_slug = raw_stem.is_empty()
+        || raw_stem.starts_with("direct_")
+        || raw_stem.starts_with("clipboard_")
+        || raw_stem.starts_with("preproc_")
+        || raw_stem.chars().all(|c| c.is_ascii_digit() || c == '_');
+    let friendly_before_stem = if is_temp_upload_slug {
+        "ArkibVision_Asal"
+    } else {
+        raw_stem.as_str()
+    };
+    let friendly_after_stem = if is_temp_upload_slug {
+        if scale_factor >= 4 || mode_clean == "ai_upscale_4x" {
+            "ArkibVision_Dipertingkat_4x"
+        } else {
+            "ArkibVision_Dipulihara"
+        }
+    } else {
+        raw_stem.as_str()
+    };
+    let safe_stem = friendly_after_stem;
+    let before_name = format!("{friendly_before_stem}_before_{short}.jpg");
     let out_name = if is_face_restore_mode {
         format!("{safe_stem}_RESTORED_VISUAL_ONLY_{short}.jpg")
     } else {
@@ -2039,6 +2074,52 @@ fn white_balance_deyellow(img: &RgbImage, strength: f64) -> RgbImage {
             (f64::from(p[2]) * gb).round().clamp(0.0, 255.0) as u8,
         ])
     })
+}
+
+/// Shadow-safe gentle autocontrast for natural photos:
+/// - Preserves dark shadow luminance (clamps dark stretch floor so shadow pixels never get crushed).
+/// - Gently opens highlights and midtones without clipping black detail around eyes/fur.
+pub fn autocontrast_photo_shadow_safe(img: &RgbImage) -> RgbImage {
+    let (w, h) = img.dimensions();
+    let mut hist = [0u64; 256];
+    for p in img.pixels() {
+        let luma = (0.299 * f64::from(p[0]) + 0.587 * f64::from(p[1]) + 0.114 * f64::from(p[2]))
+            .round()
+            .clamp(0.0, 255.0) as usize;
+        hist[luma] += 1;
+    }
+    let total = u64::from(w) * u64::from(h);
+    let hi_cut = ((total as f64) * 0.002).round() as u64;
+    let mut acc = 0u64;
+    let mut hi = 255u8;
+    for (v, &c) in hist.iter().enumerate().rev() {
+        acc += c;
+        if acc >= hi_cut {
+            hi = v as u8;
+            break;
+        }
+    }
+    // Keep shadow floor at 0 (never crush dark tones downward) and limit highlight stretch gently
+    let hi_f = f64::from(hi.max(210));
+    let scale = (255.0 / hi_f).min(1.15);
+
+    let mut out = RgbImage::new(w, h);
+    for (x, y, p) in img.enumerate_pixels() {
+        let [r, g, b] = p.0;
+        let lum = 0.299 * f64::from(r) + 0.587 * f64::from(g) + 0.114 * f64::from(b);
+        // Gentle shadow lift for deep shadows (< 65 luma) so dark areas retain subtle detail
+        let lift = if lum < 65.0 {
+            1.0 + 0.06 * (1.0 - lum / 65.0)
+        } else {
+            1.0
+        };
+        let mult = scale * lift;
+        let nr = (f64::from(r) * mult).round().clamp(0.0, 255.0) as u8;
+        let ng = (f64::from(g) * mult).round().clamp(0.0, 255.0) as u8;
+        let nb = (f64::from(b) * mult).round().clamp(0.0, 255.0) as u8;
+        out.put_pixel(x, y, Rgb([nr, ng, nb]));
+    }
+    out
 }
 
 fn apply_gamma(img: &RgbImage, gamma: f64) -> RgbImage {

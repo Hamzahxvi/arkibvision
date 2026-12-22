@@ -9207,11 +9207,22 @@
         var prettyBase = cleanName
           .replace(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}__+/i, '')
           .replace(/^clipboard_\d+_/i, '')
-          .replace(/_(enhanced|before|signboard_roi|ocr_ready)_[0-9a-f]{4,12}/gi, '')
+          .replace(/^direct_\d+_\d+/i, '')
+          .replace(/_(enhanced|before|signboard_roi|ocr_ready|RESTORED_VISUAL_ONLY)_[0-9a-f]{4,12}/gi, '')
           .replace(/\.[a-z0-9]{2,5}$/i, '')
           .replace(/[_\-]+/g, ' ')
           .trim();
-        var isGenericBase = !prettyBase || /^(image|img|photo|upload|file|clipboard|scan|temp|output|\d+)$/i.test(prettyBase);
+        var isGenericBase = !prettyBase || /^(image|img|photo|upload|file|clipboard|scan|temp|output|direct|arkibvision\s+(dipulihara|dipertingkat|asal).*|\d+)$/i.test(prettyBase);
+        var extLower = (cleanName.split('.').pop() || 'jpg').toLowerCase().slice(0, 4);
+        var mdTxtForChip = (md.textContent || '');
+        var is4xChip = /ai_upscale_4x|4x|4×/i.test(src + ' ' + mdTxtForChip);
+        var friendlyDlName = isSignRoi
+          ? ('ArkibVision_PapanTanda.' + extLower)
+          : isOcrReady
+            ? ('ArkibVision_OCR.' + extLower)
+            : isEnh
+              ? (is4xChip ? ('ArkibVision_Dipertingkat_4x.' + extLower) : ('ArkibVision_Dipulihara.' + extLower))
+              : (isGenericBase ? ('ArkibVision_Imej.' + extLower) : (prettyBase.replace(/\s+/g, '_') + '.' + extLower));
         items.push({
           url: src,
           name: isSignRoi
@@ -9219,9 +9230,10 @@
             : isOcrReady
               ? 'OCR-Ready Inverted Crop'
               : isEnh
-                ? (isGenericBase ? 'After · Enhanced Archival Image' : ('After · ' + prettyBase))
-                : (img.alt && !/enhanced archival image/i.test(img.alt) ? img.alt : (isGenericBase ? 'Archival Image' : prettyBase)),
-          ext: (cleanName.split('.').pop() || 'PNG').toUpperCase().slice(0, 4),
+                ? friendlyDlName
+                : (img.alt && !/enhanced archival image/i.test(img.alt) ? img.alt : (isGenericBase ? 'ArkibVision_Imej.' + extLower : prettyBase)),
+          downloadName: friendlyDlName,
+          ext: extLower.toUpperCase(),
           isImage: true
         });
       });
@@ -9265,7 +9277,7 @@
           (!it.isImage && it.ext === 'PDF'
             ? '<button type="button" class="a2ui-file-btn" data-a2ui-prev="' + idx + '">' + EYE_SM_SVG + '<span>Preview</span></button>'
             : '') +
-          '<a class="a2ui-file-btn" href="' + escHtml(it.url) + '" download target="_blank" rel="noopener" title="Download" aria-label="Download" style="padding:6px 8px">' + DL_SM_SVG + '</a>' +
+          '<a class="a2ui-file-btn" href="' + escHtml(it.url) + '" download="' + escHtml(it.downloadName || it.name) + '" target="_blank" rel="noopener" title="Muat Turun" aria-label="Muat Turun" style="padding:6px 8px">' + DL_SM_SVG + '</a>' +
           '</div></div>';
       }).join('');
 

@@ -1108,12 +1108,37 @@ async fn serve_ui_js(State(state): State<AdminState>) -> Response {
     }
 }
 
+/// Returns a clean user-facing download filename for `/media/enhanced/{filename}`
+/// so browsers never save raw `direct_<timestamp>_<id>` slugs.
+pub fn friendly_enhanced_download_name(clean_name: &str) -> String {
+    let low = clean_name.to_ascii_lowercase();
+    let ext = clean_name
+        .rsplit_once('.')
+        .map(|(_, e)| e.to_ascii_lowercase())
+        .filter(|e| matches!(e.as_str(), "jpg" | "jpeg" | "png" | "webp"))
+        .unwrap_or_else(|| "jpg".to_string());
+    if low.contains("_before_") {
+        format!("ArkibVision_Asal.{ext}")
+    } else if low.contains("4x") {
+        format!("ArkibVision_Dipertingkat_4x.{ext}")
+    } else {
+        format!("ArkibVision_Dipulihara.{ext}")
+    }
+}
+
 async fn serve_enhanced_media(
     State(state): State<AdminState>,
     AxumPath(filename): AxumPath<String>,
 ) -> Response {
     let Some(clean_name) = safe_filename(&filename) else {
         return StatusCode::NOT_FOUND.into_response();
+    };
+    let dl_name = friendly_enhanced_download_name(clean_name);
+    let attach_disp = |mut resp: Response| -> Response {
+        if let Ok(hv) = HeaderValue::from_str(&format!("inline; filename=\"{dl_name}\"")) {
+            resp.headers_mut().insert(header::CONTENT_DISPOSITION, hv);
+        }
+        resp
     };
     let local_path = state
         .service
@@ -1124,7 +1149,7 @@ async fn serve_enhanced_media(
         .join("enhanced")
         .join(clean_name);
     if local_path.is_file() {
-        return serve_file_bytes(&local_path);
+        return attach_disp(serve_file_bytes(&local_path));
     }
     let lc_path = state
         .service
@@ -1134,7 +1159,7 @@ async fn serve_enhanced_media(
         .join("enhanced")
         .join(clean_name);
     if lc_path.is_file() {
-        return serve_file_bytes(&lc_path);
+        return attach_disp(serve_file_bytes(&lc_path));
     }
     StatusCode::NOT_FOUND.into_response()
 }
