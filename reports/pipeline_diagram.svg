@@ -1,187 +1,156 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1320 820" width="1320" height="820" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 680" width="1200" height="680" font-family="Segoe UI, -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif">
   <defs>
-    <linearGradient id="bgGrad" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#0b1120"/>
-      <stop offset="100%" stop-color="#111827"/>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0f172a"/>
+      <stop offset="100%" stop-color="#1e293b"/>
     </linearGradient>
-    <linearGradient id="accentBlue" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0%" stop-color="#2563eb"/>
-      <stop offset="100%" stop-color="#3b82f6"/>
+    <linearGradient id="headerGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#1d4ed8"/>
+      <stop offset="50%" stop-color="#2563eb"/>
+      <stop offset="100%" stop-color="#0284c7"/>
     </linearGradient>
-    <linearGradient id="accentEmerald" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0%" stop-color="#059669"/>
-      <stop offset="100%" stop-color="#10b981"/>
+    <linearGradient id="rustGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#b45309"/>
+      <stop offset="100%" stop-color="#d97706"/>
     </linearGradient>
-    <linearGradient id="accentViolet" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0%" stop-color="#7c3aed"/>
-      <stop offset="100%" stop-color="#8b5cf6"/>
-    </linearGradient>
-    <linearGradient id="accentAmber" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0%" stop-color="#d97706"/>
-      <stop offset="100%" stop-color="#f59e0b"/>
-    </linearGradient>
-    <marker id="arrowBlue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+    <filter id="shadow" x="-5%" y="-5%" width="110%" height="110%">
+      <feDropShadow dx="0" dy="4" stdDeviation="6" flood-color="#020617" flood-opacity="0.35"/>
+    </filter>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M 0 1 L 10 5 L 0 9 z" fill="#60a5fa"/>
     </marker>
-    <marker id="arrowSlate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-      <path d="M 0 1 L 10 5 L 0 9 z" fill="#94a3b8"/>
+    <marker id="arrowAmber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#f59e0b"/>
+    </marker>
+    <marker id="arrowGreen" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#34d399"/>
     </marker>
   </defs>
 
-  <!-- Canvas Background -->
-  <rect width="1320" height="820" rx="18" fill="url(#bgGrad)"/>
+  <!-- Background -->
+  <rect width="1200" height="680" rx="16" fill="url(#bg)"/>
 
-  <!-- Header Banner -->
-  <rect x="28" y="22" width="1264" height="66" rx="12" fill="#0f172a" stroke="#1e293b" stroke-width="1.5"/>
-  <text x="52" y="51" fill="#f8fafc" font-size="22" font-weight="700">ArkibVision v2.0.0 — Pure Safe Rust Archival AI, Forensics &amp; Governance Pipeline</text>
-  <text x="52" y="74" fill="#94a3b8" font-size="12.5">100% Air-Gapped Local · #![forbid(unsafe_code)] · 0% Python · 25 MCP Tools · 3-Mode Split-Screen Canvas · 8-Tab Admin Portal</text>
-  <rect x="1085" y="38" width="186" height="32" rx="16" fill="rgba(16,185,129,0.14)" stroke="#10b981" stroke-width="1"/>
-  <text x="1178" y="59" text-anchor="middle" fill="#34d399" font-size="12" font-weight="700">RUST 2024 · 40 TESTS OK</text>
+  <!-- Title Bar -->
+  <text x="40" y="48" fill="#f8fafc" font-size="24" font-weight="700" letter-spacing="0.3">ArkibVision — Air-Gapped Archival AI Pipeline</text>
+  <text x="40" y="72" fill="#94a3b8" font-size="13.5">100% On-Premise · Native Rust (#![forbid(unsafe_code)]) · 0 Warnings · 104/104 Tests Passing</text>
 
-  <!-- LAYER 1: USER INTERFACES (LIBRECHAT PORT 3080) -->
-  <rect x="28" y="108" width="1264" height="122" rx="12" fill="#0f172a" stroke="#334155" stroke-width="1.2"/>
-  <text x="46" y="130" fill="#60a5fa" font-size="11.5" font-weight="700" letter-spacing="0.06em">LAYER 1 · NATIVE LIBRECHAT WORKSPACE (HTTP://LOCALHOST:3080)</text>
+  <!-- Top-Right Metric Pills -->
+  <rect x="850" y="28" width="150" height="32" rx="16" fill="#064e3b" stroke="#10b981" stroke-width="1"/>
+  <text x="925" y="49" fill="#6ee7b7" font-size="12" font-weight="600" text-anchor="middle">Jawi HTR: 93.84%</text>
 
-  <!-- Box 1A: LibreChat Chatbox -->
-  <rect x="46" y="142" width="372" height="72" rx="10" fill="#1e293b" stroke="#3b82f6" stroke-width="1.3"/>
-  <text x="64" y="165" fill="#f8fafc" font-size="14" font-weight="700">Chatbox &amp; Clickable Canvas Cards</text>
-  <text x="64" y="185" fill="#cbd5e1" font-size="11.5">Bilingual BM/EN prompts · Image/PDF/DOCX upload</text>
-  <text x="64" y="202" fill="#94a3b8" font-size="11">Passive chat prompt telemetry → Hot Topics &amp; Trends</text>
+  <rect x="1012" y="28" width="148" height="32" rx="16" fill="#1e3a8a" stroke="#3b82f6" stroke-width="1"/>
+  <text x="1086" y="49" fill="#93c5fd" font-size="12" font-weight="600" text-anchor="middle">FST Lexicon: 45,212</text>
 
-  <!-- Box 1B: Split-Screen Arkib Canvas -->
-  <rect x="444" y="142" width="404" height="72" rx="10" fill="#1e293b" stroke="#8b5cf6" stroke-width="1.3"/>
-  <text x="462" y="165" fill="#f8fafc" font-size="14" font-weight="700">Split-Screen Arkib Canvas (0 LLM Tokens)</text>
-  <text x="462" y="185" fill="#cbd5e1" font-size="11.5">Mode 1: Jawi OCR Workbench (Live Side-by-Side &amp; Unified Diff)</text>
-  <text x="462" y="202" fill="#cbd5e1" font-size="11.5">Mode 2: Identity Crop/Enroll · Mode 3: Before/After Compare</text>
+  <!-- LAYER 1: Client & UI -->
+  <g filter="url(#shadow)">
+    <rect x="40" y="100" width="1120" height="86" rx="12" fill="#1e293b" stroke="#334155" stroke-width="1.5"/>
+    <rect x="40" y="100" width="8" height="86" rx="4" fill="#3b82f6"/>
+    <text x="64" y="126" fill="#60a5fa" font-size="12" font-weight="700" letter-spacing="1">1. INTERFACE &amp; DEVELOPER ACCESS</text>
 
-  <!-- Box 1C: Integrated Admin Portal -->
-  <rect x="874" y="142" width="400" height="72" rx="10" fill="#1e293b" stroke="#10b981" stroke-width="1.3"/>
-  <text x="892" y="165" fill="#f8fafc" font-size="14" font-weight="700">Integrated Admin Portal (8 Tabs)</text>
-  <text x="892" y="185" fill="#cbd5e1" font-size="11.5">Approvals · People · Locations · Documents (Sort &amp; Categories)</text>
-  <text x="892" y="202" fill="#cbd5e1" font-size="11.5">User Insights (SVG Graphs) · Audit &amp; Changes · System · Test Face</text>
+    <!-- Box 1a -->
+    <rect x="64" y="138" width="340" height="36" rx="8" fill="#0f172a" stroke="#3b82f6" stroke-width="1"/>
+    <text x="234" y="161" fill="#f1f5f9" font-size="12.5" font-weight="600" text-anchor="middle">LibreChat UI (:3080) · Live Execution Traces</text>
 
-  <!-- Arrows Layer 1 -> Layer 2 -->
-  <line x1="232" y1="214" x2="232" y2="262" stroke="#60a5fa" stroke-width="2" marker-end="url(#arrowBlue)"/>
-  <line x1="646" y1="214" x2="646" y2="262" stroke="#60a5fa" stroke-width="2" marker-end="url(#arrowBlue)"/>
-  <line x1="1074" y1="214" x2="1074" y2="262" stroke="#60a5fa" stroke-width="2" marker-end="url(#arrowBlue)"/>
+    <!-- Box 1b -->
+    <rect x="422" y="138" width="365" height="36" rx="8" fill="#0f172a" stroke="#3b82f6" stroke-width="1"/>
+    <text x="604" y="161" fill="#f1f5f9" font-size="12.5" font-weight="600" text-anchor="middle">Arkib Canvas · 37-Letter Jawi Keyboard · Admin Portal</text>
 
-  <!-- LAYER 2: LOCAL AI + PURE-RUST AXUM SERVER -->
-  <rect x="28" y="264" width="380" height="104" rx="12" fill="#0f172a" stroke="#f59e0b" stroke-width="1.4"/>
-  <rect x="28" y="264" width="380" height="28" rx="12" fill="url(#accentAmber)"/>
-  <text x="46" y="283" fill="#0b1120" font-size="12" font-weight="800">LOCAL MULTIMODAL LLM · OLLAMA (:11434)</text>
-  <text x="46" y="313" fill="#f8fafc" font-size="14" font-weight="700">qwen3-vl:4b-instruct-16k</text>
-  <text x="46" y="333" fill="#cbd5e1" font-size="11.5">num_ctx 16384 · Flash Attention · Q8_0 KV Cache</text>
-  <text x="46" y="352" fill="#94a3b8" font-size="11">Vision OCR · Forensics Audit · Upload Auto-Fill · Anomaly AI</text>
+    <!-- Box 1c -->
+    <rect x="805" y="138" width="335" height="36" rx="8" fill="#0f172a" stroke="#3b82f6" stroke-width="1"/>
+    <text x="972" y="161" fill="#f1f5f9" font-size="12.5" font-weight="600" text-anchor="middle">MCP SSE (/sse) · OpenAI REST API (/v1/*)</text>
+  </g>
 
-  <line x1="408" y1="316" x2="454" y2="316" stroke="#60a5fa" stroke-width="2" marker-end="url(#arrowBlue)" marker-start="url(#arrowBlue)"/>
+  <!-- Arrow 1 -> 2 -->
+  <line x1="600" y1="186" x2="600" y2="218" stroke="#60a5fa" stroke-width="2.5" marker-end="url(#arrow)"/>
 
-  <rect x="456" y="264" width="836" height="104" rx="12" fill="#0f172a" stroke="#3b82f6" stroke-width="1.5"/>
-  <rect x="456" y="264" width="836" height="28" rx="12" fill="url(#accentBlue)"/>
-  <text x="476" y="283" fill="#ffffff" font-size="12" font-weight="800">PURE-RUST AXUM + TOKIO SERVER · ARKIB-SERVER (:8005) · #![forbid(unsafe_code)]</text>
-  <text x="476" y="313" fill="#f8fafc" font-size="13.5" font-weight="700">MCP SSE (/sse, /messages/ · 25 Tools)  |  Admin JSON API (/admin/api/*)  |  Canvas API (/canvas/api/*)</text>
-  <text x="476" y="334" fill="#cbd5e1" font-size="11.5">DNS-Rebinding Host Guard · Constant-Time HttpOnly Session Auth · RAII InFlightGuard · Audit Middleware</text>
-  <text x="476" y="353" fill="#94a3b8" font-size="11">Two-Tier Role Governance: Guest (Staged REQ-* Queue, Public Fields Only)  vs.  Admin (Direct Atomic Commit)</text>
+  <!-- LAYER 2: Native Rust Core Server -->
+  <g filter="url(#shadow)">
+    <rect x="40" y="222" width="1120" height="74" rx="12" fill="url(#rustGrad)"/>
+    <text x="600" y="252" fill="#ffffff" font-size="16" font-weight="700" text-anchor="middle">ArkibVision Native Rust Server (Axum + Tokio · :8005)</text>
+    <text x="600" y="276" fill="#fef3c7" font-size="12.5" text-anchor="middle">Dual-Track Parallel Scene/Text Triage  ·  Grounded PDF QA  ·  MCP Tool Router  ·  Role Governance (Guest vs. Admin)</text>
+  </g>
 
-  <!-- Arrows Layer 2 -> Layer 3 -->
-  <line x1="560" y1="368" x2="150" y2="412" stroke="#94a3b8" stroke-width="1.6" marker-end="url(#arrowSlate)"/>
-  <line x1="700" y1="368" x2="405" y2="412" stroke="#94a3b8" stroke-width="1.6" marker-end="url(#arrowSlate)"/>
-  <line x1="874" y1="368" x2="660" y2="412" stroke="#94a3b8" stroke-width="1.6" marker-end="url(#arrowSlate)"/>
-  <line x1="1020" y1="368" x2="915" y2="412" stroke="#94a3b8" stroke-width="1.6" marker-end="url(#arrowSlate)"/>
-  <line x1="1170" y1="368" x2="1170" y2="412" stroke="#94a3b8" stroke-width="1.6" marker-end="url(#arrowSlate)"/>
+  <!-- Arrows 2 -> 3 (4 branches) -->
+  <line x1="175" y1="296" x2="175" y2="334" stroke="#f59e0b" stroke-width="2" marker-end="url(#arrowAmber)"/>
+  <line x1="458" y1="296" x2="458" y2="334" stroke="#f59e0b" stroke-width="2" marker-end="url(#arrowAmber)"/>
+  <line x1="742" y1="296" x2="742" y2="334" stroke="#f59e0b" stroke-width="2" marker-end="url(#arrowAmber)"/>
+  <line x1="1025" y1="296" x2="1025" y2="334" stroke="#f59e0b" stroke-width="2" marker-end="url(#arrowAmber)"/>
 
-  <!-- LAYER 3: 5 CORE RUST PROCESSING ENGINES -->
-  <!-- Engine 1: Biometrics -->
-  <rect x="28" y="414" width="242" height="194" rx="11" fill="#1e293b" stroke="#3b82f6" stroke-width="1.2"/>
-  <text x="42" y="438" fill="#60a5fa" font-size="12" font-weight="800">1. BIOMETRICS &amp; SEARCH</text>
-  <text x="42" y="460" fill="#f8fafc" font-size="11.5" font-weight="600">biometrics.rs · vector_store.rs</text>
-  <text x="42" y="482" fill="#cbd5e1" font-size="11">• YuNet 5-Point Umeyama Warp</text>
-  <text x="42" y="500" fill="#cbd5e1" font-size="11">• MobileFaceNet 512-D (opt.)</text>
-  <text x="42" y="518" fill="#cbd5e1" font-size="11">• CLIP ViT-B/32 768-D Fallback</text>
-  <text x="42" y="536" fill="#cbd5e1" font-size="11">• Zero-Clone Top-K SIMD Store</text>
-  <text x="42" y="554" fill="#cbd5e1" font-size="11">• Bilingual Visual Photo Search</text>
-  <text x="42" y="572" fill="#cbd5e1" font-size="11">• CLIP Archival Location ID</text>
-  <text x="42" y="592" fill="#94a3b8" font-size="10.5">Public vs. Private Data Guard</text>
+  <!-- LAYER 3: 4 Processing Engines -->
+  <!-- Pillar A: 10-Pillar IDP & Jawi HTR -->
+  <g filter="url(#shadow)">
+    <rect x="40" y="338" width="270" height="190" rx="12" fill="#1e293b" stroke="#38bdf8" stroke-width="1.5"/>
+    <rect x="40" y="338" width="270" height="34" rx="12" fill="#0369a1"/>
+    <text x="175" y="360" fill="#ffffff" font-size="13" font-weight="700" text-anchor="middle">10-Pillar Document IDP</text>
+    <text x="58" y="394" fill="#e2e8f0" font-size="12">• PaddleOCR + DocLayout-YOLO</text>
+    <text x="58" y="416" fill="#e2e8f0" font-size="12">• Kraken 7.3 Jawi HTR (93.84%)</text>
+    <text x="58" y="438" fill="#e2e8f0" font-size="12">• 45,212 FST DBP Jawi–Rumi</text>
+    <text x="58" y="460" fill="#e2e8f0" font-size="12">• W3C hOCR 1.2 Spatial Output</text>
+    <text x="58" y="482" fill="#e2e8f0" font-size="12">• Archival NER + Hijri → Masihi</text>
+    <text x="58" y="504" fill="#e2e8f0" font-size="12">• OMR Checkbox Detection</text>
+  </g>
 
-  <!-- Engine 2: Historical Scripts & Export -->
-  <rect x="284" y="414" width="242" height="194" rx="11" fill="#1e293b" stroke="#8b5cf6" stroke-width="1.2"/>
-  <text x="298" y="438" fill="#a78bfa" font-size="12" font-weight="800">2. SCRIPTS OCR &amp; EXPORT</text>
-  <text x="298" y="460" fill="#f8fafc" font-size="11.5" font-weight="600">jawi.rs · translate.rs · export</text>
-  <text x="298" y="482" fill="#cbd5e1" font-size="11">• Sauvola + Rubrication Chunker</text>
-  <text x="298" y="500" fill="#cbd5e1" font-size="11">• Zero-Copy FST DBP Lexicon</text>
-  <text x="298" y="518" fill="#cbd5e1" font-size="11">• Modern + Classical Jawi</text>
-  <text x="298" y="536" fill="#cbd5e1" font-size="11">• BM (DBP) · Jawi · English Only</text>
-  <text x="298" y="554" fill="#cbd5e1" font-size="11">• Hijri → Masihi Colophon</text>
-  <text x="298" y="572" fill="#cbd5e1" font-size="11">• Pure-Rust RTL DOCX &amp; A4 PDF</text>
-  <text x="298" y="592" fill="#94a3b8" font-size="10.5">lopdf PDF + OOXML ZIP Parser</text>
+  <!-- Pillar B: Language & Translation -->
+  <g filter="url(#shadow)">
+    <rect x="323" y="338" width="270" height="190" rx="12" fill="#1e293b" stroke="#a78bfa" stroke-width="1.5"/>
+    <rect x="323" y="338" width="270" height="34" rx="12" fill="#6d28d9"/>
+    <text x="458" y="360" fill="#ffffff" font-size="13" font-weight="700" text-anchor="middle">DBP Translation &amp; QA</text>
+    <text x="341" y="394" fill="#e2e8f0" font-size="12">• Local Ollama (Qwen3-VL)</text>
+    <text x="341" y="416" fill="#e2e8f0" font-size="12">• Standard Malay (DBP ms-MY)</text>
+    <text x="341" y="438" fill="#e2e8f0" font-size="12">• Anti-Indonesian Leakage Gate</text>
+    <text x="341" y="460" fill="#e2e8f0" font-size="12">• Grounded Multi-Page PDF QA</text>
+    <text x="341" y="482" fill="#e2e8f0" font-size="12">• Native RTL DOCX &amp; A4 PDF</text>
+    <text x="341" y="504" fill="#e2e8f0" font-size="12">• AI Upload Metadata Auto-Fill</text>
+  </g>
 
-  <!-- Engine 3: Forensics, Conservation & Compare -->
-  <rect x="540" y="414" width="242" height="194" rx="11" fill="#1e293b" stroke="#10b981" stroke-width="1.2"/>
-  <text x="554" y="438" fill="#34d399" font-size="12" font-weight="800">3. FORENSICS &amp; COMPARE</text>
-  <text x="554" y="460" fill="#f8fafc" font-size="11.5" font-weight="600">forensics · conservation · compare</text>
-  <text x="554" y="482" fill="#cbd5e1" font-size="11">• 4-Layer AI/Fraud Forensics</text>
-  <text x="554" y="500" fill="#cbd5e1" font-size="11">• C2PA/IPTC + ELA/Noise/LSB</text>
-  <text x="554" y="518" fill="#cbd5e1" font-size="11">• Tear/Mold/Fade/Aging Lab</text>
-  <text x="554" y="536" fill="#cbd5e1" font-size="11">• 5-Mode Digital Enhancer</text>
-  <text x="554" y="554" fill="#cbd5e1" font-size="11">• Split Slider &amp; Side-by-Side</text>
-  <text x="554" y="572" fill="#cbd5e1" font-size="11">• Changed-Pages LCS Word Diff</text>
-  <text x="554" y="592" fill="#94a3b8" font-size="10.5">Format Migration Fidelity Check</text>
+  <!-- Pillar C: Restoration & Conservation -->
+  <g filter="url(#shadow)">
+    <rect x="607" y="338" width="270" height="190" rx="12" fill="#1e293b" stroke="#34d399" stroke-width="1.5"/>
+    <rect x="607" y="338" width="270" height="34" rx="12" fill="#047857"/>
+    <text x="742" y="360" fill="#ffffff" font-size="13" font-weight="700" text-anchor="middle">Restoration &amp; Compare</text>
+    <text x="625" y="394" fill="#e2e8f0" font-size="12">• 3-Stage Photo Restoration</text>
+    <text x="625" y="416" fill="#e2e8f0" font-size="12">  (Restormer → Real-ESRGAN)</text>
+    <text x="625" y="438" fill="#e2e8f0" font-size="12">• 5-Step Jawi Scan Cleaning</text>
+    <text x="625" y="460" fill="#e2e8f0" font-size="12">• Damage Lab (Tear/Mold/Fade)</text>
+    <text x="625" y="482" fill="#e2e8f0" font-size="12">• Split-Slider Before/After UI</text>
+    <text x="625" y="504" fill="#e2e8f0" font-size="12">• Changed-Pages LCS Diff</text>
+  </g>
 
-  <!-- Engine 4: Audit, Rules Engine & Revisions -->
-  <rect x="796" y="414" width="242" height="194" rx="11" fill="#1e293b" stroke="#f59e0b" stroke-width="1.2"/>
-  <text x="810" y="438" fill="#fbbf24" font-size="12" font-weight="800">4. AUDIT &amp; CHANGE TRACKER</text>
-  <text x="810" y="460" fill="#f8fafc" font-size="11.5" font-weight="600">audit.rs · revisions.rs · monitor</text>
-  <text x="810" y="482" fill="#cbd5e1" font-size="11">• 8-Rule Anomaly Rules Engine</text>
-  <text x="810" y="500" fill="#cbd5e1" font-size="11">• Z-Score &amp; IQR Outlier Engine</text>
-  <text x="810" y="518" fill="#cbd5e1" font-size="11">• External SQL Log Inspector</text>
-  <text x="810" y="536" fill="#cbd5e1" font-size="11">• AI Explainer + DOCX/PDF Rep.</text>
-  <text x="810" y="554" fill="#cbd5e1" font-size="11">• Created/Updated/Deleted Diff</text>
-  <text x="810" y="572" fill="#cbd5e1" font-size="11">• External On-Disk SHA-256 Scan</text>
-  <text x="810" y="592" fill="#94a3b8" font-size="10.5">Live CPU/RAM/Disk sysinfo Ops</text>
+  <!-- Pillar D: Biometrics & Forensics -->
+  <g filter="url(#shadow)">
+    <rect x="890" y="338" width="270" height="190" rx="12" fill="#1e293b" stroke="#fb7185" stroke-width="1.5"/>
+    <rect x="890" y="338" width="270" height="34" rx="12" fill="#be123c"/>
+    <text x="1025" y="360" fill="#ffffff" font-size="13" font-weight="700" text-anchor="middle">Biometrics &amp; Forensics</text>
+    <text x="908" y="394" fill="#e2e8f0" font-size="12">• YuNet 5-Pt + Umeyama Warp</text>
+    <text x="908" y="416" fill="#e2e8f0" font-size="12">• MobileFaceNet / CLIP ONNX</text>
+    <text x="908" y="438" fill="#e2e8f0" font-size="12">• 4-Layer Media Forensics</text>
+    <text x="908" y="460" fill="#e2e8f0" font-size="12">  (aHash, C2PA, ELA/LSB, VLM)</text>
+    <text x="908" y="482" fill="#e2e8f0" font-size="12">• Private Field Isolation</text>
+    <text x="908" y="504" fill="#e2e8f0" font-size="12">• Duplicate &amp; Tamper Guard</text>
+  </g>
 
-  <!-- Engine 5: Intake AI, Categories & Insights -->
-  <rect x="1052" y="414" width="240" height="194" rx="11" fill="#1e293b" stroke="#ec4899" stroke-width="1.2"/>
-  <text x="1066" y="438" fill="#f472b6" font-size="12" font-weight="800">5. INTAKE AI &amp; INSIGHTS</text>
-  <text x="1066" y="460" fill="#f8fafc" font-size="11.5" font-weight="600">archives · categories · analytics</text>
-  <text x="1066" y="482" fill="#cbd5e1" font-size="11">• AI Upload Auto-Fill Fields</text>
-  <text x="1066" y="500" fill="#cbd5e1" font-size="11">• Maintainable Category CRUD</text>
-  <text x="1066" y="518" fill="#cbd5e1" font-size="11">• Group Folder Dropdowns</text>
-  <text x="1066" y="536" fill="#cbd5e1" font-size="11">• Decayed Click Preferences</text>
-  <text x="1066" y="554" fill="#cbd5e1" font-size="11">• Chatbot Hot-Topics Engine</text>
-  <text x="1066" y="572" fill="#cbd5e1" font-size="11">• Search History &amp; Top Items</text>
-  <text x="1066" y="592" fill="#94a3b8" font-size="10.5">Pure-SVG 7-Day Trend Graphs</text>
+  <!-- Arrows 3 -> 4 -->
+  <line x1="175" y1="528" x2="175" y2="562" stroke="#34d399" stroke-width="2" marker-end="url(#arrowGreen)"/>
+  <line x1="458" y1="528" x2="458" y2="562" stroke="#34d399" stroke-width="2" marker-end="url(#arrowGreen)"/>
+  <line x1="742" y1="528" x2="742" y2="562" stroke="#34d399" stroke-width="2" marker-end="url(#arrowGreen)"/>
+  <line x1="1025" y1="528" x2="1025" y2="562" stroke="#34d399" stroke-width="2" marker-end="url(#arrowGreen)"/>
 
-  <!-- Arrows Layer 3 -> Layer 4 -->
-  <line x1="150" y1="608" x2="150" y2="650" stroke="#94a3b8" stroke-width="1.6" marker-end="url(#arrowSlate)"/>
-  <line x1="405" y1="608" x2="405" y2="650" stroke="#94a3b8" stroke-width="1.6" marker-end="url(#arrowSlate)"/>
-  <line x1="660" y1="608" x2="660" y2="650" stroke="#94a3b8" stroke-width="1.6" marker-end="url(#arrowSlate)"/>
-  <line x1="915" y1="608" x2="915" y2="650" stroke="#94a3b8" stroke-width="1.6" marker-end="url(#arrowSlate)"/>
-  <line x1="1170" y1="608" x2="1170" y2="650" stroke="#94a3b8" stroke-width="1.6" marker-end="url(#arrowSlate)"/>
+  <!-- LAYER 4: Storage, HITL & Audit -->
+  <g filter="url(#shadow)">
+    <rect x="40" y="566" width="1120" height="82" rx="12" fill="#1e293b" stroke="#10b981" stroke-width="1.5"/>
+    <rect x="40" y="566" width="8" height="82" rx="4" fill="#10b981"/>
+    <text x="64" y="592" fill="#34d399" font-size="12" font-weight="700" letter-spacing="1">4. LOCAL STORAGE, HITL FEEDBACK &amp; CHAIN-OF-CUSTODY</text>
 
-  <!-- LAYER 4: ATOMIC LOCAL PERSISTENCE -->
-  <rect x="28" y="652" width="1264" height="140" rx="12" fill="#0f172a" stroke="#334155" stroke-width="1.2"/>
-  <text x="46" y="675" fill="#34d399" font-size="11.5" font-weight="700" letter-spacing="0.06em">LAYER 4 · AIR-GAPPED LOCAL ATOMIC STORAGE (TEMP + RENAME · BOUNDED TELEMETRY)</text>
+    <rect x="64" y="604" width="250" height="32" rx="6" fill="#0f172a" stroke="#334155"/>
+    <text x="189" y="625" fill="#e2e8f0" font-size="12" text-anchor="middle">SQLite WAL (Staged/Verified HITL)</text>
 
-  <rect x="46" y="688" width="290" height="86" rx="9" fill="#1e293b" stroke="#334155"/>
-  <text x="60" y="710" fill="#f8fafc" font-size="12.5" font-weight="700">Vector &amp; Identity Stores</text>
-  <text x="60" y="730" fill="#cbd5e1" font-size="11">arkib_vectors.json · location_vectors.json</text>
-  <text x="60" y="748" fill="#cbd5e1" font-size="11">profiles/ · people_groups.json</text>
-  <text x="60" y="764" fill="#94a3b8" font-size="10.5">pending_requests/ (REQ-* Staging)</text>
+    <rect x="330" y="604" width="260" height="32" rx="6" fill="#0f172a" stroke="#334155"/>
+    <text x="460" y="625" fill="#e2e8f0" font-size="12" text-anchor="middle">SHA-256 Chain-of-Custody Audit Log</text>
 
-  <rect x="354" y="688" width="300" height="86" rx="9" fill="#1e293b" stroke="#334155"/>
-  <text x="368" y="710" fill="#f8fafc" font-size="12.5" font-weight="700">Archival Holdings &amp; Lexicon</text>
-  <text x="368" y="730" fill="#cbd5e1" font-size="11">documents/ · locations/ · categories.json</text>
-  <text x="368" y="748" fill="#cbd5e1" font-size="11">document_groups · location_groups.json</text>
-  <text x="368" y="764" fill="#94a3b8" font-size="10.5">data/lexicon/dbp_jawi_rumi.tsv (FST)</text>
+    <rect x="606" y="604" width="255" height="32" rx="6" fill="#0f172a" stroke="#334155"/>
+    <text x="733" y="625" fill="#e2e8f0" font-size="12" text-anchor="middle">Zero-Copy FST Lexicon &amp; Vector Store</text>
 
-  <rect x="672" y="688" width="300" height="86" rx="9" fill="#1e293b" stroke="#334155"/>
-  <text x="686" y="710" fill="#f8fafc" font-size="12.5" font-weight="700">Integrity, Audit &amp; Revisions</text>
-  <text x="686" y="730" fill="#cbd5e1" font-size="11">checksum_manifest.json (SHA-256)</text>
-  <text x="686" y="748" fill="#cbd5e1" font-size="11">audit_log.jsonl (Auto-Compacted)</text>
-  <text x="686" y="764" fill="#94a3b8" font-size="10.5">revisions/&lt;type&gt;/&lt;slug&gt;/ + Snapshots</text>
-
-  <rect x="990" y="688" width="284" height="86" rx="9" fill="#1e293b" stroke="#334155"/>
-  <text x="1004" y="710" fill="#f8fafc" font-size="12.5" font-weight="700">Analytics, Canvas &amp; Galleries</text>
-  <text x="1004" y="730" fill="#cbd5e1" font-size="11">behavior_analytics.jsonl · preferences</text>
-  <text x="1004" y="748" fill="#cbd5e1" font-size="11">canvas_sessions/ + compare_media/</text>
-  <text x="1004" y="764" fill="#94a3b8" font-size="10.5">../LibreChat/images/ Galleries &amp; Scans</text>
+    <rect x="877" y="604" width="263" height="32" rx="6" fill="#0f172a" stroke="#334155"/>
+    <text x="1008" y="625" fill="#e2e8f0" font-size="12" text-anchor="middle">Archival Vault (Profiles / Docs / Media)</text>
+  </g>
 </svg>
