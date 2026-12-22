@@ -2362,6 +2362,72 @@ pub fn build_human_review_word_table(base: &Path, dec: &Value) -> String {
 }
 
 /// Format Jawi archival output cleanly in 2 stages:
+/// Returns ONLY the clean Rumi transliteration text for text-only Jawi→Rumi requests
+/// (no image OCR/HTR headings, blockquotes, comparison tables, or Workbench links).
+pub fn format_jawi_text_only(dec: &Value) -> String {
+    if let Some(lines) = dec
+        .get("standard_malay_rumi_lines")
+        .and_then(Value::as_array)
+    {
+        let joined: Vec<&str> = lines
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .collect();
+        if !joined.is_empty() {
+            return joined.join("\n");
+        }
+    }
+    dec.get("rumi")
+        .or_else(|| dec.get("rumi_translation"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("")
+        .to_string()
+}
+
+/// Formats Jawi decoding output appropriately for the input modality:
+/// - `has_image == true`: full structured OCR/HTR layout (`Transkripsi Asal` + `Versi Bahasa Melayu` + Workbench link).
+/// - `has_image == false`: clean, direct Rumi transliteration text only.
+pub fn format_jawi_response_for_context(
+    base: &Path,
+    raw_ocr_jawi: &str,
+    dec: &Value,
+    has_image: bool,
+) -> String {
+    if has_image {
+        format_jawi_two_stage(base, raw_ocr_jawi, dec)
+    } else {
+        format_jawi_text_only(dec)
+    }
+}
+
+/// Strips leading user instruction prefixes from text-only translation requests
+/// (e.g. `"Translate to Bahasa Melayu: ..."` or `"Terjemahkan ke Bahasa Inggeris:\n..."`).
+pub fn strip_translation_prompt_prefix(input: &str) -> String {
+    let trimmed = input.trim();
+    if let Some((head, rest)) = trimmed.split_once(':') {
+        let head_low = head.trim().to_ascii_lowercase();
+        let rest_t = rest.trim();
+        let is_translate_cmd = !rest_t.is_empty()
+            && head.len() <= 120
+            && (head_low.contains("translate")
+                || head_low.contains("terjemah")
+                || head_low.contains("bahasa melayu")
+                || head_low.contains("bahasa inggeris")
+                || head_low.contains("dbp"));
+        if is_translate_cmd {
+            return rest_t
+                .trim_matches(|c: char| matches!(c, '"' | '\'' | '“' | '”'))
+                .trim()
+                .to_string();
+        }
+    }
+    trimmed.to_string()
+}
+
 /// 1. Original untouched OCR/HTR transcription first (preserves Acehnese, Minangkabau, classical Malay, Arabic loanwords, etc.)
 /// 2. Readable Standard Bahasa Melayu version underneath + optional 3-column human review table.
 pub fn format_jawi_two_stage(base: &Path, raw_ocr_jawi: &str, dec: &Value) -> String {
@@ -2732,8 +2798,10 @@ pub async fn execute_plan(
                 {
                     current_text = rumi_out.trim().to_string();
                 }
-                let md = format_jawi_two_stage(base, &raw_jawi, &dec);
-                if let Some(link) = dec.get("canvas_markdown_link").and_then(Value::as_str)
+                let has_img = !current_image.is_empty();
+                let md = format_jawi_response_for_context(base, &raw_jawi, &dec, has_img);
+                if has_img
+                    && let Some(link) = dec.get("canvas_markdown_link").and_then(Value::as_str)
                     && !link.trim().is_empty()
                 {
                     all_artifacts.push(link.trim().to_string());
@@ -2777,17 +2845,23 @@ pub async fn execute_plan(
                     .get("target_language")
                     .and_then(Value::as_str)
                     .unwrap_or("ms");
+                let payload_text = strip_translation_prompt_prefix(&current_text);
                 let res = call_tool(
                     service,
                     "arkib_translate_dbp",
-                    json!({ "text": current_text, "target_language": target }),
+                    json!({ "text": payload_text, "target_language": target }),
                 )
                 .await;
                 if let Some(tr) = res.get("translated_text").and_then(Value::as_str)
                     && !tr.trim().is_empty()
                 {
-                    current_text = tr.trim().to_string();
-                    sections.push(tr.trim().to_string());
+                    let clean_tr = tr
+                        .trim()
+                        .trim_start_matches("Terjemahan:")
+                        .trim_start_matches("Translation:")
+                        .trim();
+                    current_text = clean_tr.to_string();
+                    sections.push(clean_tr.to_string());
                 }
                 bus_msg.payload = res;
             }
@@ -4103,5 +4177,43 @@ mod tests {
         assert!(ctx.contains("=== Sheet 2: Risiko ==="));
         assert!(ctx.contains("1 | OCR | Ali"));
         assert!(ctx.contains("R1 | Lewat | TBC"));
+    }
+
+    #[test]
+    fn test_jawi_text_only_vs_image_htr_and_translation_prefix_stripping() {
+        let base = std::env::temp_dir();
+        let raw_jawi = "ڤرليمن مليسيا مڠمبيل لڠکه درستيک";
+        let dec = json!({
+            "rumi": "Parlimen Malaysia mengambil langkah drastik.",
+            "standard_malay_rumi_lines": ["Parlimen Malaysia mengambil langkah drastik."],
+            "formatted_markdown_table": "| Jawi | Rumi |\n|---|---|\n| ڤرليمن مليسيا | Parlimen Malaysia |",
+            "canvas_markdown_link": "[Open in Jawi OCR Workbench](http://localhost:3080/#canvas)"
+        });
+
+        // 1. Text-only Jawi -> Rumi (has_image = false): plain Rumi text ONLY, zero OCR boilerplate
+        let text_only = format_jawi_response_for_context(&base, raw_jawi, &dec, false);
+        assert_eq!(text_only, "Parlimen Malaysia mengambil langkah drastik.");
+        assert!(!text_only.contains("Transkripsi Asal"));
+        assert!(!text_only.contains("Versi Bahasa Melayu"));
+        assert!(!text_only.contains("Open in Jawi OCR Workbench"));
+        assert!(!text_only.contains("> "));
+        assert!(!text_only.contains("| Jawi |"));
+
+        // 2. Image Jawi HTR (has_image = true): preserves full structured output + Workbench link
+        let with_image = format_jawi_response_for_context(&base, raw_jawi, &dec, true);
+        assert!(with_image.contains("### Transkripsi Asal (OCR / HTR)"));
+        assert!(with_image.contains("### Versi Bahasa Melayu"));
+        assert!(with_image.contains("Open in Jawi OCR Workbench"));
+        assert!(with_image.contains("> ڤرليمن مليسيا"));
+
+        // 3. Text-only translation prompt prefix stripping
+        assert_eq!(
+            strip_translation_prompt_prefix("Translate to Bahasa Melayu: The national archive preserves records."),
+            "The national archive preserves records."
+        );
+        assert_eq!(
+            strip_translation_prompt_prefix("Terjemahkan ke Bahasa Inggeris: \"Arkib Negara menyimpan sejarah.\""),
+            "Arkib Negara menyimpan sejarah."
+        );
     }
 }

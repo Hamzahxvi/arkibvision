@@ -1438,7 +1438,7 @@ fn unknown_word_ratio(dec: &Value) -> f64 {
 async fn decode_multiline_jawi_table(
     service: &Arc<ArkibService>,
     raw_jawi: &str,
-    _cleaned_1x_path: &str,
+    cleaned_1x_path: &str,
 ) -> String {
     let normalized_lines: String = raw_jawi
         .lines()
@@ -1454,7 +1454,8 @@ async fn decode_multiline_jawi_table(
         json!({ "text": repaired_lines }),
     )
     .await;
-    crate::orchestrator::format_jawi_two_stage(&base, &normalized_lines, &dec)
+    let has_image = !cleaned_1x_path.trim().is_empty();
+    crate::orchestrator::format_jawi_response_for_context(&base, &normalized_lines, &dec, has_image)
 }
 
 const MAX_REROUTE_HOPS: u8 = 1;
