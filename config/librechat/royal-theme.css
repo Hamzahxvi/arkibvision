@@ -7029,13 +7029,20 @@ button[aria-label*="Select a model"] img,
 [role="dialog"] [role="option"] > div:first-child > svg,
 [role="listbox"] [role="option"] > div:first-child > svg,
 [role="listbox"] [role="option"] img,
-[role="menu"] [role="menuitem"] > span:first-child svg,
 [role="menu"] [role="menuitem"] img,
 main > div > div > div > div > div.relative.inline-flex.h-10.w-10,
 main > div > div > div > div > div.relative.flex.h-10.w-10,
 main .h-10.w-10.rounded-full,
-main .h-12.w-12.rounded-full {
+main .h-12.w-12.rounded-full,
+main div.relative.size-10:has(> .avatar-stroke),
+main div.relative.size-10 > .avatar-stroke {
   display: none !important;
+}
+
+/* Keep sidebar conversation context-menu icons (Pin, Mark as unread, Rename, Archive, Delete) visible */
+[role="menu"] [role="menuitem"] > span:first-child svg {
+  display: block;
+  color: currentColor;
 }
 
 /* ── Inline Jawi Human-Review Diff Badges (Red Guess -> Strikethrough + Green Verified) ── */

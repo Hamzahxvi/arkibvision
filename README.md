@@ -1,27 +1,43 @@
-# ArkibVision Enterprise Archival Vision, Biometrics, Forensics & Governance Platform (Native Rust)
+# ArkibVision — Enterprise Archival Vision, Biometrics, Forensics & Governance Platform
 
-An **air-gapped, 100% on-premise multimodal AI & archival governance platform** written in **Native Rust (`#![forbid(unsafe_code)]`)** that integrates **Biometric Face Recognition**, **Privacy-Aware Identity & Visual Photo Retrieval**, **Jawi, Bahasa Melayu (DBP), & English OCR/HTR + FST DBP Lexicon & Hijri→Masihi Colophon Parsing**, **4-Layer Deep Authenticity & AI Watermark Forensics**, **Archival Conservation / Damage Healing & Enhancement**, **Split-Screen Arkib Canvas (Jawi OCR Workbench, Identity Enrollment, Interactive Before/After Comparison Studio)**, **Native Rust DOCX/PDF Export**, **Audit Rules Engine & Outlier Detection**, **Before/After Revision Tracking**, and **User Behavior & Hot-Topics SVG Analytics** natively inside **LibreChat** (`http://localhost:3080`) — powered by a single compiled **Rust Axum + Tokio MCP SSE & Headless JSON API Server** (`http://0.0.0.0:8005/sse`).
+**ArkibVision** is an **air-gapped, 100% on-premise multimodal AI & archival governance platform** built on a **Native Rust backend (`#![forbid(unsafe_code)]`, 0 compiler warnings, 104/104 passing unit tests)**. It unifies **10-pillar Intelligent Document Processing** (PaddleOCR, DocLayout-YOLO/YOLOv8n, fine-tuned multi-font Kraken 7.3 Jawi HTR at **93.84% accuracy**, a **45,212-entry zero-copy Rust FST DBP Jawi–Rumi lexicon**, W3C hOCR 1.2, Archival NER + Hijri-to-Masihi conversion, and OMR), **Dual-Track parallel scene/text triage**, **grounded PDF QA**, **DBP `ms-MY` archival translation with an Anti-Indonesian gate**, **3-stage photo restoration**, **face biometrics**, and **4-layer media forensics** inside a polished **LibreChat UI** (`http://localhost:3080`) featuring **live execution traces**, a **37-letter Jawi virtual keyboard**, **SQLite WAL staged/verified HITL feedback**, and **SHA-256 chain-of-custody audit logging** — all served from a single compiled **Rust Axum + Tokio MCP SSE & Headless JSON API Server** (`http://0.0.0.0:8005/sse`).
 
 ![ArkibVision Pipeline Architecture Diagram](reports/arkibvision_architecture.jpg)
 
 ---
 
+## Interface & Demo
+
+> Replace the placeholder assets below with fresh captures from the live LibreChat UI (`http://localhost:3080`).
+
+### LibreChat UI & Live Execution Traces
+![ArkibVision LibreChat UI Overview](docs/assets/ui-overview.png)
+*ArkibVision inside LibreChat showing the royal archival theme, Dual-Track triage responses, live execution trace pills, and Split-Screen Arkib Canvas.*
+
+### Jawi HTR & 37-Letter Virtual Keyboard HITL Demo
+![ArkibVision Jawi HITL Workbench Demo](docs/assets/jawi-hitl-demo.gif)
+*Short walkthrough: Kraken 7.3 Jawi HTR transcription, 37-letter Jawi virtual keyboard correction, SQLite WAL staged/verified HITL feedback, and instant FST Rumi update.*
+
+---
+
 ## Table of Contents
-1. [Quick MCP Setup (Use in LibreChat or Any MCP App)](#quick-mcp-setup-use-in-librechat-or-any-mcp-app)
-2. [Key Features](#1-key-features)
-3. [System Architecture & Performance Optimizations](#2-system-architecture--performance-optimizations)
-4. [Split-Screen Arkib Canvas (3 Interactive Modes)](#3-split-screen-arkib-canvas-3-interactive-modes)
-5. [4-Layer Deep Authenticity & AI Watermark Engine](#4-4-layer-deep-authenticity--ai-watermark-engine)
-6. [Audit Management, Anomaly Detection & User Insights](#5-audit-management-anomaly-detection--user-insights)
-7. [System Requirements & Prerequisites](#6-system-requirements--prerequisites)
-8. [Build & Setup Guide](#7-build--setup-guide)
-9. [Running, Stopping & CLI Tools](#8-running-stopping--cli-tools)
-10. [Core Processing Pipelines & 21 MCP Tools](#9-core-processing-pipelines--22-mcp-tools)
-11. [Integrated Admin Portal (8 Tabs & Safe UX)](#10-integrated-admin-portal-8-tabs--safe-ux)
-12. [Client-Friendly Chatbox Prompts (English & Bahasa Melayu)](#11-client-friendly-chatbox-prompts-english--bahasa-melayu)
-13. [Project Structure](#12-project-structure)
-14. [Configuration & Environment Variables](#13-configuration--environment-variables)
-15. [Testing & Verification](#14-testing--verification)
+1. [Interface & Demo](#interface--demo)
+2. [Quick MCP Setup (Use in LibreChat or Any MCP App)](#quick-mcp-setup-use-in-librechat-or-any-mcp-app)
+3. [Key Features](#1-key-features)
+4. [System Architecture & Performance Optimizations](#2-system-architecture--performance-optimizations)
+5. [Split-Screen Arkib Canvas (3 Interactive Modes)](#3-split-screen-arkib-canvas-3-interactive-modes)
+6. [4-Layer Deep Authenticity & AI Watermark Engine](#4-4-layer-deep-authenticity--ai-watermark-engine)
+7. [Audit Management, Anomaly Detection & User Insights](#5-audit-management-anomaly-detection--user-insights)
+8. [System Requirements & Prerequisites](#6-system-requirements--prerequisites)
+9. [Build & Setup Guide](#7-build--setup-guide)
+10. [Running, Stopping & CLI Tools](#8-running-stopping--cli-tools)
+11. [Core Processing Pipelines & 22 MCP Tools](#9-core-processing-pipelines--22-mcp-tools)
+12. [Integrated Admin Portal (8 Tabs & Safe UX)](#10-integrated-admin-portal-8-tabs--safe-ux)
+13. [Client-Friendly Chatbox Prompts (English & Bahasa Melayu)](#11-client-friendly-chatbox-prompts-english--bahasa-melayu)
+14. [Project Structure](#12-project-structure)
+15. [Configuration & Environment Variables](#13-configuration--environment-variables)
+16. [Testing & Verification](#14-testing--verification)
+17. [API Development & Testing (Postman)](#15-api-development--testing-postman)
 
 ---
 
@@ -87,21 +103,23 @@ See [`PLUGIN_INSTALL.md`](PLUGIN_INSTALL.md) for the complete plugin install gui
 
 ## 1. Key Features
 
-- **Native Rust Backend (`#![forbid(unsafe_code)]`)**: Compiles to a single ~9 MB optimized release binary (`arkib-server.exe`) with `opt-level = 3`, `lto = "thin"`, `codegen-units = 1`, `strip = true`, sub-second startup, graceful `Ctrl+C` shutdown, bounded auto-compacting telemetry logs, and a `GET /health` endpoint.
-- **100% Air-Gapped Local AI (Zero Cloud Dependencies)**: Runs locally via **Ollama (`qwen3-vl:4b-instruct-16k`, Flash Attention + Q8_0 KV cache)**, native **ONNX Runtime (`ort`, `GraphOptimizationLevel::Level3`)** for **YuNet** 5-point face detection + **MobileFaceNet 512-D** (`w600k_mbf.onnx`, optional drop-in) or **CLIP ViT-B/32 768-D** (`patch32_v1.onnx`), and a **Pre-Normalized Zero-Clone Top-K SIMD Cosine Vector Store** with versioned model/dimension guards.
-- **Biometric Face Recognition & Auto-Gallery Capture**: Detects faces with 5-point YuNet landmarks + Native Rust Umeyama similarity affine alignment, enforces anti-false-positive cosine thresholds (`>= 0.45` MobileFaceNet / `>= 0.88` CLIP), and auto-captures non-duplicate face angles via unified 16×16 perceptual `aHash`.
-- **Public vs. Private Data Governance**: Two-tier role boundary (**Guest** default in chat vs. authenticated **Admin**). Private fields (`ic`, `nric`, `no_kp`, `passport`, `phone`, `email`, `dob`, `tarikh_lahir`, etc.) are strictly hidden from chat and editable only in the Admin Portal; Guest submissions stage as `REQ-*` requests for Admin approval.
-- **Historical Malay & Ancient Script OCR + Build-Time FST DBP Lexicon**:
-  - **Adaptive 3–4 Line Chunker** (`arkib_ocr_document`): Detects red-ink rubrication (*dakwat merah*), applies $O(1)$ integral-image Sauvola adaptive thresholding blended 70/30, and slices dense manuscripts cleanly into 1024px-capped strips.
-  - **Deterministic Modern + Classical Jawi Decoder** (`arkib_decode_jawi`): Unicode NFKC + Presentation Forms-A/B normalization, zero-copy build-time compiled `fst::Map` DBP lexicon (`build.rs` + `data/lexicon/dbp_jawi_rumi.tsv`), 3-dot Jawi restoration (`چ ڠ ڤ ݢ ڽ ۏ`), and deterministic **Hijri → Masihi colophon date conversion**.
-  - **DBP Malay Translation & Anti-Indonesian Gate** (`arkib_translate_dbp`): Enforces Standard Bahasa Melayu Malaysia (`ms-MY`, DBP lexicon) and prevents Indonesian language leakage.
-- **Native Rust Archival Export (`DOCX` & `PDF`)**: Exports verified Jawi + Rumi documents (with native Word `<w:bidi/><w:rtl/>` RTL Jawi paragraphs and multi-page A4 `lopdf` PDFs) and formal **Audit Inspection Reports** directly from the Admin Portal and Arkib Canvas.
-- **AI Upload Auto-Fill, Maintainable Categories & Click Preference Learning**:
-  - Upload any image, PDF, DOCX, or text file to auto-suggest **Category**, **Subject / Title**, **Year**, **Source**, **Script**, and **Summary** (`POST /admin/api/analyze-upload`).
-  - Maintainable **Categories CRUD** (`categories.json`) with cascade rename/reassignment across documents, **Group Folder dropdowns** across People/Locations/Documents, and sorting by **Category, Year, Source, Title, Newest, or ⭐ For You (Preferences)**.
-- **4-Layer Authenticity Forensics, Conservation Lab & Interactive Before/After Comparison Studio**:
-  - Combines archive duplicate checks, C2PA/JUMBF/IPTC/XMP/PNG/bare-JPEG inspection, ELA/noise/blockiness/LSB pixel forensics, and zero-temp Vision-AI forensic audits.
-  - Assesses resolution, lighting, readability, and **tear / faded / mold / aging** (`none` / `light` / `medium` / `heavy`), digitally enhances scans, and opens an interactive **Before & After Comparison Studio** (`Split Slider | Side-by-Side`, `Side-by-Side Diff | Unified Diff`, changed-pages-only PDF/DOCX/TXT diff, Conservation & Integrity metrics, Intake Metadata comparison table, and Format Migration Fidelity).
+- **Native Rust Backend (`#![forbid(unsafe_code)]`, 0 Compiler Warnings, 104/104 Unit Tests)**: Compiles to a single optimized release binary (`arkib-server.exe`) with `opt-level = 3`, `lto = "thin"`, `codegen-units = 1`, `strip = true`, sub-second startup, graceful `Ctrl+C` shutdown, bounded auto-compacting telemetry logs, and a `GET /health` endpoint.
+- **10-Pillar Intelligent Document Processing (IDP)**:
+  - **Printed & Layout OCR**: **PaddleOCR** paired with **DocLayout-YOLO / YOLOv8n** structural region detection (`matan`, `marginalia`, `colophon`, `table`, `stamp_or_seal`), red-ink rubrication detection (*dakwat merah*), and $O(1)$ integral-image Sauvola adaptive thresholding.
+  - **Fine-Tuned Multi-Font Kraken 7.3 Jawi HTR (93.84% Accuracy)**: Curved-baseline line dewarping + fine-tuned multi-font Kraken 7.3 Jawi handwritten/typeset text recognition with confidence-gated VLM fallback.
+  - **45,212-Entry Zero-Copy Rust FST DBP Jawi–Rumi Lexicon**: Build-time compiled `fst::Map` (`build.rs` + `data/lexicon/dbp_jawi_rumi.tsv`), Unicode NFKC + Presentation Forms-A/B normalization, and 3-dot Jawi restoration (`چ ڠ ڤ ݢ ڽ ۏ`).
+  - **Standards & Archival Extraction**: **W3C hOCR 1.2** spatial export, **Archival NER** (`PERSON`/`ORG`/`LOCATION`/`DATE`/`REF_CODE`) + deterministic **Hijri → Masihi** date conversion, and **OMR** checkbox detection.
+- **Dual-Track Parallel Scene/Text Triage & Grounded PDF QA**: Runs concurrent scene and document analysis tracks for uploaded imagery, and answers multi-page PDF questions strictly grounded in extracted page text and archival metadata.
+- **DBP `ms-MY` Archival Translation with Anti-Indonesian Gate** (`arkib_translate_dbp`): Enforces Standard Bahasa Melayu Malaysia (`ms-MY`, DBP lexicon) with glossary lock and automated Indonesian leakage detection and rewrite.
+- **3-Stage Photo Restoration, Conservation Lab & Before/After Comparison Studio**:
+  - Smart-routed 3-stage photo restoration (`Restormer ONNX -> Real-ESRGAN -> Archival Contrast`) and 5-step Jawi manuscript enhancement.
+  - Assesses resolution, lighting, readability, and **tear / faded / mold / aging** (`none` / `light` / `medium` / `heavy`), and opens an interactive **Before & After Comparison Studio** (`Split Slider | Side-by-Side`, `Side-by-Side Diff | Unified Diff`, changed-pages-only PDF/DOCX/TXT diff, Conservation & Integrity metrics, Intake Metadata table, and Format Migration Fidelity).
+- **Biometric Face Recognition & 4-Layer Media Forensics**:
+  - Local **ONNX Runtime (`ort`, `GraphOptimizationLevel::Level3`)** with **YuNet** 5-point landmarks + Umeyama similarity affine alignment, **MobileFaceNet 512-D** / **CLIP ViT-B/32 768-D**, anti-false-positive cosine thresholds (`>= 0.45` MobileFaceNet / `>= 0.88` CLIP), and perceptual `aHash` auto-gallery capture.
+  - 4-layer authenticity forensics combining archive duplicate checks, C2PA/JUMBF/IPTC/XMP/PNG/bare-JPEG inspection, ELA/noise/blockiness/LSB pixel forensics, and zero-temperature Vision-AI forensic audits.
+- **LibreChat UI, Live Execution Traces, HITL Feedback & Chain-of-Custody Governance**:
+  - Native **LibreChat UI** integration with **live execution traces**, a **37-letter Jawi virtual keyboard**, **SQLite WAL staged/verified HITL feedback**, and **SHA-256 chain-of-custody audit logging**.
+  - Two-tier role boundary (**Guest** default in chat vs. authenticated **Admin**), **Native Rust DOCX/PDF Export** (with RTL `<w:bidi/><w:rtl/>` Jawi), **AI Upload Auto-Fill**, **Maintainable Categories CRUD**, and **Click Preference Learning**.
 
 ---
 
@@ -141,8 +159,7 @@ flowchart TD
 | [src/vision_ops.rs](src/vision_ops.rs) | Native Rust EXIF orientation, 16×16 perceptual `aHash`, red-ink rubrication detection (*dakwat merah*), $O(1)$ integral-image Sauvola thresholding (70/30 blend), and 3–4 line OCR chunking. |
 | [src/jawi.rs](src/jawi.rs) | Zero-`unsafe` Modern + Classical Jawi decoder: NFKC + Lam-Alif/Kaf/Yeh/Ga Unicode normalization, dotless *rasm* skeleton dropped-dot (*titik*) repair, FST DBP lexicon lookup, morphology, and Hijri→Masihi colophon converter. |
 | [src/ocr_pipeline.rs](src/ocr_pipeline.rs) | Strict **OCR (`PyMuPDF` + `ImageMagick` + `PaddleOCR`)** & **HTR (`ImageMagick` + `Kraken`)** multi-track pipeline: Native Rust layout analyzer (`matan`, `marginalia`, `colophon`, `table`, `stamp_or_seal`), Track A/B/C script router, 48/64 px curved-baseline line dewarper, and additive `< 0.75` `Jawi-OCR-Qwen-v2` fallback gate. |
-| [src/translate.rs](src/translate.rs) | 4-Step Regionalized `ms-MY` (DBP) translation engine: deterministic archival glossary lock, `TranslateGemma` / VLM translation, Indonesian leakage detection gate (lexicon + optional FastText `lid.176.bin`), and Tier A/B automated rewrite (also wired into Jawi decoding). |
-| [src/translate.rs](src/translate.rs) | 4-step Bahasa Melayu Malaysia (`ms-MY`, DBP) translation with Indonesian leakage gate & glossary enforcement. |
+| [src/translate.rs](src/translate.rs) | 4-Step Regionalized `ms-MY` (DBP) translation engine: deterministic archival glossary lock, `TranslateGemma` / VLM translation, Anti-Indonesian leakage detection gate (lexicon + optional FastText `lid.176.bin`), and Tier A/B automated rewrite (also wired into Jawi decoding). |
 | [src/export.rs](src/export.rs) | 100% Native Rust OOXML **DOCX** (`zip` + native `<w:bidi/><w:rtl/>` Jawi + Rumi) and multi-page A4 **PDF** (`lopdf`) generator for archival documents and audit reports. |
 | [src/forensics.rs](src/forensics.rs) | Single-read/single-decode 4-layer authenticity engine (C2PA/JUMBF, IPTC, XMP, PNG chunks, raw JPEG segments, 8×8 ELA/noise/blockiness/LSB, Vision-AI fusion), duplicate guard, and SHA-256 manifest audit. |
 | [src/conservation.rs](src/conservation.rs) | Native Rust quality scoring, 4-class damage classifier (`tear`, `faded`, `mold`, `aging`), **3-Stage Smart-Routed Photo Restoration** (`Restormer ONNX -> Real-ESRGAN 2x/4x/Anime -> Archival Contrast`), and **5-Step Jawi Manuscript Enhancement** (Deskew, Illumination Flattening, Red-Ink Split, Bilateral/NAFNet, Dual Visual + Titik-Safe Sauvola Output). |
@@ -168,7 +185,8 @@ Arkib Canvas opens natively alongside LibreChat (`40–50%` resizable split-scre
 
 1. **📜 Mode 1 — Jawi & Manuscript OCR Workbench (`#arkib-canvas:ocr:<id>`)**:
    - Interactive scan zoom/pan + clickable 3–4 line OCR strip selector with rubrication badges.
-   - 6-key Malay Jawi helper bar (`چ ڠ ڤ ݢ ڽ ۏ`) + 250 ms deterministic live Rumi preview, FST coverage badge, and Hijri→Masihi colophon bar.
+   - **37-letter Jawi virtual keyboard** (full Malay Jawi alphabet including `چ ڠ ڤ ݢ ڽ ۏ`) + 250 ms deterministic live Rumi preview powered by the **45,212-entry FST DBP lexicon**, FST coverage badge, and Hijri→Masihi colophon bar.
+   - **SQLite WAL staged/verified HITL feedback** so human-confirmed Jawi/Rumi corrections and word-split rules are safely staged, verified, and applied to live decoding.
    - **Live Before → After OCR Diff** with segmented **`[ Side-by-Side Diff | Unified Diff ]`** toggle, green `DBP Coverage` delta pill, and gold `Hijri → Masihi` pill.
    - One-click **`📄 DOCX`** (RTL Jawi + Rumi) & **`📕 PDF`** export, plus **Save to Archive** and optional **Teach a New Jawi Word** dictionary append.
 2. **🪪 Mode 2 — Identity & Photo Enrollment Canvas (`#arkib-canvas:enroll:<id>`)**:
@@ -348,7 +366,7 @@ Open **LibreChat (`http://localhost:3080`)** and click the **Admin Portal** shie
 
 ```text
 ├── build.rs                        # Build-time FST DBP Jawi lexicon compiler
-├── Cargo.toml                      # Native Rust package manifest (arkib-server v2.0.0)
+├── Cargo.toml                      # Native Rust package manifest (arkib-server)
 ├── Cargo.lock                      # Reproducible Rust dependency lockfile
 ├── src/                            # 100% safe Rust (#![forbid(unsafe_code)])
 │   ├── main.rs                     # Tokio + Axum server, /health, RAII InFlightGuard & CLI
@@ -383,7 +401,7 @@ Open **LibreChat (`http://localhost:3080`)** and click the **Admin Portal** shie
 ├── models/
 │   └── Modelfile                   # Ollama Modelfile for qwen3-vl:4b-instruct-16k
 ├── reports/
-│   └── pipeline_diagram.svg        # Updated ArkibVision v2.0.0 architecture diagram
+│   └── pipeline_diagram.svg        # ArkibVision architecture diagram
 ├── Dockerfile                      # Multi-stage Native Rust Docker image with HEALTHCHECK
 ├── start.bat                       # One-click launch (Ollama + arkib-server.exe + LibreChat)
 ├── stop.bat                        # One-click shutdown for arkib-server.exe
@@ -415,13 +433,14 @@ Open **LibreChat (`http://localhost:3080`)** and click the **Admin Portal** shie
 ## 14. Testing & Verification
 
 ```powershell
-# Format check + strict zero-warning lint
+# Format check + strict zero-warning lint (0 compiler warnings)
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 
-# Run all 40 unit tests (biometrics, vector store, vision ops, FST Jawi & Hijri colophon,
-# ancient scripts, DOCX/PDF export, forensics, conservation, compare studio, categories,
-# revisions, audit rules/outliers, click preferences, behavior analytics, canvas, monitor, MCP)
+# Run all 104 passing unit tests (biometrics, vector store, vision ops, 45,212-entry FST Jawi &
+# Hijri colophon, 10-pillar IDP / hOCR / NER / OMR, Dual-Track triage, DOCX/PDF export,
+# forensics, conservation, compare studio, categories, revisions, SHA-256 audit rules/outliers,
+# click preferences, behavior analytics, canvas, monitor, SQLite WAL HITL feedback, MCP)
 cargo test
 
 # Verify Admin Portal & Canvas frontend JS syntax
@@ -458,7 +477,7 @@ ArkibVision exposes a standalone HTTP REST & OpenAI-compatible API on **`http://
 | **`POST`** | `http://localhost:8005/v1/chat/completions` | Run Jawi HTR, Document OCR, Malay Translator, Image Restoration, Face Biometrics, Media Forensics, or Multi-Agent Orchestrator directly. |
 | **`POST`** | `http://localhost:3080/api/agents/v1/chat/completions` | Call any of the 8 LibreChat-managed ArkibVision Agents via Bearer Agent API Key (`Authorization: Bearer <key>`). |
 | **`POST`** | `http://localhost:8005/v1/idp/analyze` | Run Intelligent Document Processing bundle: Archival NER (`PERSON`/`ORG`/`LOCATION`/`DATE`/`REF_CODE`), W3C hOCR 1.2 export, and OMR checkbox detection. |
-| **`POST`** | `http://localhost:8005/v1/jawi-feedback` | Save a human-confirmed Jawi/Rumi correction or word-split rule to live memory (`data/memory/jawi_corrections.jsonl`). |
+| **`POST`** | `http://localhost:8005/v1/jawi-feedback` | Save a human-confirmed Jawi/Rumi correction or word-split rule to SQLite WAL staged/verified HITL feedback memory. |
 | **`DELETE`** | `http://localhost:8005/v1/jawi-feedback` | Undo/remove a previously saved Jawi correction (`{"raw_ocr":"..."}`). |
 | **`POST`** | `http://localhost:8005/admin/api/login` | Authenticate an Admin session (`{"username":"admin","password":"..."}`). |
 | **`POST`** | `http://localhost:8011/htr` | Send a base64 Jawi image directly to Kraken 7.3 (`{"image_base64":"...","bidi_reordering":"R"}`). |

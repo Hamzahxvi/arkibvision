@@ -3,6 +3,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+    environment:
+      - CUSTOM_FOOTER=ArkibVision
     volumes:
       - type: bind
         source: ./librechat.yaml

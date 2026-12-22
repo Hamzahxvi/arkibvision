@@ -11281,9 +11281,16 @@
       }
     });
 
-    // 2. Hide center landing/welcome feather or robot circle icon above the greeting
+    // 2. Hide center landing/welcome feather or robot circle icon (and its outer empty circle) next to the greeting
     var mainEl = document.querySelector('main');
     if (mainEl) {
+      mainEl.querySelectorAll('.avatar-stroke').forEach(function (strokeEl) {
+        if (strokeEl.closest('form') || strokeEl.closest('.agent-turn') || strokeEl.closest('button') || strokeEl.closest('#rf-admin-stage') || strokeEl.closest('#ac-drawer')) return;
+        var outer = strokeEl.parentElement;
+        if (outer && outer !== mainEl && /\bsize-10\b/.test(outer.className || '')) {
+          outer.style.display = 'none';
+        }
+      });
       mainEl.querySelectorAll('img[src*="logo"], img[src*="feather"], svg').forEach(function (el) {
         if (el.closest('form') || el.closest('.agent-turn') || el.closest('button') || el.closest('#rf-admin-stage') || el.closest('#ac-drawer')) return;
         var r = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
