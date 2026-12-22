@@ -3167,98 +3167,115 @@ pub async fn execute_plan(
                 if !current_image.is_empty() {
                     trace_push(
                         "Holistic Visual Breakdown (qwen3-vl)",
-                        "Analyzing layout, printed text, Jawi script & visuals via multimodal VLM",
+                        "Downscaling image (<=1024px) & sending directly to qwen3-vl (num_ctx=4096)",
                         "tool",
                     );
                     let (prompt_only, _) = split_prompt_and_attached_doc(&current_text);
                     let (sys_vlm, user_vlm, is_en) = build_holistic_image_prompt(&prompt_only);
 
-                    let img_b64_opt = std::fs::read(&current_image).ok().map(|bytes| {
-                        crate::vision_ops::encode_image_bytes_b64(&bytes, 1024, 85)
-                            .unwrap_or_else(|_| base64::engine::general_purpose::STANDARD.encode(&bytes))
-                    });
-
-                    let vlm_reply = if let Some(b64_img) = img_b64_opt {
-                        let _guard = acquire_ollama_guard().await;
-                        let body = json!({
-                            "model": service.cfg.vision_model,
-                            "stream": false,
-                            "think": false,
-                            "keep_alive": "30m",
-                            "options": {
-                                "temperature": 0.15,
-                                "num_predict": 2048,
-                                "num_ctx": crate::config::OLLAMA_UNIFORM_NUM_CTX.max(16384)
-                            },
-                            "messages": [
-                                { "role": "system", "content": sys_vlm },
-                                {
-                                    "role": "user",
-                                    "content": user_vlm,
-                                    "images": [b64_img]
-                                }
-                            ]
+                    let img_b64_res: Result<String, String> = std::fs::read(&current_image)
+                        .map_err(|e| format!("Gagal membaca fail imej: {e}"))
+                        .and_then(|bytes| {
+                            crate::vision_ops::encode_image_bytes_b64(&bytes, 1024, 85)
+                                .or_else(|_| Ok(base64::engine::general_purpose::STANDARD.encode(&bytes)))
                         });
-                        match service
-                            .http
-                            .post(&service.cfg.ollama_url)
-                            .timeout(std::time::Duration::from_secs(120))
-                            .json(&body)
-                            .send()
-                            .await
-                        {
-                            Ok(r) if r.status().is_success() => r
-                                .json::<Value>()
+
+                    let vlm_result: Result<String, String> = match img_b64_res {
+                        Ok(b64_img) => {
+                            let _guard = acquire_ollama_guard().await;
+                            let body = json!({
+                                "model": service.cfg.vision_model,
+                                "stream": false,
+                                "think": false,
+                                "keep_alive": "30m",
+                                "options": {
+                                    "temperature": 0.2,
+                                    "num_predict": 1536,
+                                    "num_ctx": 4096
+                                },
+                                "messages": [
+                                    { "role": "system", "content": sys_vlm },
+                                    {
+                                        "role": "user",
+                                        "content": user_vlm,
+                                        "images": [b64_img]
+                                    }
+                                ]
+                            });
+                            match service
+                                .http
+                                .post(&service.cfg.ollama_url)
+                                .timeout(std::time::Duration::from_secs(180))
+                                .json(&body)
+                                .send()
                                 .await
-                                .ok()
-                                .and_then(|v| {
-                                    v.pointer("/message/content")
-                                        .and_then(Value::as_str)
-                                        .map(|s| s.trim().to_string())
-                                })
-                                .filter(|s| !s.is_empty()),
-                            _ => None,
+                            {
+                                Ok(r) => {
+                                    let status = r.status();
+                                    if status.is_success() {
+                                        match r.json::<Value>().await {
+                                            Ok(v) => v
+                                                .pointer("/message/content")
+                                                .and_then(Value::as_str)
+                                                .map(|s| s.trim().to_string())
+                                                .filter(|s| !s.is_empty())
+                                                .ok_or_else(|| "Model visi memulangkan respons kosong.".to_string()),
+                                            Err(e) => Err(format!("Gagal menghuraikan JSON respons Ollama: {e}")),
+                                        }
+                                    } else {
+                                        let err_txt = r.text().await.unwrap_or_default();
+                                        let snippet: String = err_txt.chars().take(240).collect();
+                                        Err(format!("Ollama HTTP {status}: {snippet}"))
+                                    }
+                                }
+                                Err(e) => Err(format!("Ralat sambungan/masa tamat Ollama: {e}")),
+                            }
                         }
-                    } else {
-                        None
+                        Err(e) => Err(e),
                     };
 
-                    if let Some(reply) = vlm_reply {
-                        let polished = polish_holistic_vlm_reply(&reply, is_en);
-                        sections.push(polished.clone());
-                        trace_update_last(
-                            "Holistic Visual Breakdown (qwen3-vl)",
-                            format!("Generated structured multimodal analysis ({} chars)", polished.chars().count()),
-                            "done",
-                        );
-                        bus_msg.payload = json!({
-                            "engine": service.cfg.vision_model,
-                            "language": if is_en { "en" } else { "ms-MY" },
-                            "chars": polished.chars().count(),
-                        });
-                    } else {
-                        // Graceful fallback to arkib_describe_scene if Ollama VLM is unavailable
-                        let sc = call_tool(
-                            service,
-                            "arkib_describe_scene",
-                            json!({ "image_path": current_image }),
-                        )
-                        .await;
-                        let desc = sc
-                            .get("description")
-                            .or_else(|| sc.get("malay_description"))
-                            .or_else(|| sc.get("formatted_markdown"))
-                            .and_then(Value::as_str)
-                            .map(str::trim)
-                            .filter(|s| !s.is_empty())
-                            .unwrap_or("Analisis visual tidak dapat dijana buat masa ini; sila pastikan model visi tempatan aktif.");
-                        sections.push(desc.to_string());
-                        trace_update_last(
-                            "Holistic Visual Breakdown (qwen3-vl)",
-                            "Fallback scene description complete",
-                            "done",
-                        );
-                        bus_msg.payload = sc;
+                    match vlm_result {
+                        Ok(reply) => {
+                            let polished = polish_holistic_vlm_reply(&reply, is_en);
+                            sections.push(polished.clone());
+                            trace_update_last(
+                                "Holistic Visual Breakdown (qwen3-vl)",
+                                format!("Generated structured multimodal analysis ({} chars)", polished.chars().count()),
+                                "done",
+                            );
+                            bus_msg.payload = json!({
+                                "engine": service.cfg.vision_model,
+                                "language": if is_en { "en" } else { "ms-MY" },
+                                "chars": polished.chars().count(),
+                            });
+                        }
+                        Err(err) => {
+                            eprintln!(
+                                "[ArkibVision][holistic_image_analysis] VLM failed ({}): {}",
+                                service.cfg.vision_model, err
+                            );
+                            let err_msg = if is_en {
+                                format!(
+                                    "Unable to complete visual analysis via local vision model (`{}`): {err}",
+                                    service.cfg.vision_model
+                                )
+                            } else {
+                                format!(
+                                    "Tidak dapat melengkapkan analisis visual melalui model visi tempatan (`{}`): {err}",
+                                    service.cfg.vision_model
+                                )
+                            };
+                            sections.push(err_msg);
+                            trace_update_last(
+                                "Holistic Visual Breakdown (qwen3-vl)",
+                                format!("VLM error: {err}"),
+                                "done",
+                            );
+                            bus_msg.payload = json!({
+                                "engine": service.cfg.vision_model,
+                                "error": err,
+                            });
+                        }
                     }
                 }
             }
