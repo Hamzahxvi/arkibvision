@@ -56,18 +56,6 @@ curl http://127.0.0.1:8005/health
 
 ---
 
-## Interface & Demo
-
-> Replace these placeholders with live captures from `http://localhost:3080`.
-
-![ArkibVision LibreChat UI Overview](docs/assets/ui-overview.png)
-*LibreChat UI with royal archival theme, live execution traces, and Split-Screen Arkib Canvas.*
-
-![ArkibVision Jawi HITL Demo](docs/assets/jawi-hitl-demo.gif)
-*Kraken 7.3 Jawi HTR transcription, 37-letter Jawi virtual keyboard correction, and SQLite WAL HITL feedback.*
-
----
-
 ## Developer Reference
 
 ### Key HTTP Endpoints (`http://localhost:8005`)
