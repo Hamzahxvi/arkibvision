@@ -1125,22 +1125,53 @@ pub fn is_title_generation_request(messages: &[Value]) -> bool {
         }
     }
     let low = combined.to_ascii_lowercase();
-    let has_title_cue = low.contains("concise title")
+    low.contains("concise title")
         || low.contains("5-word-or-less title")
+        || low.contains("5 words or less")
         || low.contains("2-5 word title")
+        || low.contains("3-5 word title")
         || low.contains("3-6 word title")
         || low.contains("short title")
         || low.contains("generate a title")
+        || low.contains("provide a title")
+        || low.contains("suggest a title")
+        || low.contains("create a title")
         || low.contains("title for this conversation")
         || low.contains("title for the conversation")
         || low.contains("summarize this conversation into a title")
         || low.contains("provide a concise, 5-word")
-        || (low.contains("title") && low.contains("conversation:") && low.contains("title:"));
-    has_title_cue
+        || low.contains("tajuk ringkas")
+        || low.contains("tajuk perbualan")
+        || (low.contains("title")
+            && (low.contains("conversation:") || (low.contains("user:") && low.contains("assistant:")))
+            && low.contains("title:"))
 }
 
-/// Sanitizes an LLM- or heuristic-generated chat title into a clean 3-6 word plain-text string
-/// with zero quotes, markdown markers, or `Title:` prefixes.
+fn is_generic_placeholder_title(title: &str) -> bool {
+    let low = title.trim().to_ascii_lowercase();
+    low.is_empty()
+        || matches!(
+            low.as_str(),
+            "file attached"
+                | "image attached"
+                | "image uploaded"
+                | "document attached"
+                | "attached file"
+                | "attached document"
+                | "new chat"
+                | "untitled"
+                | "perbualan arkibvision"
+                | "no text"
+                | "file upload"
+                | "uploaded image"
+        )
+        || low.starts_with("file attached")
+        || low.starts_with("image attached")
+        || low.starts_with("attached document")
+}
+
+/// Sanitizes an LLM- or heuristic-generated chat title into a crisp 3–5 word plain-text string
+/// with proper spacing, zero quotes, zero markdown markers, zero `Title:` prefixes, and no trailing punctuation.
 pub fn sanitize_generated_title(raw: &str) -> String {
     let first_line = raw
         .lines()
@@ -1148,17 +1179,39 @@ pub fn sanitize_generated_title(raw: &str) -> String {
         .find(|l| !l.is_empty())
         .unwrap_or("");
     let mut s = first_line.to_string();
-    for prefix in ["Title:", "title:", "Tajuk:", "tajuk:", "Chat Title:", "Topic:"] {
+    for prefix in [
+        "Title:",
+        "title:",
+        "Tajuk:",
+        "tajuk:",
+        "Chat Title:",
+        "Topic:",
+        "Summary:",
+    ] {
         if let Some(rest) = s.strip_prefix(prefix) {
             s = rest.trim().to_string();
         }
     }
     s = s
-        .trim_matches(|c: char| matches!(c, '"' | '\'' | '`' | '*' | '#' | '-' | ':' | ' '))
         .replace("**", "")
         .replace("__", "")
-        .replace('`', "");
-    let words: Vec<&str> = s.split_whitespace().take(6).collect();
+        .replace('`', "")
+        .trim_matches(|c: char| {
+            matches!(
+                c,
+                '"' | '\'' | '“' | '”' | '‘' | '’' | '*' | '#' | '-' | ':' | '.' | '!' | '?' | ',' | ';' | ' '
+            )
+        })
+        .to_string();
+    let words: Vec<String> = s
+        .split_whitespace()
+        .take(5)
+        .map(|w| {
+            w.trim_end_matches(|c: char| matches!(c, '.' | '!' | '?' | ',' | ';' | ':'))
+                .to_string()
+        })
+        .filter(|w| !w.is_empty())
+        .collect();
     if words.is_empty() {
         "Perbualan ArkibVision".to_string()
     } else {
@@ -1166,58 +1219,313 @@ pub fn sanitize_generated_title(raw: &str) -> String {
     }
 }
 
-/// Deterministic 0ms fallback title extractor when the local Ollama LLM is unavailable.
-pub fn extract_title_fallback_from_messages(messages: &[Value]) -> String {
-    let mut snippet = String::new();
-    for msg in messages.iter().rev() {
-        if let Some(Value::String(s)) = msg.get("content") {
-            // Try to grab the user's message inside LibreChat's "User: ..." or "Conversation: ..." block
-            for line in s.lines() {
-                let t = line.trim();
-                let tl = t.to_ascii_lowercase();
-                if let Some(rest) = t
-                    .strip_prefix("User:")
-                    .or_else(|| t.strip_prefix("user:"))
-                    .or_else(|| t.strip_prefix("Human:"))
-                {
-                    let r = rest.trim();
-                    if !r.is_empty() {
-                        snippet = r.to_string();
-                        break;
-                    }
-                } else if !tl.contains("title")
-                    && !tl.contains("conversation:")
-                    && !tl.starts_with("provide a concise")
-                    && !tl.starts_with("reply with only")
-                    && !tl.starts_with("assistant:")
-                    && t.len() >= 4
-                    && snippet.is_empty()
-                {
-                    snippet = t.to_string();
+fn has_jawi_script(s: &str) -> bool {
+    s.chars().any(|c| ('\u{0600}'..='\u{077F}').contains(&c))
+}
+
+fn is_attachment_only_user_text(s: &str) -> bool {
+    let t = s.trim();
+    if t.is_empty() {
+        return true;
+    }
+    let low = t.to_ascii_lowercase();
+    matches!(
+        low.as_str(),
+        "file attached" | "[image]" | "[file]" | "image" | "file" | "(empty)" | "none"
+    ) || low.starts_with("attached document(s):")
+        || low.starts_with("filename:")
+        || low.starts_with("data:image/")
+}
+
+/// Extracts `(user_text, assistant_text, optional_filename)` from LibreChat's title-generation messages.
+fn parse_title_conversation_parts(messages: &[Value]) -> (String, String, Option<String>) {
+    let mut user_lines: Vec<String> = Vec::new();
+    let mut asst_lines: Vec<String> = Vec::new();
+    let mut filename_opt: Option<String> = None;
+
+    for msg in messages {
+        let role = msg.get("role").and_then(Value::as_str).unwrap_or("");
+        let content_str = match msg.get("content") {
+            Some(Value::String(s)) => s.clone(),
+            Some(Value::Array(parts)) => parts
+                .iter()
+                .filter_map(|p| p.get("text").and_then(Value::as_str))
+                .collect::<Vec<_>>()
+                .join("\n"),
+            _ => continue,
+        };
+
+        if filename_opt.is_none() {
+            let fname = crate::orchestrator::extract_doc_filename(&content_str);
+            if fname != "Dokumen Dilampirkan" {
+                filename_opt = Some(fname);
+            }
+        }
+
+        // Parse embedded "Conversation:\nUser: ...\nAssistant: ..." blocks
+        let mut active_speaker: Option<&str> = None;
+        let mut found_embedded = false;
+        for raw_line in content_str.lines() {
+            let t = raw_line.trim();
+            let tl = t.to_ascii_lowercase();
+            if tl == "title:" || tl.starts_with("title:") && t.len() <= 8 {
+                active_speaker = None;
+                continue;
+            }
+            if let Some(rest) = t
+                .strip_prefix("User:")
+                .or_else(|| t.strip_prefix("user:"))
+                .or_else(|| t.strip_prefix("Human:"))
+            {
+                found_embedded = true;
+                active_speaker = Some("user");
+                let r = rest.trim();
+                if !r.is_empty() {
+                    user_lines.push(r.to_string());
+                }
+            } else if let Some(rest) = t
+                .strip_prefix("Assistant:")
+                .or_else(|| t.strip_prefix("assistant:"))
+                .or_else(|| t.strip_prefix("AI:"))
+            {
+                found_embedded = true;
+                active_speaker = Some("assistant");
+                let r = rest.trim();
+                if !r.is_empty() {
+                    asst_lines.push(r.to_string());
+                }
+            } else if let Some(sp) = active_speaker
+                && !t.is_empty()
+                && !tl.starts_with("provide a concise")
+                && !tl.starts_with("reply with only")
+            {
+                if sp == "user" {
+                    user_lines.push(t.to_string());
+                } else {
+                    asst_lines.push(t.to_string());
                 }
             }
-            if !snippet.is_empty() {
-                break;
+        }
+
+        // Fallback for multi-turn messages without embedded User:/Assistant: prefixes
+        if !found_embedded && role == "assistant" && !content_str.trim().is_empty() {
+            asst_lines.push(content_str.trim().to_string());
+        } else if !found_embedded
+            && role == "user"
+            && !content_str.to_ascii_lowercase().contains("concise title")
+            && !content_str.to_ascii_lowercase().contains("5 words or less")
+            && !content_str.to_ascii_lowercase().contains("title for this conversation")
+        {
+            user_lines.push(content_str.trim().to_string());
+        }
+    }
+
+    let user_raw = user_lines.join("\n");
+    let (user_clean, _) = crate::orchestrator::split_prompt_and_attached_doc(&user_raw);
+    let asst_clean = asst_lines.join("\n").trim().to_string();
+    (user_clean.trim().to_string(), asst_clean, filename_opt)
+}
+
+/// Decodes any Jawi spans in `text` into clean Rumi using `crate::jawi::decode_jawi_text`
+/// so the title generator never guesses raw Jawi phonetics.
+fn decode_jawi_for_title(text: &str) -> Option<String> {
+    if !has_jawi_script(text) {
+        return None;
+    }
+    let payload = crate::jawi::strip_jawi_prompt_prefix(text);
+    if payload.trim().is_empty() {
+        return None;
+    }
+    let dec = crate::jawi::decode_jawi_text(payload).ok()?;
+    let rumi = crate::orchestrator::format_jawi_text_only(&dec);
+    let clean = rumi.trim();
+    if clean.is_empty() || clean.contains("[Unknown word") {
+        None
+    } else {
+        Some(clean.to_string())
+    }
+}
+
+/// Extracts a clean 3–5 word title from an assistant response (e.g. `# Analisis ...`,
+/// `bertemakan Jata Negara`, or opening subject sentence) when the user message had no prompt.
+fn extract_title_from_assistant_reply(asst: &str, filename_opt: Option<&str>) -> String {
+    let trimmed = asst.trim();
+    if !trimmed.is_empty() {
+        // 1. Prefer an explicit top-level `# Analisis <Topic>` or `# <Title>` heading
+        for line in trimmed.lines().take(12) {
+            let t = line.trim();
+            if let Some(h) = t.strip_prefix("# ") {
+                let cleaned_h = h
+                    .trim()
+                    .replace('_', " ")
+                    .replace(".xlsx", "")
+                    .replace(".csv", "")
+                    .replace(".docx", "")
+                    .replace(".pdf", "");
+                let cand = sanitize_generated_title(&cleaned_h);
+                if !is_generic_placeholder_title(&cand) {
+                    return cand;
+                }
+            }
+        }
+
+        // 2. Check for explicit Malay/English topic phrases like "bertemakan X" or bolded topic in opening
+        let first_para = trimmed
+            .lines()
+            .map(str::trim)
+            .find(|l| !l.is_empty() && !l.starts_with('#') && !l.starts_with('|') && !l.starts_with('-'))
+            .unwrap_or("");
+        let low_fp = first_para.to_ascii_lowercase();
+        if let Some(pos) = low_fp.find("bertemakan ") {
+            let rest = &first_para[pos + "bertemakan ".len()..];
+            let topic = rest
+                .split([',', '.', ';', '('])
+                .next()
+                .unwrap_or("")
+                .trim();
+            if !topic.is_empty() {
+                return sanitize_generated_title(&format!("Analisis {topic}"));
+            }
+        }
+        if !first_para.is_empty() {
+            let cand = sanitize_generated_title(first_para);
+            if !is_generic_placeholder_title(&cand) {
+                return cand;
             }
         }
     }
-    let clean = snippet
-        .split_once("Attached document(s):")
-        .map(|(head, _)| head.trim())
-        .unwrap_or(snippet.trim());
-    sanitize_generated_title(clean)
+
+    // 3. Fallback to cleaned filename (never "File Attached")
+    if let Some(fname) = filename_opt {
+        let base = fname
+            .rsplit_once('.')
+            .map(|(stem, _)| stem)
+            .unwrap_or(fname)
+            .replace(['_', '-'], " ");
+        let cand = sanitize_generated_title(&format!("Analisis {base}"));
+        if !is_generic_placeholder_title(&cand) {
+            return cand;
+        }
+    }
+
+    "Analisis Dokumen ArkibVision".to_string()
+}
+
+/// Deterministic 0ms title builder that decodes Jawi via DBP lexicon, handles promptless
+/// image/file attachments from the assistant's reply, and formats clean 3–5 word titles.
+pub fn extract_title_fallback_from_messages(messages: &[Value]) -> String {
+    let (user_text, asst_text, filename_opt) = parse_title_conversation_parts(messages);
+    let user_low = user_text.to_ascii_lowercase();
+
+    // 1. Promptless or attachment-only user turn -> derive from assistant reply or filename
+    if is_attachment_only_user_text(&user_text) {
+        return extract_title_from_assistant_reply(&asst_text, filename_opt.as_deref());
+    }
+
+    // 2. Jawi transliteration turn -> never pass raw Jawi; use assistant Rumi or decoded Rumi
+    if has_jawi_script(&user_text) || user_low.contains("jawi") {
+        let rumi_opt = if !asst_text.trim().is_empty() && !has_jawi_script(&asst_text) {
+            Some(asst_text.lines().next().unwrap_or("").trim().to_string())
+        } else {
+            decode_jawi_for_title(&user_text)
+        };
+        let is_en = crate::orchestrator::prefers_english_for_image_prompt(&user_text)
+            || user_low.contains("convert")
+            || user_low.contains("transliterat");
+        if let Some(rumi) = rumi_opt
+            && !rumi.is_empty()
+        {
+            let short_rumi: String = rumi.split_whitespace().take(3).collect::<Vec<_>>().join(" ");
+            let prefix = if is_en { "Jawi to Rumi" } else { "Tukar Jawi" };
+            return sanitize_generated_title(&format!("{prefix} {short_rumi}"));
+        }
+        return if is_en {
+            "Jawi to Rumi Conversion".to_string()
+        } else {
+            "Tukar Jawi ke Rumi".to_string()
+        };
+    }
+
+    // 3. Translation turn -> crisp DBP / English translation title
+    if user_low.contains("translate") || user_low.contains("terjemah") {
+        let to_en = user_low.contains("to english") || user_low.contains("ke bahasa inggeris");
+        return if to_en {
+            if user_low.contains("terjemah") {
+                "Terjemahan Bahasa Inggeris".to_string()
+            } else {
+                "English Translation".to_string()
+            }
+        } else {
+            "Terjemahan Bahasa Melayu".to_string()
+        };
+    }
+
+    // 4. General prompt -> clean 3–5 word title
+    let cand = sanitize_generated_title(&user_text);
+    if is_generic_placeholder_title(&cand) {
+        extract_title_from_assistant_reply(&asst_text, filename_opt.as_deref())
+    } else {
+        cand
+    }
+}
+
+/// Builds a sanitized, Jawi-decoded, attachment-aware prompt for the local LLM title generator.
+pub fn build_title_generation_context(messages: &[Value]) -> String {
+    let (user_text, asst_text, filename_opt) = parse_title_conversation_parts(messages);
+    let mut ctx = String::new();
+
+    if is_attachment_only_user_text(&user_text) {
+        if let Some(ref fname) = filename_opt {
+            ctx.push_str(&format!("Uploaded file: {fname}\n"));
+        }
+        let asst_excerpt: String = asst_text.chars().take(900).collect();
+        ctx.push_str(&format!("Assistant analysis:\n{asst_excerpt}"));
+        return ctx;
+    }
+
+    // Replace any raw Jawi in user_text with decoded Rumi so the LLM never guesses Jawi phonetics
+    let safe_user = if has_jawi_script(&user_text) {
+        if let Some(rumi) = decode_jawi_for_title(&user_text) {
+            format!("Tukar Jawi ke Rumi: {rumi}")
+        } else if !asst_text.is_empty() && !has_jawi_script(&asst_text) {
+            let r: String = asst_text.chars().take(200).collect();
+            format!("Tukar Jawi ke Rumi: {r}")
+        } else {
+            "Tukar Jawi ke Rumi".to_string()
+        }
+    } else {
+        user_text.chars().take(400).collect()
+    };
+
+    ctx.push_str(&format!("User: {safe_user}\n"));
+    if !asst_text.is_empty() {
+        let safe_asst: String = asst_text
+            .chars()
+            .filter(|c| !('\u{0600}'..='\u{077F}').contains(c))
+            .take(500)
+            .collect();
+        ctx.push_str(&format!("Assistant: {}\n", safe_asst.trim()));
+    }
+    ctx
 }
 
 async fn generate_conversation_title(service: &Arc<ArkibService>, messages: &[Value]) -> String {
-    let mut convo_text = String::new();
-    for msg in messages {
-        if let Some(Value::String(s)) = msg.get("content") {
-            convo_text.push_str(s.trim());
-            convo_text.push('\n');
-        }
+    let (user_text, _asst_text, _fname) = parse_title_conversation_parts(messages);
+    // For Jawi transliteration and pure translation turns, deterministic DBP titles are instant,
+    // 100% accurate, and never hallucinate phonetics like "Verlamine Milisa".
+    let user_low = user_text.to_ascii_lowercase();
+    if has_jawi_script(&user_text)
+        || user_low.starts_with("translate")
+        || user_low.starts_with("terjemah")
+    {
+        return extract_title_fallback_from_messages(messages);
     }
-    let trimmed_convo: String = convo_text.chars().take(1200).collect();
-    let sys = "Return ONLY a concise 3 to 6 word title for this conversation in the same language as the user (Bahasa Melayu Malaysia or English). Do NOT use quotes, markdown, numbering, or prefixes like Title:.";
+
+    let trimmed_convo: String = build_title_generation_context(messages)
+        .chars()
+        .take(1200)
+        .collect();
+    let sys = "Return ONLY a crisp 3 to 5 word title for this conversation in proper Bahasa Melayu Malaysia (DBP) or English (matching the conversation language). NEVER output 'File Attached', 'Image Uploaded', or generic attachment labels. Use proper spacing, NO quotes, NO markdown, NO numbering, NO prefixes like Title:, and NO trailing punctuation.";
 
     let llm_result = {
         let _guard = crate::memory::acquire_ollama_guard().await;
@@ -1256,7 +1564,7 @@ async fn generate_conversation_title(service: &Arc<ArkibService>, messages: &[Va
 
     if let Some(raw) = llm_result {
         let cleaned = sanitize_generated_title(&raw);
-        if !cleaned.is_empty() && cleaned != "Perbualan ArkibVision" {
+        if !is_generic_placeholder_title(&cleaned) && !has_jawi_script(&cleaned) {
             return cleaned;
         }
     }
@@ -2230,8 +2538,8 @@ mod tests {
             "Laporan Latihan Industri Hamzah"
         );
         assert_eq!(
-            sanitize_generated_title("# Jawi Translation of Historical Letter Extra Words Here"),
-            "Jawi Translation of Historical Letter Extra"
+            sanitize_generated_title("# Jawi Translation of Historical Letter Extra Words Here."),
+            "Jawi Translation of Historical Letter"
         );
 
         // Normal user prompt must NOT trigger title fast path
@@ -2240,6 +2548,57 @@ mod tests {
             "content": "Tukarkan teks Jawi ini ke Rumi: سجاره نݢارا"
         })];
         assert!(!is_title_generation_request(&normal_msgs));
+
+        // (a) Jawi text chat title: decodes Jawi via DBP lexicon / assistant Rumi (never garbled phonetics)
+        let jawi_title_msgs = vec![
+            json!({
+                "role": "system",
+                "content": "Provide a concise title in 5 words or less for this conversation."
+            }),
+            json!({
+                "role": "user",
+                "content": "Conversation:\nUser: Tukarkan teks Jawi ini ke Rumi: ڤرليمن مليسيا مڠمبيل لڠکه درستيک\nAssistant: Parlimen Malaysia mengambil langkah drastik.\nTitle:"
+            }),
+        ];
+        assert!(is_title_generation_request(&jawi_title_msgs));
+        let jawi_title = extract_title_fallback_from_messages(&jawi_title_msgs);
+        assert!(jawi_title.contains("Parlimen Malaysia"), "Expected decoded Rumi in title, got: {jawi_title}");
+        assert!(!has_jawi_script(&jawi_title));
+        assert!(jawi_title.split_whitespace().count() <= 5);
+        let jawi_ctx = build_title_generation_context(&jawi_title_msgs);
+        assert!(!has_jawi_script(&jawi_ctx), "Raw Jawi must NEVER be sent to title LLM: {jawi_ctx}");
+
+        // (b) Promptless image chat title: derived from assistant reply, NEVER "File Attached"
+        let img_title_msgs = vec![
+            json!({
+                "role": "system",
+                "content": "Provide a concise title for this conversation (5 words or less)."
+            }),
+            json!({
+                "role": "user",
+                "content": "Conversation:\nUser: \nAssistant: Halaman buku teks pelajar untuk subjek Seni Bahasa, bertemakan Jata Negara, yang memaparkan lambang rasmi Kerajaan Malaysia.\nTitle:"
+            }),
+        ];
+        assert!(is_title_generation_request(&img_title_msgs));
+        let img_title = extract_title_fallback_from_messages(&img_title_msgs);
+        assert_eq!(img_title, "Analisis Jata Negara");
+        assert!(!is_generic_placeholder_title(&img_title));
+
+        // (c) Translation chat title: crisp Bahasa Melayu (DBP) / English title without trailing punctuation
+        let tr_title_msgs = vec![
+            json!({
+                "role": "system",
+                "content": "Generate a title in 5 words or less."
+            }),
+            json!({
+                "role": "user",
+                "content": "Conversation:\nUser: Translate to Bahasa Melayu: The National Archives preserves historical records.\nAssistant: Arkib Negara menyimpan rekod sejarah.\nTitle:"
+            }),
+        ];
+        assert!(is_title_generation_request(&tr_title_msgs));
+        let tr_title = extract_title_fallback_from_messages(&tr_title_msgs);
+        assert_eq!(tr_title, "Terjemahan Bahasa Melayu");
+        assert!(!tr_title.ends_with('.'));
     }
 
     #[test]
