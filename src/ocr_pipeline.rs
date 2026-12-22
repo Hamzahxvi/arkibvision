@@ -457,7 +457,8 @@ pub fn analyze_layout_and_route(
     let diacritic_dot_ratio = tiny_dot_runs as f64 / total_runs.max(1) as f64;
     let cursive_span_ratio = long_cursive_runs as f64 / total_runs.max(1) as f64;
 
-    // 8. Stage 2 Track Decision
+    // 8. Stage 2 Track Decision (Domain-Aware: natural_scene_photo NEVER routes to handwritten manuscript)
+    let domain = classify_image_domain(&work);
     let (track, confidence, rationale) = if let Some(forced) = OcrTrack::from_override(track_override)
     {
         (
@@ -465,8 +466,32 @@ pub fn analyze_layout_and_route(
             1.0_f64,
             format!("Manual track override selected: {}", forced.display_label()),
         )
+    } else if domain.is_natural_scene {
+        // Outdoor / signboard photo: beige signboards & outdoor foliage trigger false aged_paper_pct
+        // and rubrication cues, so NEVER route natural_scene_photo to TrackCHandwrittenManuscript.
+        if diacritic_dot_ratio > 0.38 && cursive_span_ratio > 0.030 {
+            (
+                OcrTrack::TrackBPrintedJawiShapeOnly,
+                0.82_f64,
+                format!(
+                    "Natural scene photo (signboard/outdoor) with Jawi script cues — bypassed handwritten manuscript track (aged_paper={:.0}%, titik_ratio={:.2})",
+                    aged_paper_ratio * 100.0,
+                    diacritic_dot_ratio
+                ),
+            )
+        } else {
+            (
+                OcrTrack::TrackAPrintedRumi,
+                0.84_f64,
+                format!(
+                    "Natural scene photo (signboard/outdoor) — bypassed handwritten manuscript track (aged_paper={:.0}%, rubrication={})",
+                    aged_paper_ratio * 100.0,
+                    has_rubrication
+                ),
+            )
+        }
     } else {
-        // Heuristic scoring across Tracks A / B / C
+        // Heuristic scoring across Tracks A / B / C for archival manuscripts & documents
         let manuscript_score: f64 = (if has_rubrication { 0.35 } else { 0.0 })
             + (if aged_paper_ratio > 0.30 { 0.25 } else { 0.0 })
             + (if line_height_cv > 0.34 { 0.25 } else { 0.0 })
@@ -674,7 +699,6 @@ pub fn analyze_layout_and_route(
     }
 
     let elapsed_ms = t0.elapsed().as_millis() as u64;
-    let domain = classify_image_domain(&work);
     let signboard_roi = if domain.is_natural_scene {
         detect_signboard_roi(&work)
     } else {
@@ -1805,6 +1829,88 @@ fn bbox_iou(a: [u32; 4], b: [u32; 4]) -> f64 {
 /// blur check so soft archival newsprint is never misrouted to Photo Restoration.
 ///
 /// Returns `(is_document_dominant, text_zone_count, text_area_ratio, detector_label)`.
+/// When `DocLayout-YOLO` detects sparse scene-text zones (e.g., an outdoor signboard or banner
+/// occupying `< 40%` of a wide photo), crop the image to the padded union bounding box of the
+/// detected text zones so background trees/people are not treated as newspaper columns and
+/// CPU VLM latency is reduced. Returns `Some(cropped_png_path)` only when a meaningful crop
+/// (`union_area < 0.85 * img_area`) is produced.
+pub fn crop_sparse_doclayout_text_union(
+    cfg: &AppConfig,
+    image_path: &Path,
+) -> Option<String> {
+    let orig = image::open(image_path).ok()?;
+    let (w, h) = orig.dimensions();
+    let img_area = (f64::from(w) * f64::from(h)).max(1.0);
+    let model_path = find_doclayout_yolo_onnx(cfg)?;
+    let zones = run_doclayout_yolo_onnx(cfg, &model_path, &orig, false).ok()?;
+    if zones.is_empty() {
+        return None;
+    }
+
+    let mut text_zones = 0usize;
+    let mut text_area = 0.0f64;
+    let mut min_x0 = w;
+    let mut min_y0 = h;
+    let mut max_x1 = 0u32;
+    let mut max_y1 = 0u32;
+
+    for z in &zones {
+        let is_text_zone = !matches!(z.zone_type, "figure" | "photo" | "seal" | "image");
+        if is_text_zone {
+            text_zones += 1;
+            let x0 = z.bbox[0].min(w);
+            let y0 = z.bbox[1].min(h);
+            let x1 = z.bbox[2].min(w);
+            let y1 = z.bbox[3].min(h);
+            let zw = f64::from(x1.saturating_sub(x0));
+            let zh = f64::from(y1.saturating_sub(y0));
+            text_area += zw * zh;
+            if x0 < min_x0 {
+                min_x0 = x0;
+            }
+            if y0 < min_y0 {
+                min_y0 = y0;
+            }
+            if x1 > max_x1 {
+                max_x1 = x1;
+            }
+            if y1 > max_y1 {
+                max_y1 = y1;
+            }
+        }
+    }
+
+    let ratio = (text_area / img_area).clamp(0.0, 1.0);
+    if text_zones == 0 || ratio >= 0.40 || max_x1 <= min_x0 || max_y1 <= min_y0 {
+        return None;
+    }
+
+    let pad_x = ((f64::from(w) * 0.04).round() as u32).max(16);
+    let pad_y = ((f64::from(h) * 0.04).round() as u32).max(16);
+    let cx0 = min_x0.saturating_sub(pad_x);
+    let cy0 = min_y0.saturating_sub(pad_y);
+    let cx1 = (max_x1 + pad_x).min(w);
+    let cy1 = (max_y1 + pad_y).min(h);
+    let cw = cx1.saturating_sub(cx0).max(1);
+    let ch = cy1.saturating_sub(cy0).max(1);
+
+    // Only crop if the padded union meaningfully trims the background (< 85% of full frame)
+    if (f64::from(cw) * f64::from(ch)) / img_area >= 0.85 {
+        return None;
+    }
+
+    let cropped = orig.crop_imm(cx0, cy0, cw, ch);
+    let dir = cfg.project_root.join("data").join("temp_chat_uploads");
+    let _ = std::fs::create_dir_all(&dir);
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let out_path = dir.join(format!("jawi_text_union_{ts}.png"));
+    cropped.save(&out_path).ok()?;
+    Some(out_path.to_string_lossy().to_string())
+}
+
 pub fn detect_document_layout_ratio(
     cfg: &AppConfig,
     image_path: &Path,
@@ -1822,17 +1928,43 @@ pub fn detect_document_layout_ratio(
     {
         let mut text_zones = 0usize;
         let mut text_area = 0.0f64;
+        let mut max_conf = 0.0f64;
         for z in &zones {
-            let is_text_zone = !matches!(z.zone_type, "figure" | "photo" | "seal" | "image");
-            if is_text_zone {
-                text_zones += 1;
-                let zw = f64::from(z.bbox[2].saturating_sub(z.bbox[0]));
-                let zh = f64::from(z.bbox[3].saturating_sub(z.bbox[1]));
-                text_area += zw * zh;
+            // Exclude non-body / UI-overlay / abandon classes (DocLayout-YOLO cls 2 = abandon -> "marginalia")
+            let is_text_zone = matches!(
+                z.zone_type,
+                "main_text" | "main_jawi" | "table" | "rubrication" | "title" | "plain_text"
+            );
+            if !is_text_zone || z.confidence < 0.35 {
+                continue;
+            }
+            let zw = f64::from(z.bbox[2].saturating_sub(z.bbox[0]));
+            let zh = f64::from(z.bbox[3].saturating_sub(z.bbox[1]));
+            let box_ratio = (zw * zh) / img_area;
+            let cx = (f64::from(z.bbox[0]) + f64::from(z.bbox[2])) * 0.5 / f64::from(w.max(1));
+            let cy = (f64::from(z.bbox[1]) + f64::from(z.bbox[3])) * 0.5 / f64::from(h.max(1));
+            let in_corner = (cx < 0.22 || cx > 0.78) && (cy < 0.20 || cy > 0.80);
+            // Ignore tiny isolated corner UI overlays (timestamps like "0:07", mute icons, watermarks)
+            if box_ratio < 0.012 || (in_corner && box_ratio < 0.025) {
+                continue;
+            }
+            text_zones += 1;
+            text_area += zw * zh;
+            if z.confidence > max_conf {
+                max_conf = z.confidence;
             }
         }
         let ratio = (text_area / img_area).clamp(0.0, 1.0);
-        let is_doc = text_zones >= 2 || ratio >= 0.18;
+        // Require dominant text coverage rather than tiny isolated overlays
+        let is_doc = (text_zones >= 2 && ratio >= 0.045) || (text_zones >= 1 && ratio >= 0.14);
+        eprintln!(
+            "[ArkibVision][layout] engine=DocLayout-YOLO ONNX raw_boxes={} kept_text_zones={} area_ratio={:.3} max_conf={:.2} is_doc={}",
+            zones.len(),
+            text_zones,
+            ratio,
+            max_conf,
+            is_doc
+        );
         return (is_doc, text_zones, ratio, "DocLayout-YOLO ONNX");
     }
 
@@ -2740,5 +2872,60 @@ mod tests {
                 .expect("YOLOv8n ONNX should run cleanly on CPU");
             assert!(objs.len() < 500);
         }
+    }
+
+    #[test]
+    fn test_natural_scene_photo_never_routes_to_handwritten_manuscript() {
+        // Synthetic outdoor park photo (640x360):
+        // - Vibrant green grass/trees (high saturation -> triggers natural_scene_photo)
+        // - Large warm beige wooden signboard in left half (triggers high aged_paper_pct + dark text)
+        // - Reddish flower/collar accent (triggers rubrication heuristic)
+        let mut rgb = RgbImage::new(640, 360);
+        for y in 0..360 {
+            for x in 0..640 {
+                let px = if x < 340 && y >= 50 && y < 270 {
+                    // Warm beige wooden signboard
+                    Rgb([228, 208, 170])
+                } else if y < 120 {
+                    // Bright blue sky
+                    Rgb([70, 155, 235])
+                } else if x > 420 && x < 540 && y > 160 && y < 260 {
+                    // Vivid red/orange accent (false rubrication trigger on non-manuscripts)
+                    Rgb([210, 45, 40])
+                } else {
+                    // Lush green park grass/trees
+                    Rgb([45, 145, 55])
+                };
+                rgb.put_pixel(x, y, px);
+            }
+        }
+        // Draw 3 dark horizontal text bands inside the beige signboard
+        for &band_y in &[95u32, 150, 205] {
+            for y in band_y..(band_y + 14) {
+                for x in 45..305 {
+                    if (x / 10) % 2 == 0 {
+                        rgb.put_pixel(x, y, Rgb([28, 24, 20]));
+                    }
+                }
+            }
+        }
+
+        let dyn_img = DynamicImage::ImageRgb8(rgb);
+        let tmp = std::env::temp_dir().join("arkib_test_natural_scene_signboard.png");
+        dyn_img.save(&tmp).unwrap();
+        let analysis = analyze_layout_and_route(&tmp, "auto").unwrap();
+        let _ = std::fs::remove_file(&tmp);
+        assert_eq!(
+            analysis.layout_json["image_domain"].as_str(),
+            Some("natural_scene_photo"),
+            "Expected outdoor park signboard to classify as natural_scene_photo: {}",
+            analysis.layout_json
+        );
+        assert_ne!(
+            analysis.track,
+            OcrTrack::TrackCHandwrittenManuscript,
+            "natural_scene_photo must NEVER route to track_c_handwritten_manuscript even with beige signboard / red accents! routing={}",
+            analysis.routing_json
+        );
     }
 }

@@ -1485,35 +1485,60 @@ pub fn detect_restored_image_has_text_detailed(
     let (is_doc_dominant, text_zones, text_ratio, engine) =
         crate::ocr_pipeline::detect_document_layout_ratio(cfg, p);
 
-    // If DocLayout-YOLO ONNX ran, trust its explicit text-block detection strictly:
-    // 0 text zones on a natural photo -> immediately false!
+    eprintln!(
+        "[ArkibVision][has_text] engine={} is_doc={} text_zones={} text_ratio={:.3} natural_scene={} high_sat={:.1}%",
+        engine, is_doc_dominant, text_zones, text_ratio, domain.is_natural_scene, domain.high_saturation_pct
+    );
+
+    // If DocLayout-YOLO ONNX ran, require dominant text coverage (never flip on tiny corner overlays)
     if engine == "DocLayout-YOLO ONNX" {
-        return (is_doc_dominant || (text_zones >= 2 && text_ratio >= 0.10), "layout_model");
+        let is_colorful_photo = domain.is_natural_scene || domain.high_saturation_pct >= 12.0;
+        let dominant = if is_colorful_photo {
+            (text_zones >= 2 && text_ratio >= 0.06) || text_ratio >= 0.16
+        } else {
+            is_doc_dominant || (text_zones >= 2 && text_ratio >= 0.045) || text_ratio >= 0.14
+        };
+        return (dominant, "layout_model");
     }
 
-    // 3. Heuristic fallback gate: reject colorful/natural photos (e.g. orange tabby cat fur stripes)
-    // unless bimodal paper/text signature is strong AND confirmed by real document-like brightness.
+    // 3. Heuristic fallback gate: reject colorful/natural photos (e.g. orange tabby cat fur stripes,
+    // pink/magenta video frames) unless bimodal paper/text signature is strong AND confirmed by real paper tones.
     if domain.is_natural_scene || domain.high_saturation_pct >= 8.0 {
         return (false, "heuristic");
     }
 
-    // For low-saturation images, require strong document layout AND bright uniform paper background
-    // (or high-contrast dark-mode text) to avoid false positives on grey/sepia animal/object photos.
+    // For low-saturation images, require strong document layout AND neutral/warm paper background
+    // (rejecting pastel pink/magenta/blue/cyan video frames where B > G + 10 on bright pixels).
     let gray = dyn_img.to_luma8();
     let (gw, gh) = gray.dimensions();
     let step_x = (gw / 160).max(1);
     let step_y = (gh / 160).max(1);
     let mut samples: Vec<u8> = Vec::with_capacity(26000);
+    let mut bright_total = 0u64;
+    let mut non_paper_chroma = 0u64;
     let mut y = 0u32;
     while y < gh {
         let mut x = 0u32;
         while x < gw {
-            samples.push(gray.get_pixel(x, y)[0]);
+            let luma = gray.get_pixel(x, y)[0];
+            samples.push(luma);
+            if luma >= 150 {
+                bright_total += 1;
+                let [r, g, b] = rgb.get_pixel(x, y).0;
+                // Genuine white/cream/yellowed paper satisfies R >= G >= B (or near-neutral gray).
+                // Pastel pink/magenta/purple/cyan/blue backgrounds have B noticeably above G or strong non-paper tint.
+                if (b as i32) > (g as i32) + 8 || ((r as i32) - (g as i32) > 22 && (b as i32) > (g as i32) + 4) {
+                    non_paper_chroma += 1;
+                }
+            }
             x += step_x;
         }
         y += step_y;
     }
     if samples.len() < 64 {
+        return (false, "heuristic");
+    }
+    if bright_total > 0 && (non_paper_chroma as f64 / bright_total as f64) >= 0.18 {
         return (false, "heuristic");
     }
     samples.sort_unstable();
@@ -6193,5 +6218,92 @@ mod tests {
         let pol = apply_dbp_casual_phrasing_polish("Butiran terkait latar \"terkait arkib\" dipaparkan.");
         assert!(pol.contains("Butiran berkaitan latar"), "Expected terkait -> berkaitan: {pol}");
         assert!(pol.contains("\"terkait arkib\""), "Quoted text must remain untouched: {pol}");
+    }
+
+    #[test]
+    fn test_blurry_pink_photo_with_corner_timestamp_and_icon_classifies_as_photo() {
+        let cfg = crate::config::AppConfig::load();
+
+        // 1. Synthetic blurry pink-background kitten video screenshot with:
+        //    - pastel pink background (235, 196, 214)
+        //    - soft warm kitten blob in the center
+        //    - top-right corner dark pill + "0:07" tiny bright glyphs (~1.2% area)
+        //    - bottom-right corner mute icon circle (~0.9% area)
+        let (w, h) = (360u32, 480u32);
+        let mut pink_photo = image::RgbImage::from_fn(w, h, |x, y| {
+            let dx = x as f32 - 180.0;
+            let dy = y as f32 - 255.0;
+            let dist = (dx * dx + dy * dy).sqrt();
+            if dist < 115.0 {
+                // Soft orange/cream kitten subject
+                image::Rgb([212u8, 178u8, 148u8])
+            } else {
+                // Soft pastel pink background
+                image::Rgb([235u8, 196u8, 214u8])
+            }
+        });
+        // Top-right corner timestamp pill ("0:07")
+        for y in 14..38 {
+            for x in 296..348 {
+                let is_digit_stroke = (y >= 19 && y <= 33) && ((x - 296) % 10 < 4);
+                pink_photo.put_pixel(
+                    x,
+                    y,
+                    if is_digit_stroke {
+                        image::Rgb([250u8, 250u8, 250u8])
+                    } else {
+                        image::Rgb([35u8, 35u8, 35u8])
+                    },
+                );
+            }
+        }
+        // Bottom-right corner mute icon circle
+        for y in 434..468 {
+            for x in 314..348 {
+                let dx = x as f32 - 331.0;
+                let dy = y as f32 - 451.0;
+                let d = (dx * dx + dy * dy).sqrt();
+                if d <= 15.0 {
+                    pink_photo.put_pixel(
+                        x,
+                        y,
+                        if (d - 7.0).abs() < 2.0 {
+                            image::Rgb([255u8, 255u8, 255u8])
+                        } else {
+                            image::Rgb([40u8, 40u8, 40u8])
+                        },
+                    );
+                }
+            }
+        }
+        let pink_path = std::env::temp_dir().join(format!("arkib_test_pink_overlay_{}.png", unix_now_ms()));
+        pink_photo.save(&pink_path).unwrap();
+        let (pink_has_text, _) = detect_restored_image_has_text_detailed(&cfg, pink_path.to_str().unwrap(), "auto", false);
+        let _ = std::fs::remove_file(&pink_path);
+        assert!(
+            !pink_has_text,
+            "Blurry pink photo with corner timestamp '0:07' and mute icon must classify as Foto / Visual (has_text=false)"
+        );
+
+        // 2. Aged/yellowed multi-line archival document page (R >= G >= B warm paper + crisp dark text rows)
+        let mut aged_doc = image::RgbImage::from_pixel(360, 480, image::Rgb([232u8, 218u8, 184u8]));
+        for line_idx in 0..16u32 {
+            let y0 = 28 + line_idx * 26;
+            for y in y0..(y0 + 11) {
+                for x in 24..336 {
+                    if (x % 9) < 5 && (x % 42) < 34 {
+                        aged_doc.put_pixel(x, y, image::Rgb([36u8, 30u8, 22u8]));
+                    }
+                }
+            }
+        }
+        let aged_path = std::env::temp_dir().join(format!("arkib_test_aged_doc_{}.png", unix_now_ms()));
+        aged_doc.save(&aged_path).unwrap();
+        let (aged_has_text, _) = detect_restored_image_has_text_detailed(&cfg, aged_path.to_str().unwrap(), "auto", false);
+        let _ = std::fs::remove_file(&aged_path);
+        assert!(
+            aged_has_text,
+            "Aged/yellowed multi-line document page must still classify as Dokumen / Teks (has_text=true)"
+        );
     }
 }

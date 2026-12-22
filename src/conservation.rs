@@ -1264,8 +1264,30 @@ pub fn enhance_archival_image_with_faces(
             let mut rgb = orig.to_rgb8();
             let mut steps: Vec<&str> = Vec::new();
             let domain_rep = classify_image_domain(&rgb);
+            // Also detect pastel pink/magenta/blue non-paper backgrounds so soft-colored photos
+            // always use the shadow-safe photo profile instead of archival de-yellowing.
+            let has_non_paper_tint = {
+                let (rw, rh) = rgb.dimensions();
+                let sx = (rw / 80).max(1);
+                let sy = (rh / 80).max(1);
+                let (mut tot, mut tinted) = (0u64, 0u64);
+                let mut py = 0u32;
+                while py < rh {
+                    let mut px = 0u32;
+                    while px < rw {
+                        let [r, g, b] = rgb.get_pixel(px, py).0;
+                        tot += 1;
+                        if (b as i32) > (g as i32) + 8 || ((r as i32) - (g as i32) > 22 && (b as i32) > (g as i32) + 4) {
+                            tinted += 1;
+                        }
+                        px += sx;
+                    }
+                    py += sy;
+                }
+                tot > 0 && (tinted as f64 / tot as f64) >= 0.18
+            };
             let is_natural_photo = !matches!(mode_clean.as_str(), "manuscript_ocr" | "deyellow_restore")
-                && (domain_rep.is_natural_scene || domain_rep.high_saturation_pct >= 8.0);
+                && (domain_rep.is_natural_scene || domain_rep.high_saturation_pct >= 8.0 || has_non_paper_tint);
 
             if is_natural_photo {
                 // Gentle shadow-preserving photo profile: never crush dark shadows or strip warm natural tones
