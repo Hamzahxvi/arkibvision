@@ -616,8 +616,41 @@ fn extract_docx_text_from_bytes(bytes: &[u8]) -> Option<String> {
     if cleaned.is_empty() { None } else { Some(cleaned) }
 }
 
-/// Pure-Rust `.xlsx` spreadsheet extractor from raw ZIP bytes (`xl/sharedStrings.xml` + `xl/worksheets/sheet*.xml`).
-/// Automatically strips empty rows and trailing empty columns.
+/// Parses an XML attribute value like `name="Sheet1"` or `r:id='rId1'` from an opening tag.
+fn extract_xml_attr<'a>(tag: &'a str, attr: &str) -> Option<&'a str> {
+    for quote in ['"', '\''] {
+        let needle = format!("{attr}={quote}");
+        if let Some(pos) = tag.find(&needle) {
+            let rest = &tag[pos + needle.len()..];
+            if let Some(end) = rest.find(quote) {
+                return Some(&rest[..end]);
+            }
+        }
+    }
+    None
+}
+
+/// Converts an Excel cell reference like `"C12"` or `"AA4"` into a 0-based column index.
+fn excel_col_index_from_ref(cell_ref: &str) -> Option<usize> {
+    let mut col: usize = 0;
+    let mut saw_alpha = false;
+    for ch in cell_ref.chars() {
+        if ch.is_ascii_alphabetic() {
+            saw_alpha = true;
+            col = col
+                .checked_mul(26)?
+                .checked_add((ch.to_ascii_uppercase() as u8 - b'A') as usize + 1)?;
+        } else {
+            break;
+        }
+    }
+    if saw_alpha && col > 0 { Some(col - 1) } else { None }
+}
+
+/// Pure-Rust `.xlsx` spreadsheet extractor from raw ZIP bytes:
+/// - Reads `xl/workbook.xml` + `xl/_rels/workbook.xml.rels` to preserve real sheet names and workbook order.
+/// - Reads `xl/sharedStrings.xml` and every worksheet XML (`xl/worksheets/sheet*.xml`).
+/// - Preserves column alignment via `r="A1"` refs, strips empty rows/trailing empty columns, and cleans literal nulls.
 pub fn extract_xlsx_text_from_bytes(bytes: &[u8]) -> Option<String> {
     let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).ok()?;
 
@@ -639,16 +672,74 @@ pub fn extract_xlsx_text_from_bytes(bytes: &[u8]) -> Option<String> {
         }
     }
 
-    // 2. Collect worksheet XML paths in deterministic order
-    let mut sheet_names: Vec<String> = (0..archive.len())
-        .filter_map(|i| archive.by_index(i).ok().map(|f| f.name().to_string()))
-        .filter(|n| n.starts_with("xl/worksheets/sheet") && n.ends_with(".xml"))
-        .collect();
-    sheet_names.sort();
+    // 2. Map rId -> worksheet target path from xl/_rels/workbook.xml.rels
+    let mut rel_targets: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    if let Ok(mut rels_file) = archive.by_name("xl/_rels/workbook.xml.rels") {
+        let mut rels_xml = String::new();
+        if std::io::Read::read_to_string(&mut rels_file, &mut rels_xml).is_ok() {
+            let mut rest = rels_xml.as_str();
+            while let Some(pos) = rest.find("<Relationship") {
+                let after = &rest[pos..];
+                let Some(end) = after.find('>') else { break };
+                let tag = &after[..end];
+                if let (Some(id), Some(target)) = (
+                    extract_xml_attr(tag, "Id"),
+                    extract_xml_attr(tag, "Target"),
+                ) {
+                    let norm_target = target.trim_start_matches('/').to_string();
+                    let full_path = if norm_target.starts_with("xl/") {
+                        norm_target
+                    } else {
+                        format!("xl/{norm_target}")
+                    };
+                    rel_targets.insert(id.to_string(), full_path);
+                }
+                rest = &after[end + 1..];
+            }
+        }
+    }
+
+    // 3. Parse real sheet names & workbook order from xl/workbook.xml
+    let mut ordered_sheets: Vec<(String, String)> = Vec::new(); // (display_name, zip_path)
+    if let Ok(mut wb_file) = archive.by_name("xl/workbook.xml") {
+        let mut wb_xml = String::new();
+        if std::io::Read::read_to_string(&mut wb_file, &mut wb_xml).is_ok() {
+            let mut rest = wb_xml.as_str();
+            let mut fallback_idx = 1usize;
+            while let Some(pos) = rest.find("<sheet ") {
+                let after = &rest[pos..];
+                let Some(end) = after.find('>') else { break };
+                let tag = &after[..end];
+                let name = extract_xml_attr(tag, "name")
+                    .map(strip_xml_tags_simple)
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or_else(|| format!("Sheet{fallback_idx}"));
+                let rid = extract_xml_attr(tag, "r:id").or_else(|| extract_xml_attr(tag, "id"));
+                let zip_path = rid
+                    .and_then(|r| rel_targets.get(r).cloned())
+                    .unwrap_or_else(|| format!("xl/worksheets/sheet{fallback_idx}.xml"));
+                ordered_sheets.push((name, zip_path));
+                fallback_idx += 1;
+                rest = &after[end + 1..];
+            }
+        }
+    }
+
+    // Fallback: enumerate xl/worksheets/sheet*.xml if workbook.xml didn't list them
+    if ordered_sheets.is_empty() {
+        let mut sheet_paths: Vec<String> = (0..archive.len())
+            .filter_map(|i| archive.by_index(i).ok().map(|f| f.name().to_string()))
+            .filter(|n| n.starts_with("xl/worksheets/sheet") && n.ends_with(".xml"))
+            .collect();
+        sheet_paths.sort();
+        for (idx, p) in sheet_paths.into_iter().enumerate() {
+            ordered_sheets.push((format!("Sheet{}", idx + 1), p));
+        }
+    }
 
     let mut sections: Vec<String> = Vec::new();
-    for (idx, sname) in sheet_names.iter().enumerate() {
-        let Ok(mut sf) = archive.by_name(sname) else { continue };
+    for (display_name, sname) in ordered_sheets {
+        let Ok(mut sf) = archive.by_name(&sname) else { continue };
         let mut xml = String::new();
         if std::io::Read::read_to_string(&mut sf, &mut xml).is_err() {
             continue;
@@ -703,7 +794,18 @@ pub fn extract_xlsx_text_from_bytes(bytes: &[u8]) -> Option<String> {
                 } else {
                     String::new()
                 };
-                cells.push(val);
+
+                // Respect Excel column coordinate (e.g. r="D2") so blank interior cells stay aligned
+                if let Some(col_idx) = extract_xml_attr(c_tag, "r").and_then(excel_col_index_from_ref)
+                    && col_idx < 64
+                {
+                    if cells.len() <= col_idx {
+                        cells.resize(col_idx + 1, String::new());
+                    }
+                    cells[col_idx] = val;
+                } else {
+                    cells.push(val);
+                }
             }
             while cells.last().is_some_and(|c| c.is_empty()) {
                 cells.pop();
@@ -712,10 +814,11 @@ pub fn extract_xlsx_text_from_bytes(bytes: &[u8]) -> Option<String> {
                 let csv_row = cells
                     .into_iter()
                     .map(|c| {
-                        if c.contains(',') {
-                            format!("\"{}\"", c.replace('"', "\"\""))
+                        let cleaned = c.replace('\r', "").replace('\n', " ");
+                        if cleaned.contains(',') || cleaned.contains('"') {
+                            format!("\"{}\"", cleaned.replace('"', "\"\""))
                         } else {
-                            c
+                            cleaned
                         }
                     })
                     .collect::<Vec<_>>()
@@ -724,7 +827,7 @@ pub fn extract_xlsx_text_from_bytes(bytes: &[u8]) -> Option<String> {
             }
         }
         if !rows_out.is_empty() {
-            sections.push(format!("Sheet: Sheet{}\n{}", idx + 1, rows_out.join("\n")));
+            sections.push(format!("Sheet: {display_name}\n{}", rows_out.join("\n")));
         }
     }
 

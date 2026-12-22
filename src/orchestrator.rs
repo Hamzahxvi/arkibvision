@@ -480,6 +480,298 @@ pub fn format_spreadsheet_markdown_preview(raw: &str, max_rows_per_sheet: usize)
     md.trim().to_string()
 }
 
+/// Extracts the attached filename from a `Filename: ...` header line (if present).
+pub fn extract_doc_filename(raw: &str) -> String {
+    for line in raw.lines().take(20) {
+        let t = line.trim();
+        if let Some(rest) = t
+            .strip_prefix("Filename:")
+            .or_else(|| t.strip_prefix("filename:"))
+            .or_else(|| t.strip_prefix("File:"))
+        {
+            let name = rest.trim().trim_matches(|c: char| matches!(c, '*' | '`' | '"' | '\''));
+            if !name.is_empty() {
+                return name.to_string();
+            }
+        }
+    }
+    "Dokumen Dilampirkan".to_string()
+}
+
+/// Returns true when the user uploaded a file with NO prompt or asked for a general
+/// executive analysis (e.g. `"analisis fail ini"`, `"analyze this file"`).
+pub fn is_executive_analysis_request(prompt_only: &str) -> bool {
+    let t = prompt_only.trim();
+    if t.is_empty() {
+        return true;
+    }
+    let low = t.to_ascii_lowercase();
+    let has_specific_narrow_ask = low.contains("translate")
+        || low.contains("terjemah")
+        || low.contains("list key dates")
+        || low.contains("senaraikan semua tarikh")
+        || low.contains("tarikh penting")
+        || low.contains("who ")
+        || low.contains("siapa ")
+        || low.contains("how many")
+        || low.contains("berapa ");
+    if has_specific_narrow_ask {
+        return false;
+    }
+    matches!(
+        low.as_str(),
+        "analisis"
+            | "analyze"
+            | "analyse"
+            | "analisis fail ini"
+            | "analisis dokumen ini"
+            | "analisis hamparan ini"
+            | "analyze this file"
+            | "analyze this document"
+            | "analyse this file"
+            | "semak fail ini"
+            | "semak dokumen ini"
+            | "review this file"
+            | "ringkasan eksekutif"
+            | "laporan penuh"
+            | "full analysis"
+    ) || ((low.contains("analisis fail")
+        || low.contains("analisis dokumen")
+        || low.contains("analyze this file")
+        || low.contains("analyze this document")
+        || low.contains("laporan eksekutif")
+        || low.contains("ringkasan eksekutif"))
+        && t.split_whitespace().count() <= 10)
+}
+
+/// Pre-computes exact multi-sheet workbook metadata, duplicate-row deduplication, empty-column
+/// detection, and compact pipe-delimited unique rows for grounded LLM executive analysis.
+/// Returns `(filename, structured_context_block)`.
+pub fn build_workbook_llm_context(raw: &str, max_chars: usize) -> (String, String) {
+    let filename = extract_doc_filename(raw);
+    let mut parsed_sheets: Vec<(String, Vec<Vec<String>>)> = Vec::new();
+    let mut current_title: Option<String> = None;
+    let mut current_rows: Vec<Vec<String>> = Vec::new();
+
+    for raw_line in raw.lines() {
+        let t = raw_line.trim();
+        if t.is_empty() || is_comma_or_whitespace_only(t) {
+            continue;
+        }
+        let low = t.to_ascii_lowercase();
+        if low.starts_with("filename:") {
+            continue;
+        }
+        if low.starts_with("sheet:")
+            || low.starts_with("--- sheet")
+            || low.starts_with("=== sheet")
+            || low.starts_with("# sheet")
+            || low.starts_with("## sheet")
+            || low.starts_with("### sheet")
+        {
+            if !current_rows.is_empty() {
+                let name = current_title
+                    .take()
+                    .unwrap_or_else(|| format!("Sheet {}", parsed_sheets.len() + 1));
+                parsed_sheets.push((name, std::mem::take(&mut current_rows)));
+            }
+            let title = t
+                .trim_matches(|c: char| matches!(c, '#' | '-' | '=' | ' '))
+                .trim_start_matches("Sheet:")
+                .trim_start_matches("sheet:")
+                .trim()
+                .to_string();
+            current_title = if title.is_empty() { None } else { Some(title) };
+            continue;
+        }
+        if t == "---" {
+            continue;
+        }
+
+        let cells = if t.contains(',') {
+            parse_csv_line(t)
+        } else if t.contains('\t') {
+            let mut c: Vec<String> = t.split('\t').map(|s| s.trim().to_string()).collect();
+            while c.last().is_some_and(|x| x.is_empty()) {
+                c.pop();
+            }
+            c
+        } else {
+            vec![t.to_string()]
+        };
+
+        let meaningful_cells: Vec<&str> = cells
+            .iter()
+            .map(|c| c.trim())
+            .filter(|c| !is_literal_null_like(c))
+            .collect();
+        if meaningful_cells.len() == 1 && meaningful_cells[0].ends_with(':') {
+            let heading = meaningful_cells[0].trim_end_matches(':').trim();
+            if !heading.is_empty() {
+                if !current_rows.is_empty() {
+                    let name = current_title
+                        .take()
+                        .unwrap_or_else(|| format!("Sheet {}", parsed_sheets.len() + 1));
+                    parsed_sheets.push((name, std::mem::take(&mut current_rows)));
+                }
+                current_title = Some(heading.to_string());
+                continue;
+            }
+        }
+        if !meaningful_cells.is_empty() {
+            current_rows.push(cells);
+        }
+    }
+    if !current_rows.is_empty() {
+        let name = current_title
+            .take()
+            .unwrap_or_else(|| format!("Sheet {}", parsed_sheets.len() + 1));
+        parsed_sheets.push((name, current_rows));
+    }
+
+    if parsed_sheets.is_empty() {
+        return (filename, sanitize_document_text(raw));
+    }
+
+    let clean_cell = |s: &str| -> String {
+        let tr = s.trim();
+        if is_literal_null_like(tr) {
+            "—".to_string()
+        } else {
+            tr.replace('|', "/")
+                .replace('\r', "")
+                .replace('\n', " ")
+                .trim()
+                .to_string()
+        }
+    };
+
+    let mut overview_lines: Vec<String> = Vec::new();
+    let mut sheet_blocks: Vec<String> = Vec::new();
+    let total_sheets = parsed_sheets.len();
+
+    for (idx, (sheet_name, rows)) in parsed_sheets.into_iter().enumerate() {
+        let sheet_no = idx + 1;
+        let col_count = rows
+            .iter()
+            .map(|r| r.len())
+            .max()
+            .unwrap_or(1)
+            .clamp(1, 24);
+
+        let header_raw = &rows[0];
+        let headers: Vec<String> = (0..col_count)
+            .map(|c| {
+                header_raw
+                    .get(c)
+                    .map(|s| clean_cell(s))
+                    .filter(|s| !s.is_empty() && s != "—")
+                    .unwrap_or_else(|| format!("Kolum {}", c + 1))
+            })
+            .collect();
+
+        let data_rows = &rows[1..];
+        let total_data_rows = data_rows.len();
+
+        // Deduplicate rows while preserving first-seen order
+        let mut seen_rows: std::collections::HashSet<Vec<String>> = std::collections::HashSet::new();
+        let mut unique_rows: Vec<Vec<String>> = Vec::new();
+        let mut duplicate_count = 0usize;
+
+        for r in data_rows {
+            let norm_row: Vec<String> = (0..col_count)
+                .map(|c| r.get(c).map(|s| clean_cell(s)).unwrap_or_else(|| "—".to_string()))
+                .collect();
+            let key: Vec<String> = norm_row.iter().map(|v| v.to_ascii_lowercase()).collect();
+            if seen_rows.insert(key) {
+                unique_rows.push(norm_row);
+            } else {
+                duplicate_count += 1;
+            }
+        }
+
+        // Detect completely empty columns (where every data row has empty / "—")
+        let mut empty_cols: Vec<String> = Vec::new();
+        if !unique_rows.is_empty() {
+            for c in 0..col_count {
+                let all_empty = unique_rows
+                    .iter()
+                    .all(|r| r.get(c).map(|v| v.is_empty() || v == "—").unwrap_or(true));
+                if all_empty {
+                    empty_cols.push(headers[c].clone());
+                }
+            }
+        }
+
+        let mut warnings: Vec<String> = Vec::new();
+        if duplicate_count > 0 {
+            warnings.push(format!(
+                "[Amaran: {duplicate_count} baris duplikasi dikesan dan dinyahduplikasi; {} baris unik dikekalkan]",
+                unique_rows.len()
+            ));
+        }
+        if !empty_cols.is_empty() {
+            warnings.push(format!(
+                "[Amaran: Kolum kosong sepenuhnya (tiada data): {}]",
+                empty_cols.join(", ")
+            ));
+        }
+
+        let warn_suffix = if warnings.is_empty() {
+            String::new()
+        } else {
+            format!(" {}", warnings.join(" "))
+        };
+        overview_lines.push(format!(
+            "{sheet_no}. {sheet_name} — {total_data_rows} baris data ({} unik), {col_count} kolum ({}){warn_suffix}",
+            unique_rows.len(),
+            headers.join(", ")
+        ));
+
+        let mut blk = format!("=== Sheet {sheet_no}: {sheet_name} ===\n");
+        blk.push_str(&format!(
+            "Jumlah baris bukan kosong: {total_data_rows} | Baris unik: {} | Kolum: {}\n",
+            unique_rows.len(),
+            headers.join(" | ")
+        ));
+        for w in &warnings {
+            blk.push_str(&format!("{w}\n"));
+        }
+        blk.push_str(&headers.join(" | "));
+        blk.push('\n');
+        for urow in &unique_rows {
+            // Strip trailing empty placeholder columns per row for compactness
+            let mut trimmed_row = urow.clone();
+            while trimmed_row.last().is_some_and(|v| v == "—") && trimmed_row.len() > 1 {
+                trimmed_row.pop();
+            }
+            blk.push_str(&trimmed_row.join(" | "));
+            blk.push('\n');
+        }
+        sheet_blocks.push(blk);
+    }
+
+    let mut out = format!(
+        "=== METADATA WORKBOOK (DIKIRA TEPAT OLEH SISTEM) ===\nNama Fail: {filename}\nJumlah Sheet: {total_sheets}\nRingkasan Setiap Sheet:\n{}\n\n",
+        overview_lines.join("\n")
+    );
+    for blk in sheet_blocks {
+        if out.chars().count() + blk.chars().count() > max_chars {
+            let remaining = max_chars.saturating_sub(out.chars().count());
+            if remaining > 120 {
+                let clipped: String = blk.chars().take(remaining).collect();
+                out.push_str(&clipped);
+                out.push_str("\n[Nota: Sebahagian baris hujung dipendekkan kerana had konteks]\n");
+            }
+            break;
+        }
+        out.push_str(&blk);
+        out.push('\n');
+    }
+
+    (filename, out.trim().to_string())
+}
+
 /// Truncates a prose document preview cleanly to a readable chat bubble length (never dumping 8,000+ raw words).
 fn format_clean_prose_preview(clean_doc: &str, max_chars: usize) -> String {
     let total_chars = clean_doc.chars().count();
@@ -626,26 +918,35 @@ pub fn plan_deterministic(user_text: &str, has_image: bool) -> ExecutionPlan {
         let prompt_has_jawi_chars = prompt_only
             .chars()
             .any(|c| ('\u{0600}'..='\u{077F}').contains(&c));
-        if prompt_only.is_empty() || wants_explicit_idp_only {
+        if wants_explicit_idp_only {
             steps.push(SkillStep {
                 agent: "document_idp".into(),
                 action: "analyze_attached_doc".into(),
                 params: json!({}),
             });
-            reasons.push("attached document IDP & Archival NER");
+            reasons.push("explicit attached document IDP & Archival NER");
             return ExecutionPlan {
                 task_id,
                 router_layer: "layer0_deterministic".into(),
                 steps,
                 reasoning: reasons.join(" → "),
             };
-        } else if !prompt_has_jawi_chars {
+        } else if prompt_only.is_empty() || !prompt_has_jawi_chars {
+            let action = if is_executive_analysis_request(&prompt_only) {
+                "executive_doc_analysis"
+            } else {
+                "grounded_doc_qa"
+            };
             steps.push(SkillStep {
                 agent: "document_qa".into(),
-                action: "grounded_doc_qa".into(),
+                action: action.into(),
                 params: json!({}),
             });
-            reasons.push("grounded attached-document QA & multi-step analysis");
+            reasons.push(if action == "executive_doc_analysis" {
+                "promptless/general attached-document executive analysis"
+            } else {
+                "grounded attached-document QA & multi-step analysis"
+            });
             return ExecutionPlan {
                 task_id,
                 router_layer: "layer0_deterministic".into(),
@@ -3208,16 +3509,26 @@ pub async fn execute_plan(
                 }
             }
             "document_qa" => {
-                trace_push(
-                    "Grounded Document Analysis",
-                    "Sanitizing extracted document/spreadsheet text & injecting into grounded LLM",
-                    "tool",
-                );
                 let (prompt_only, attached_body_opt) = split_prompt_and_attached_doc(&current_text);
                 let raw_doc = attached_body_opt
                     .as_deref()
                     .unwrap_or(current_text.trim());
                 let is_spreadsheet = looks_like_spreadsheet_text(raw_doc);
+                let executive_mode = is_executive_analysis_request(&prompt_only);
+                trace_push(
+                    if executive_mode {
+                        "Executive Document Analysis"
+                    } else {
+                        "Grounded Document Analysis"
+                    },
+                    if is_spreadsheet {
+                        "Pre-computing multi-sheet workbook metadata, deduplication & grounded LLM report"
+                    } else {
+                        "Sanitizing extracted document text & injecting into grounded LLM"
+                    },
+                    "tool",
+                );
+
                 let clean_doc = sanitize_document_text(raw_doc);
                 let ner = crate::idp::extract_archival_ner(&clean_doc);
                 let extracted_dates: Vec<String> = ner
@@ -3227,30 +3538,75 @@ pub async fn execute_plan(
                     .map(|e| e.text.clone())
                     .collect();
 
-                let llm_doc_context = if is_spreadsheet {
-                    let preview_tbl = format_spreadsheet_markdown_preview(raw_doc, 40);
-                    let clipped: String = preview_tbl.chars().take(12_000).collect();
-                    clipped
+                let (doc_filename, llm_doc_context) = if is_spreadsheet {
+                    build_workbook_llm_context(raw_doc, 36_000)
                 } else {
-                    clean_doc.chars().take(12_000).collect()
+                    let fname = extract_doc_filename(raw_doc);
+                    let clipped: String = clean_doc.chars().take(36_000).collect();
+                    (fname, clipped)
                 };
                 let dates_hint = if extracted_dates.is_empty() {
                     String::new()
                 } else {
                     format!(
-                        "\nDates deterministically detected in the document: {}\n",
+                        "\nTarikh yang dikesan secara deterministik dalam dokumen: {}\n",
                         extracted_dates.join(", ")
                     )
                 };
-                let sys_grounded = "You are ArkibVision Document Analyst (Standard Bahasa Melayu Malaysia DBP & English; zero Indonesian words).\n\
-                    STRICT GROUNDING RULE: Answer ONLY using the exact facts, names, dates, tables, and content inside <ATTACHED_DOCUMENT>...</ATTACHED_DOCUMENT>.\n\
-                    NEVER invent, speculate, or bring in unrelated external history (e.g., 1957 Merdeka) that is not written in the attached document.\n\
-                    Format your response in clean, human-readable Markdown (use headings and bullet points or tables; NEVER output raw HTML tags like <details> or raw CSV comma lines).\n\
-                    Execute EVERY part of the user's request completely and clearly (e.g. summary, full list of dates from the document, and translation to English if requested).";
-                let user_grounded = format!(
-                    "User Request:\n{}\n{}\n<ATTACHED_DOCUMENT>\n{}\n</ATTACHED_DOCUMENT>",
-                    prompt_only, dates_hint, llm_doc_context
-                );
+
+                let (sys_grounded, user_grounded) = if executive_mode {
+                    let structure_col_hint = if is_spreadsheet {
+                        "jadual Markdown dengan kolum `| # | Nama Sheet | Kandungan |` dan nyatakan jumlah keseluruhan sheet"
+                    } else {
+                        "jadual Markdown dengan kolum `| # | Bahagian / Topik | Kandungan |` dan nyatakan jumlah bahagian utama"
+                    };
+                    let sys_exec = format!(
+                        "Anda ialah Penganalisis Dokumen Eksekutif ArkibVision yang menulis laporan profesional dalam **Bahasa Melayu Malaysia standard (DBP)** sahaja (SIFAR perkataan Indonesia seperti 'analisa', 'berikut ini', 'terkait', 'kantor', 'informasi' — gunakan 'analisis', 'berikut', 'berkaitan', 'pejabat', 'maklumat').\n\
+                        PERATURAN KETAT:\n\
+                        1. Setiap angka, nama sheet, baris, kategori, pemilik, status, dan pemerhatian MESTI bersumberkan 100% daripada kandungan dalam <ATTACHED_DOCUMENT>...</ATTACHED_DOCUMENT>. JANGAN sekali-kali mereka-reka baris, angka, atau fakta luar.\n\
+                        2. JANGAN paparkan baris koma CSV mentah (`,,,,,,`), tag HTML mentah (`<details>`, `<summary>`), atau jargon teknikal dalaman (`Archival NER`, `REF_CODE`, `IDP`).\n\
+                        3. Jika metadata menyenaraikan amaran baris duplikasi atau kolum kosong sepenuhnya, WAJIB nyatakan secara jelas menggunakan petikan `> **Nota:** ...` pada bahagian berkenaan.\n\
+                        4. Hasilkan laporan Markdown yang lengkap dan tersusun mengikut struktur berikut:\n\
+                        # Analisis {doc_filename}\n\
+                        ## Ringkasan Eksekutif\n\
+                        (Ringkasan padat tujuan, skop, dan dapatan utama fail.)\n\
+                        ---\n\
+                        ## 1. Struktur Fail\n\
+                        ({structure_col_hint}.)\n\
+                        ## 2. Ringkasan Kandungan Utama\n\
+                        (Jadual Markdown berkumpulan yang mensintesiskan item utama, kategori, pemilik/tanggungjawab, atau status.)\n\
+                        ## 3. Perincian & Pemetaan Data\n\
+                        (Jadual bersih bagi setiap sheet/bahagian utama yang relevan, dan sertakan `> **Nota:** ...` bagi sebarang baris duplikasi atau kolum kosong yang dikesan dalam metadata.)\n\
+                        ## 4. Statistik & Pemerhatian Utama\n\
+                        (Jadual pecahan mengikut pemilik/kategori/status jika wujud, diikuti senarai bernombor **Isu & Risiko yang Dikenal Pasti**, serta teknologi/item utama jika ada dalam fail.)\n\
+                        ## 5. Cadangan Tindakan\n\
+                        (Senarai bernombor langkah tindakan konkrit berasaskan jurang sebenar dalam fail seperti item TBC/belum selesai, duplikasi, atau kolum kosong.)\n\n\
+                        **Kesimpulan:** (Satu perenggan penutup yang padat dan bernas.)"
+                    );
+                    let req_line = if prompt_only.is_empty() {
+                        format!(
+                            "Sila hasilkan laporan analisis eksekutif penuh dalam Bahasa Melayu (DBP) bagi fail `{doc_filename}` berdasarkan data dan metadata yang dibekalkan."
+                        )
+                    } else {
+                        format!(
+                            "Arahan pengguna: {prompt_only}\nSila hasilkan laporan analisis eksekutif penuh dalam Bahasa Melayu (DBP) bagi fail `{doc_filename}` berdasarkan data dan metadata yang dibekalkan."
+                        )
+                    };
+                    let usr_exec = format!(
+                        "{req_line}\n{dates_hint}\n<ATTACHED_DOCUMENT>\n{llm_doc_context}\n</ATTACHED_DOCUMENT>"
+                    );
+                    (sys_exec, usr_exec)
+                } else {
+                    let sys_qa = "You are ArkibVision Document Analyst (Standard Bahasa Melayu Malaysia DBP & English; zero Indonesian words).\n\
+                        STRICT GROUNDING RULE: Answer ONLY using the exact facts, names, dates, tables, and content inside <ATTACHED_DOCUMENT>...</ATTACHED_DOCUMENT>.\n\
+                        NEVER invent, speculate, or bring in unrelated external history (e.g., 1957 Merdeka) that is not written in the attached document.\n\
+                        Format your response in clean, human-readable Markdown (use headings and bullet points or tables; NEVER output raw HTML tags like <details> or raw CSV comma lines).\n\
+                        Execute EVERY part of the user's request completely and clearly (e.g. summary, full list of dates from the document, and translation to English if requested).".to_string();
+                    let usr_qa = format!(
+                        "User Request:\n{prompt_only}\n{dates_hint}\n<ATTACHED_DOCUMENT>\n{llm_doc_context}\n</ATTACHED_DOCUMENT>"
+                    );
+                    (sys_qa, usr_qa)
+                };
 
                 let llm_reply = {
                     let _guard = acquire_ollama_guard().await;
@@ -3259,8 +3615,8 @@ pub async fn execute_plan(
                         "stream": false,
                         "options": {
                             "temperature": 0.1,
-                            "num_predict": 1024,
-                            "num_ctx": crate::config::OLLAMA_UNIFORM_NUM_CTX
+                            "num_predict": 4096,
+                            "num_ctx": crate::config::OLLAMA_UNIFORM_NUM_CTX.max(16384)
                         },
                         "messages": [
                             { "role": "system", "content": sys_grounded },
@@ -3270,7 +3626,7 @@ pub async fn execute_plan(
                     match service
                         .http
                         .post(&service.cfg.ollama_url)
-                        .timeout(std::time::Duration::from_secs(90))
+                        .timeout(std::time::Duration::from_secs(240))
                         .json(&body)
                         .send()
                         .await
@@ -3296,11 +3652,13 @@ pub async fn execute_plan(
                     let preview = if is_spreadsheet {
                         format_spreadsheet_markdown_preview(raw_doc, 20)
                     } else {
-                        format_clean_prose_preview(&clean_doc, 1000)
+                        format_clean_prose_preview(&clean_doc, 1200)
                     };
-                    let mut fb = format!("### Ringkasan\n\n### Pratinjau Kandungan\n\n{preview}");
+                    let mut fb = format!(
+                        "# Analisis {doc_filename}\n\n## Ringkasan Eksekutif\n\n*Model penaakulan tempatan tidak aktif buat masa ini; paparan di bawah ialah ringkasan deterministik daripada fail yang dimuat naik.*\n\n---\n\n## Pratinjau Kandungan\n\n{preview}"
+                    );
                     if !extracted_dates.is_empty() {
-                        fb.push_str("\n\n### Tarikh Dikesan dalam Dokumen\n");
+                        fb.push_str("\n\n## Tarikh Dikesan dalam Dokumen\n");
                         for d in &extracted_dates {
                             fb.push_str(&format!("- {d}\n"));
                         }
@@ -3309,7 +3667,11 @@ pub async fn execute_plan(
                 };
                 sections.push(final_answer);
                 trace_update_last(
-                    "Grounded Document Analysis",
+                    if executive_mode {
+                        "Executive Document Analysis"
+                    } else {
+                        "Grounded Document Analysis"
+                    },
                     format!(
                         "Analyzed {} chars & {} detected date(s) strictly from attached document",
                         clean_doc.chars().count(),
@@ -3320,6 +3682,7 @@ pub async fn execute_plan(
                 bus_msg.payload = json!({
                     "doc_chars": clean_doc.chars().count(),
                     "dates_detected": extracted_dates,
+                    "executive_mode": executive_mode,
                     "ner": ner,
                 });
             }
@@ -3690,11 +4053,17 @@ mod tests {
         assert_eq!(plan_translate.steps.len(), 1);
         assert_eq!(plan_translate.steps[0].agent, "document_qa");
 
-        // 4. Attached doc with NO prompt routes to document_idp
+        // 4. Attached doc with NO prompt routes to document_qa (executive_doc_analysis)
         let no_prompt_msg = "Attached document(s):\n```md\nFilename: jadual.csv\nA,B,C,,,\n1,2,3,,,\n```";
         let plan_no_prompt = plan_deterministic(no_prompt_msg, false);
         assert_eq!(plan_no_prompt.steps.len(), 1);
-        assert_eq!(plan_no_prompt.steps[0].agent, "document_idp");
+        assert_eq!(plan_no_prompt.steps[0].agent, "document_qa");
+        assert_eq!(plan_no_prompt.steps[0].action, "executive_doc_analysis");
+
+        // 4b. General "analisis fail ini" also activates executive_doc_analysis
+        assert!(is_executive_analysis_request(""));
+        assert!(is_executive_analysis_request("analisis fail ini"));
+        assert!(!is_executive_analysis_request("summarize, list key dates, and translate to English"));
 
         // 5. Explicit NER/IDP request routes to document_idp
         let ner_msg = "Jalankan ekstraksi NER dan IDP\n\nAttached document(s):\n```md\nSurat rasmi ANM/2025/001\n```";
@@ -3722,5 +4091,17 @@ mod tests {
         assert!(section_md.contains("| 1 | OCR | — | — |"), "Expected None/null replaced with —: {section_md}");
         assert!(section_md.contains("#### SENARAI FUNGSI AI UMUM\n\n| Bil | Fungsi | Status |"), "Expected second subheading + fresh table: {section_md}");
         assert!(section_md.contains("| 1 | Ringkasan | — |"), "Expected NaN replaced with —: {section_md}");
+
+        // 8. Multi-sheet workbook LLM context pre-computes sheet count, deduplicates rows, and flags empty columns
+        let multi_sheet = "Filename: pelan_projek.xlsx\nSheet: Modul Utama\nBil,Modul,Pemilik,Catatan\n1,OCR,Ali,None\n2,Jawi,Siti,null\n1,OCR,Ali,None\nSheet: Risiko\nID,Risiko,Status\nR1,Lewat,TBC\nR2,Duplikasi,Selesai";
+        let (fname, ctx) = build_workbook_llm_context(multi_sheet, 36_000);
+        assert_eq!(fname, "pelan_projek.xlsx");
+        assert!(ctx.contains("Jumlah Sheet: 2"), "Expected 2 sheets in metadata: {ctx}");
+        assert!(ctx.contains("1 baris duplikasi dikesan"), "Expected duplicate warning: {ctx}");
+        assert!(ctx.contains("Kolum kosong sepenuhnya (tiada data): Catatan"), "Expected empty-column warning: {ctx}");
+        assert!(ctx.contains("=== Sheet 1: Modul Utama ==="));
+        assert!(ctx.contains("=== Sheet 2: Risiko ==="));
+        assert!(ctx.contains("1 | OCR | Ali"));
+        assert!(ctx.contains("R1 | Lewat | TBC"));
     }
 }
