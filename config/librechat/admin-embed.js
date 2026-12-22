@@ -11444,8 +11444,9 @@
             { key: '4', label: 'Semak Ketulenan & Tanda AI', sub: 'Analisis ketulenan gambar, metadata, atau tanda janaan AI', prompt: 'Semak ketulenan gambar ini dan analisis sebarang tanda suntingan atau AI.' }
           ];
         } else if (isGeneralEnhanced) {
-          var isExplicitNonTextPhoto = /Foto\s*\/\s*Visual|tiada teks dominan/i.test(txt);
-          var enhancedHasText = !isExplicitNonTextPhoto && (/Dokumen\s*\/\s*Teks|sedia untuk OCR|manuscript|jawi_manuscript|signboard/i.test(txt) || hasOcrText);
+          var fullMsgTxt = ((msgWrap && msgWrap.textContent) || '') + '\n' + txt;
+          var isExplicitNonTextPhoto = /tiada teks dominan|foto\s*\/\s*visual/i.test(fullMsgTxt);
+          var enhancedHasText = !isExplicitNonTextPhoto && (/Dokumen\s*\/\s*Teks|sedia untuk OCR|manuscript|jawi_manuscript|signboard/i.test(fullMsgTxt) || hasOcrText);
           if (enhancedHasText) {
             qChoices = [
               { key: '1', label: 'Baca & Transkripsikan Teks (OCR / Jawi)', sub: 'Jalankan pengecaman teks Rumi atau Jawi DBP pada imej yang dipulihkan', prompt: 'Baca dan transkripsikan semua teks dalam gambar ini mengikut ejaan DBP.' },
