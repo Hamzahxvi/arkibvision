@@ -11444,11 +11444,21 @@
             { key: '4', label: 'Semak Ketulenan & Tanda AI', sub: 'Analisis ketulenan gambar, metadata, atau tanda janaan AI', prompt: 'Semak ketulenan gambar ini dan analisis sebarang tanda suntingan atau AI.' }
           ];
         } else if (isGeneralEnhanced) {
-          qChoices = [
-            { key: '1', label: 'Baca & Transkripsikan Teks (OCR / Jawi)', sub: 'Jalankan pengecaman teks Rumi atau Jawi DBP pada imej yang dipulihkan', prompt: 'Baca dan transkripsikan semua teks dalam gambar ini mengikut ejaan DBP.' },
-            { key: '2', label: 'Tajamkan Lagi (AI Super-Resolution 4×)', sub: 'Besarkan resolusi dan perincian bagi imej yang masih kabur', prompt: 'Enhance the last uploaded image using AI Super-Resolution (4x) for maximum sharpness.' },
-            { key: '3', label: 'Semak Ketulenan & Tanda AI', sub: 'Semak ketulenan dokumen, metadata, atau sebarang suntingan AI', prompt: 'Semak ketulenan gambar ini dan analisis sebarang tanda suntingan atau AI.' }
-          ];
+          var isExplicitNonTextPhoto = /Foto\s*\/\s*Visual|tiada teks dominan/i.test(txt);
+          var enhancedHasText = !isExplicitNonTextPhoto && (/Dokumen\s*\/\s*Teks|sedia untuk OCR|manuscript|jawi_manuscript|signboard/i.test(txt) || hasOcrText);
+          if (enhancedHasText) {
+            qChoices = [
+              { key: '1', label: 'Baca & Transkripsikan Teks (OCR / Jawi)', sub: 'Jalankan pengecaman teks Rumi atau Jawi DBP pada imej yang dipulihkan', prompt: 'Baca dan transkripsikan semua teks dalam gambar ini mengikut ejaan DBP.' },
+              { key: '2', label: 'Tajamkan Lagi (AI Super-Resolution 4×)', sub: 'Besarkan resolusi dan perincian bagi imej yang masih kabur', prompt: 'Enhance the last uploaded image using AI Super-Resolution (4x) for maximum sharpness.' },
+              { key: '3', label: 'Semak Ketulenan & Tanda AI', sub: 'Semak ketulenan imej, metadata, atau sebarang suntingan AI', prompt: 'Semak ketulenan gambar ini dan analisis sebarang tanda suntingan atau AI.' }
+            ];
+          } else {
+            qChoices = [
+              { key: '1', label: 'Tajamkan Lagi (AI Super-Resolution 4×)', sub: 'Besarkan resolusi dan perincian bagi imej yang masih kabur', prompt: 'Enhance the last uploaded image using AI Super-Resolution (4x) for maximum sharpness.' },
+              { key: '2', label: 'Semak Ketulenan & Tanda AI', sub: 'Semak ketulenan imej, metadata, atau sebarang suntingan AI', prompt: 'Semak ketulenan gambar ini dan analisis sebarang tanda suntingan atau AI.' },
+              { key: '3', label: 'Terangkan Imej Ini', sub: 'Huraikan subjek, perincian visual, dan konteks imej ini', prompt: 'Terangkan imej ini secara terperinci.' }
+            ];
+          }
         } else if (hasOcrText && hasHumanOrObj) {
           // Both text + human/object -> suggest ALL
           qChoices = [

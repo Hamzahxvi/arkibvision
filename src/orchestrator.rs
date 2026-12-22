@@ -1098,6 +1098,86 @@ pub fn polish_holistic_vlm_reply(raw_reply: &str, is_english: bool) -> String {
     cleaned
 }
 
+/// Fast local check determining whether a restored image likely contains text/document content
+/// so post-restoration follow-up suggestions only offer OCR/Jawi when relevant.
+pub fn detect_restored_image_has_text(
+    cfg: &crate::config::AppConfig,
+    img_path: &str,
+    mode_applied: &str,
+    has_signboard_roi: bool,
+) -> bool {
+    let m_low = mode_applied.to_ascii_lowercase();
+    if has_signboard_roi
+        || m_low.contains("manuscript")
+        || m_low.contains("jawi")
+        || m_low.contains("document")
+        || m_low.contains("signboard")
+    {
+        return true;
+    }
+    let p = Path::new(img_path);
+    if !p.is_file() {
+        return false;
+    }
+    // 1. Fast pure-Rust color/saturation domain check (~5ms)
+    let is_natural_scene = image::open(p)
+        .map(|im| crate::conservation::classify_image_domain(&im.to_rgb8()).is_natural_scene)
+        .unwrap_or(true);
+    // 2. Layout/text-band detector (DocLayout-YOLO / text-band heuristic)
+    let (is_doc_dominant, text_zones, text_ratio, _) =
+        crate::ocr_pipeline::detect_document_layout_ratio(cfg, p);
+    if is_doc_dominant || (text_zones >= 2 && text_ratio >= 0.08) {
+        return true;
+    }
+    !is_natural_scene
+}
+
+/// Returns context-aware post-restoration follow-up actions `(label, sub, prompt)`:
+/// - Text/document images keep `Baca & Transkripsikan Teks (OCR / Jawi)` as option 1.
+/// - Non-text photos omit OCR/Jawi and default to `Tajamkan Lagi (AI Super-Resolution 4×)`
+///   followed by `Semak Ketulenan & Tanda AI` and `Terangkan Imej Ini`.
+pub fn post_restoration_followup_actions(
+    has_text: bool,
+) -> Vec<(&'static str, &'static str, &'static str)> {
+    if has_text {
+        vec![
+            (
+                "Baca & Transkripsikan Teks (OCR / Jawi)",
+                "Jalankan pengecaman teks Rumi atau Jawi DBP pada imej yang dipulihkan",
+                "Baca dan transkripsikan semua teks dalam gambar ini mengikut ejaan DBP.",
+            ),
+            (
+                "Tajamkan Lagi (AI Super-Resolution 4×)",
+                "Besarkan resolusi dan perincian bagi imej yang masih kabur",
+                "Enhance the last uploaded image using AI Super-Resolution (4x) for maximum sharpness.",
+            ),
+            (
+                "Semak Ketulenan & Tanda AI",
+                "Semak ketulenan imej, metadata, atau sebarang suntingan AI",
+                "Semak ketulenan gambar ini dan analisis sebarang tanda suntingan atau AI.",
+            ),
+        ]
+    } else {
+        vec![
+            (
+                "Tajamkan Lagi (AI Super-Resolution 4×)",
+                "Besarkan resolusi dan perincian bagi imej yang masih kabur",
+                "Enhance the last uploaded image using AI Super-Resolution (4x) for maximum sharpness.",
+            ),
+            (
+                "Semak Ketulenan & Tanda AI",
+                "Semak ketulenan imej, metadata, atau sebarang suntingan AI",
+                "Semak ketulenan gambar ini dan analisis sebarang tanda suntingan atau AI.",
+            ),
+            (
+                "Terangkan Imej Ini",
+                "Huraikan subjek, perincian visual, dan konteks imej ini",
+                "Terangkan imej ini secara terperinci.",
+            ),
+        ]
+    }
+}
+
 /// Layer 0 — Deterministic Router (~1ms, 0 LLM tokens).
 /// Builds a 1-step or multi-step ordered `ExecutionPlan` directly from user text + attachment state.
 pub fn plan_deterministic(user_text: &str, has_image: bool) -> ExecutionPlan {
@@ -2849,10 +2929,16 @@ pub async fn execute_plan(
                         .get("mode")
                         .and_then(Value::as_str)
                         .unwrap_or(&step.action);
-                    trace_push(
-                        "Enhancing archival image",
-                        format!("Running Image Restoration ({mode})"),
-                        "tool",
+                    let (prompt_only, _) = split_prompt_and_attached_doc(&current_text);
+                    let is_en = prefers_english_for_image_prompt(&prompt_only);
+                    trace_update_last(
+                        if is_en { "Enhancing image..." } else { "Memulihara imej..." },
+                        if is_en {
+                            format!("Running image restoration ({mode})")
+                        } else {
+                            format!("Menjalankan pemulihan imej ({mode})")
+                        },
+                        "running",
                     );
                     let res = call_tool(
                         service,
@@ -2860,6 +2946,16 @@ pub async fn execute_plan(
                         json!({ "image_path": current_image, "mode": mode }),
                     )
                     .await;
+                    let mode_applied = res
+                        .get("mode_applied")
+                        .or_else(|| res.get("mode"))
+                        .and_then(Value::as_str)
+                        .unwrap_or(mode)
+                        .to_string();
+                    let has_signboard_roi = res
+                        .get("signboard_roi_url")
+                        .and_then(Value::as_str)
+                        .is_some_and(|s| !s.trim().is_empty());
                     // Handoff: if enhanced file exists on disk, downstream OCR/Jawi reads the cleaned copy!
                     if let Some(enh_path) = res.get("enhanced_image_path").and_then(Value::as_str)
                         && Path::new(enh_path).is_file()
@@ -2868,12 +2964,29 @@ pub async fn execute_plan(
                         all_artifacts.push(format!("img:{enh_path}"));
                         bus_msg.artifact_refs.push(format!("img:{enh_path}"));
                         trace_update_last(
-                            "Enhanced archival image",
-                            format!("Mode `{mode}` complete — handing off cleaned image to next agent"),
+                            if is_en { "Image restored" } else { "Pemulihan imej selesai" },
+                            if is_en {
+                                format!("Image restoration ({mode}) complete")
+                            } else {
+                                format!("Pemulihan imej ({mode}) selesai")
+                            },
                             "done",
                         );
                     }
-                    let mut md = String::new();
+                    let cfg_chk = service.cfg.clone();
+                    let chk_path = current_image.clone();
+                    let mode_chk = mode_applied.clone();
+                    let has_text = crate::biometrics::run_heavy_blocking(move || {
+                        detect_restored_image_has_text(&cfg_chk, &chk_path, &mode_chk, has_signboard_roi)
+                    })
+                    .await
+                    .unwrap_or(false);
+                    let mut md = format!("Pemulihan imej selesai (**{mode_applied}**).\n");
+                    if has_text {
+                        md.push_str("*Jenis imej: Dokumen / Teks — sedia untuk OCR atau transkripsi Jawi.*\n\n");
+                    } else {
+                        md.push_str("*Jenis imej: Foto / Visual (tiada teks dominan dikesan).*\n\n");
+                    }
                     if let Some(o) = res.get("original_image_url").and_then(Value::as_str) {
                         md.push_str(&format!("![Before · Original]({o})\n"));
                     }
@@ -4618,5 +4731,31 @@ mod tests {
             format_jawi_text_only(&lower_dec),
             "Parlimen Malaysia mengambil langkah drastik."
         );
+    }
+
+    #[test]
+    fn test_post_restoration_followup_actions_context_aware() {
+        // (a) Non-text photo: omits OCR/Jawi, defaults to 4x Super-Resolution, includes authenticity ("ketulenan imej") + holistic description
+        let photo_opts = post_restoration_followup_actions(false);
+        assert_eq!(photo_opts.len(), 3);
+        assert_eq!(photo_opts[0].0, "Tajamkan Lagi (AI Super-Resolution 4×)");
+        assert_eq!(photo_opts[1].0, "Semak Ketulenan & Tanda AI");
+        assert!(photo_opts[1].1.contains("ketulenan imej"));
+        assert!(!photo_opts[1].1.contains("ketulenan dokumen"));
+        assert_eq!(photo_opts[2].0, "Terangkan Imej Ini");
+        assert!(
+            !photo_opts.iter().any(|(lbl, _, _)| lbl.contains("OCR") || lbl.contains("Jawi")),
+            "Non-text photo must omit OCR/Jawi follow-up: {photo_opts:?}"
+        );
+        // Verify option 3 prompt routes to holistic_image_analysis
+        let plan_desc = plan_deterministic(photo_opts[2].2, true);
+        assert_eq!(plan_desc.steps[0].agent, "holistic_image_analysis");
+
+        // (b) Document/text image: keeps OCR/Jawi as option 1, followed by 4x Super-Resolution and authenticity
+        let doc_opts = post_restoration_followup_actions(true);
+        assert_eq!(doc_opts.len(), 3);
+        assert_eq!(doc_opts[0].0, "Baca & Transkripsikan Teks (OCR / Jawi)");
+        assert_eq!(doc_opts[1].0, "Tajamkan Lagi (AI Super-Resolution 4×)");
+        assert_eq!(doc_opts[2].0, "Semak Ketulenan & Tanda AI");
     }
 }

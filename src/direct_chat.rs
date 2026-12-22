@@ -1800,7 +1800,7 @@ fn format_jawi_response(ocr_res: &Value, decode_res: Option<&Value>) -> String {
     out
 }
 
-fn format_enhance_response(res: &Value) -> String {
+fn format_enhance_response(res: &Value, has_text: bool) -> String {
     if let Some(err) = res.get("error").and_then(Value::as_str) {
         return format!("Pemulihan imej tidak dapat diteruskan: {err}");
     }
@@ -1810,7 +1810,12 @@ fn format_enhance_response(res: &Value) -> String {
         .or_else(|| res.get("mode"))
         .and_then(Value::as_str)
         .unwrap_or("Pemulihan Arkib");
-    out.push_str(&format!("Pemulihan imej selesai (**{mode_lbl}**).\n\n"));
+    out.push_str(&format!("Pemulihan imej selesai (**{mode_lbl}**).\n"));
+    if has_text {
+        out.push_str("*Jenis imej: Dokumen / Teks — sedia untuk OCR atau transkripsi Jawi.*\n\n");
+    } else {
+        out.push_str("*Jenis imej: Foto / Visual (tiada teks dominan dikesan).*\n\n");
+    }
 
     if let Some(orig) = res.get("original_image_url").and_then(Value::as_str) {
         out.push_str(&format!("![Before · Original]({orig})\n"));
@@ -2206,9 +2211,15 @@ async fn run_direct_pipeline_inner(
             } else {
                 "auto"
             };
+            let (prompt_only, _) = crate::orchestrator::split_prompt_and_attached_doc(user_text);
+            let is_en = crate::orchestrator::prefers_english_for_image_prompt(&prompt_only);
             crate::orchestrator::trace_push(
-                "Enhancing archival image",
-                format!("Running Image Restoration ({mode})"),
+                if is_en { "Enhancing image..." } else { "Memulihara imej..." },
+                if is_en {
+                    format!("Running image restoration ({mode})")
+                } else {
+                    format!("Menjalankan pemulihan imej ({mode})")
+                },
                 "tool",
             );
             let res = call_tool(
@@ -2217,7 +2228,34 @@ async fn run_direct_pipeline_inner(
                 json!({ "image_path": img_arg, "mode": mode }),
             )
             .await;
-            format_enhance_response(&res)
+            let mode_applied = res
+                .get("mode_applied")
+                .or_else(|| res.get("mode"))
+                .and_then(Value::as_str)
+                .unwrap_or(mode)
+                .to_string();
+            let has_signboard_roi = res
+                .get("signboard_roi_url")
+                .and_then(Value::as_str)
+                .is_some_and(|s| !s.trim().is_empty());
+            let chk_path = res
+                .get("enhanced_image_path")
+                .and_then(Value::as_str)
+                .filter(|p| std::path::Path::new(p).is_file())
+                .unwrap_or(&img_arg)
+                .to_string();
+            let cfg_chk = service.cfg.clone();
+            let has_text = crate::biometrics::run_heavy_blocking(move || {
+                crate::orchestrator::detect_restored_image_has_text(
+                    &cfg_chk,
+                    &chk_path,
+                    &mode_applied,
+                    has_signboard_roi,
+                )
+            })
+            .await
+            .unwrap_or(false);
+            format_enhance_response(&res, has_text)
         }
         "arkib-face-biometrics" => {
             crate::orchestrator::trace_push(
