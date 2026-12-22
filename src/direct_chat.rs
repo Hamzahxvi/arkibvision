@@ -1168,10 +1168,99 @@ fn is_generic_placeholder_title(title: &str) -> bool {
         || low.starts_with("file attached")
         || low.starts_with("image attached")
         || low.starts_with("attached document")
+        || low.contains("gagal")
+        || low.contains("mendeteksi")
+        || low.contains("konten")
+        || low.contains("tiada kandungan")
+        || low.contains("no content")
+        || low.contains("failed")
+        || low.contains("error")
+        || low.contains("unable to")
+        || low.contains("tidak dapat")
+}
+
+/// Applies DBP Bahasa Melayu Malaysia word normalization to a single title token
+/// so Indonesian leaks never appear in sidebar chat titles.
+fn normalize_title_word_dbp(word: &str) -> String {
+    let low = word.to_ascii_lowercase();
+    let replacement = match low.as_str() {
+        "mendeteksi" => Some("mengesan"),
+        "deteksi" => Some("pengesanan"),
+        "konten" => Some("kandungan"),
+        "informasi" => Some("maklumat"),
+        "analisa" => Some("analisis"),
+        "unduh" => Some("muat turun"),
+        "kantor" => Some("pejabat"),
+        "terkait" => Some("berkaitan"),
+        "bisa" => Some("boleh"),
+        "karena" => Some("kerana"),
+        "berhasil" => Some("berjaya"),
+        _ => None,
+    };
+    let Some(rep) = replacement else {
+        return word.to_string();
+    };
+    // Preserve Title Case if the original word was capitalized
+    if word.chars().next().is_some_and(|c| c.is_uppercase()) {
+        let mut chars = rep.chars();
+        match chars.next() {
+            Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+            None => String::new(),
+        }
+    } else {
+        rep.to_string()
+    }
+}
+
+fn is_dangling_title_word(word: &str) -> bool {
+    let low = word.trim().to_ascii_lowercase();
+    matches!(
+        low.as_str(),
+        "mengambil"
+            | "membuat"
+            | "menjadi"
+            | "mempunyai"
+            | "memberi"
+            | "menggunakan"
+            | "memaparkan"
+            | "menunjukkan"
+            | "adalah"
+            | "ialah"
+            | "yang"
+            | "dan"
+            | "atau"
+            | "di"
+            | "ke"
+            | "dari"
+            | "daripada"
+            | "untuk"
+            | "dengan"
+            | "pada"
+            | "dalam"
+            | "oleh"
+            | "sebagai"
+            | "bagi"
+            | "serta"
+            | "the"
+            | "a"
+            | "an"
+            | "of"
+            | "in"
+            | "on"
+            | "to"
+            | "for"
+            | "with"
+            | "and"
+            | "or"
+            | "by"
+            | "is"
+            | "are"
+    )
 }
 
 /// Sanitizes an LLM- or heuristic-generated chat title into a crisp 3–5 word plain-text string
-/// with proper spacing, zero quotes, zero markdown markers, zero `Title:` prefixes, and no trailing punctuation.
+/// in DBP Bahasa Melayu / English with proper spacing, zero quotes/markdown, no trailing punctuation,
+/// and no clipped trailing verbs/conjunctions/prepositions.
 pub fn sanitize_generated_title(raw: &str) -> String {
     let first_line = raw
         .lines()
@@ -1203,15 +1292,18 @@ pub fn sanitize_generated_title(raw: &str) -> String {
             )
         })
         .to_string();
-    let words: Vec<String> = s
+    let mut words: Vec<String> = s
         .split_whitespace()
         .take(5)
         .map(|w| {
-            w.trim_end_matches(|c: char| matches!(c, '.' | '!' | '?' | ',' | ';' | ':'))
-                .to_string()
+            let trimmed = w.trim_end_matches(|c: char| matches!(c, '.' | '!' | '?' | ',' | ';' | ':'));
+            normalize_title_word_dbp(trimmed)
         })
         .filter(|w| !w.is_empty())
         .collect();
+    while words.len() > 2 && words.last().is_some_and(|w| is_dangling_title_word(w)) {
+        words.pop();
+    }
     if words.is_empty() {
         "Perbualan ArkibVision".to_string()
     } else {
@@ -1346,9 +1438,14 @@ fn decode_jawi_for_title(text: &str) -> Option<String> {
     }
 }
 
-/// Extracts a clean 3–5 word title from an assistant response (e.g. `# Analisis ...`,
-/// `bertemakan Jata Negara`, or opening subject sentence) when the user message had no prompt.
-fn extract_title_from_assistant_reply(asst: &str, filename_opt: Option<&str>) -> String {
+/// Extracts a clean 3–5 word title from an assistant response (first `# ` heading,
+/// bolded topic under `### 1.`, `bertemakan ...`, or opening subject sentence) when the user
+/// message had no prompt. Falls back cleanly to `Analisis Imej` or `Analisis Dokumen`.
+fn extract_title_from_assistant_reply(
+    asst: &str,
+    filename_opt: Option<&str>,
+    is_image_hint: bool,
+) -> String {
     let trimmed = asst.trim();
     if !trimmed.is_empty() {
         // 1. Prefer an explicit top-level `# Analisis <Topic>` or `# <Title>` heading
@@ -1369,7 +1466,7 @@ fn extract_title_from_assistant_reply(asst: &str, filename_opt: Option<&str>) ->
             }
         }
 
-        // 2. Check for explicit Malay/English topic phrases like "bertemakan X" or bolded topic in opening
+        // 2. Check for explicit Malay/English topic phrases like "bertemakan X" in opening paragraph
         let first_para = trimmed
             .lines()
             .map(str::trim)
@@ -1384,9 +1481,41 @@ fn extract_title_from_assistant_reply(asst: &str, filename_opt: Option<&str>) ->
                 .unwrap_or("")
                 .trim();
             if !topic.is_empty() {
-                return sanitize_generated_title(&format!("Analisis {topic}"));
+                let cand = sanitize_generated_title(&format!("Analisis {topic}"));
+                if !is_generic_placeholder_title(&cand) {
+                    return cand;
+                }
             }
         }
+
+        // 3. Check for first bolded topic under `### 1.` (e.g., `- **Jata Negara** — ...`)
+        let mut in_sec1 = false;
+        for line in trimmed.lines().take(25) {
+            let t = line.trim();
+            if t.starts_with("### 1.") {
+                in_sec1 = true;
+                continue;
+            }
+            if in_sec1 && t.starts_with("### ") {
+                break;
+            }
+            if in_sec1
+                && let Some(b_start) = t.find("**")
+            {
+                let after = &t[b_start + 2..];
+                if let Some(b_end) = after.find("**") {
+                    let bold_txt = after[..b_end].trim();
+                    if bold_txt.len() >= 3 && !has_jawi_script(bold_txt) {
+                        let cand = sanitize_generated_title(bold_txt);
+                        if !is_generic_placeholder_title(&cand) {
+                            return cand;
+                        }
+                    }
+                }
+            }
+        }
+
+        // 4. Opening subject sentence
         if !first_para.is_empty() {
             let cand = sanitize_generated_title(first_para);
             if !is_generic_placeholder_title(&cand) {
@@ -1395,7 +1524,7 @@ fn extract_title_from_assistant_reply(asst: &str, filename_opt: Option<&str>) ->
         }
     }
 
-    // 3. Fallback to cleaned filename (never "File Attached")
+    // 5. Fallback to cleaned filename (never "File Attached")
     if let Some(fname) = filename_opt {
         let base = fname
             .rsplit_once('.')
@@ -1408,7 +1537,28 @@ fn extract_title_from_assistant_reply(asst: &str, filename_opt: Option<&str>) ->
         }
     }
 
-    "Analisis Dokumen ArkibVision".to_string()
+    if is_image_hint {
+        "Analisis Imej".to_string()
+    } else {
+        "Analisis Dokumen".to_string()
+    }
+}
+
+fn messages_look_like_image_chat(messages: &[Value], asst_text: &str) -> bool {
+    let asst_low = asst_text.to_ascii_lowercase();
+    if asst_low.contains("imej")
+        || asst_low.contains("gambar")
+        || asst_low.contains("halaman buku")
+        || asst_low.contains("visual & fokus")
+        || asst_low.contains("visuals & script")
+    {
+        return true;
+    }
+    messages.iter().any(|m| {
+        m.get("content")
+            .and_then(Value::as_array)
+            .is_some_and(|parts| parts.iter().any(|p| p.get("type").and_then(Value::as_str) == Some("image_url")))
+    })
 }
 
 /// Deterministic 0ms title builder that decodes Jawi via DBP lexicon, handles promptless
@@ -1416,10 +1566,11 @@ fn extract_title_from_assistant_reply(asst: &str, filename_opt: Option<&str>) ->
 pub fn extract_title_fallback_from_messages(messages: &[Value]) -> String {
     let (user_text, asst_text, filename_opt) = parse_title_conversation_parts(messages);
     let user_low = user_text.to_ascii_lowercase();
+    let is_img = messages_look_like_image_chat(messages, &asst_text);
 
     // 1. Promptless or attachment-only user turn -> derive from assistant reply or filename
     if is_attachment_only_user_text(&user_text) {
-        return extract_title_from_assistant_reply(&asst_text, filename_opt.as_deref());
+        return extract_title_from_assistant_reply(&asst_text, filename_opt.as_deref(), is_img);
     }
 
     // 2. Jawi transliteration turn -> never pass raw Jawi; use assistant Rumi or decoded Rumi
@@ -1463,7 +1614,7 @@ pub fn extract_title_fallback_from_messages(messages: &[Value]) -> String {
     // 4. General prompt -> clean 3–5 word title
     let cand = sanitize_generated_title(&user_text);
     if is_generic_placeholder_title(&cand) {
-        extract_title_from_assistant_reply(&asst_text, filename_opt.as_deref())
+        extract_title_from_assistant_reply(&asst_text, filename_opt.as_deref(), is_img)
     } else {
         cand
     }
@@ -1510,10 +1661,18 @@ pub fn build_title_generation_context(messages: &[Value]) -> String {
 }
 
 async fn generate_conversation_title(service: &Arc<ArkibService>, messages: &[Value]) -> String {
-    let (user_text, _asst_text, _fname) = parse_title_conversation_parts(messages);
-    // For Jawi transliteration and pure translation turns, deterministic DBP titles are instant,
-    // 100% accurate, and never hallucinate phonetics like "Verlamine Milisa".
+    let (user_text, asst_text, fname) = parse_title_conversation_parts(messages);
     let user_low = user_text.to_ascii_lowercase();
+    let is_img = messages_look_like_image_chat(messages, &asst_text);
+
+    // 1. Promptless image/file chats: prefer deterministic extraction from the assistant's reply FIRST
+    // so qwen2.5:3b never invents "Gagal Mendeteksi Konten" or "File Attached".
+    if is_attachment_only_user_text(&user_text) {
+        return extract_title_from_assistant_reply(&asst_text, fname.as_deref(), is_img);
+    }
+
+    // 2. Jawi transliteration and pure translation turns: deterministic DBP titles are instant,
+    // 100% accurate, and never hallucinate phonetics like "Verlamine Milisa".
     if has_jawi_script(&user_text)
         || user_low.starts_with("translate")
         || user_low.starts_with("terjemah")
@@ -2599,6 +2758,39 @@ mod tests {
         let tr_title = extract_title_fallback_from_messages(&tr_title_msgs);
         assert_eq!(tr_title, "Terjemahan Bahasa Melayu");
         assert!(!tr_title.ends_with('.'));
+
+        // (d) Block Indonesian / error placeholder titles ("Gagal Mendeteksi Konten") & DBP sanitize
+        assert!(is_generic_placeholder_title("Gagal Mendeteksi Konten"));
+        assert!(is_generic_placeholder_title("Tiada Kandungan Dikesan"));
+        assert!(is_generic_placeholder_title("Failed to Detect Content"));
+        assert_eq!(
+            sanitize_generated_title("Mendeteksi Konten Informasi"),
+            "Mengesan Kandungan Maklumat"
+        );
+        // Promptless image with empty assistant reply falls back cleanly to "Analisis Imej"
+        let empty_img_msgs = vec![
+            json!({
+                "role": "system",
+                "content": "Provide a concise title in 5 words or less."
+            }),
+            json!({
+                "role": "user",
+                "content": [
+                    { "type": "image_url", "image_url": { "url": "data:image/png;base64,AAAA" } }
+                ]
+            }),
+        ];
+        assert_eq!(extract_title_fallback_from_messages(&empty_img_msgs), "Analisis Imej");
+
+        // (e) Trim clipped dangling verbs/conjunctions/prepositions at the end of titles
+        assert_eq!(
+            sanitize_generated_title("Tukar Jawi Parlimen Malaysia mengambil"),
+            "Tukar Jawi Parlimen Malaysia"
+        );
+        assert_eq!(
+            sanitize_generated_title("Analisis Dokumen Sejarah dan"),
+            "Analisis Dokumen Sejarah"
+        );
     }
 
     #[test]
