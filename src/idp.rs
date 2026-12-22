@@ -119,6 +119,50 @@ fn is_title_word(w: &str) -> bool {
     matches!(chars.next(), Some(c) if c.is_uppercase()) && clean.len() >= 2
 }
 
+/// Returns true if a token ends with sentence- or clause-terminating punctuation,
+/// preventing multi-word NER spans from crossing sentence boundaries (e.g. `arkib. Apa`).
+fn ends_with_sentence_punct(tok: &str) -> bool {
+    let t = tok.trim_end_matches(|c: char| matches!(c, '"' | '\'' | ')' | ']' | '”' | '’'));
+    t.ends_with('.')
+        || t.ends_with('?')
+        || t.ends_with('!')
+        || t.ends_with(';')
+        || t.ends_with(':')
+        || t.ends_with(',')
+}
+
+/// Returns true if a token is a known AI model name, ML framework, or technical standard
+/// that must NOT be misclassified as an archival `REF_CODE` (e.g. `Qwen3-Embedding`).
+fn is_excluded_ref_code(tok: &str) -> bool {
+    let low = tok.to_ascii_lowercase();
+    const MODEL_AND_TECH_DENYLIST: &[&str] = &[
+        "qwen", "llama", "gpt-", "claude-", "gemini-", "mistral", "mixtral", "deepseek",
+        "gemma", "phi-", "bge-", "nomic-", "whisper", "embedding", "embed", "rerank",
+        "instruct", "codeformer", "realesrgan", "yunet", "mobilefacenet", "paddleocr",
+        "kraken", "bert", "roberta", "deberta", "clip-", "yolo", "resnet", "sdxl", "flux-",
+        "ollama", "vllm", "gguf", "lora", "qlora", "cuda", "onnx", "tensorrt", "utf-8",
+        "utf-16", "sha-256", "sha-512", "http/", "https/", "tls-", "iso-8601", "base64",
+        "openai", "anthropic", "cohere", "jina-", "minilm", "mpnet", "fp16", "bf16",
+    ];
+    if MODEL_AND_TECH_DENYLIST.iter().any(|kw| low.contains(kw)) {
+        return true;
+    }
+    // Reject CamelCase model/product names (e.g. `Model3-Pro`, `Vision2-Lite`) where a segment
+    // starts with an uppercase letter followed by 3+ lowercase letters.
+    for seg in tok.split(|c: char| c == '-' || c == '/' || c == '.') {
+        let mut chars = seg.chars();
+        if let Some(first) = chars.next()
+            && first.is_ascii_uppercase()
+        {
+            let lower_count = chars.filter(|c| c.is_ascii_lowercase()).count();
+            if lower_count >= 3 {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 /// Strips a leading user instruction prefix before `:` (e.g. `"Ekstrak semua entiti arkib dan tukar tarikh Hijri kepada Masihi:"`)
 /// so prompt words like `"arkib dan"` are never falsely extracted as archival entities.
 pub fn strip_ner_prompt_prefix(input: &str) -> &str {
@@ -209,14 +253,29 @@ pub fn extract_archival_ner(text: &str) -> NerResult {
         "pejabat", "persatuan", "syarikat", "perbadanan", "institut", "lembaga", "yayasan",
         "perpustakaan", "muzium", "hospital",
     ];
+    const ORG_STOP_WORDS: &[&str] = &[
+        "apa", "apakah", "siapa", "siapakah", "bagaimana", "mengapa", "kenapa", "bila",
+        "bilakah", "mana", "manakah", "what", "who", "how", "why", "when", "where", "which",
+        "please", "sila", "tolong", "can", "could", "summarize", "summary", "ringkaskan",
+        "ringkas", "senaraikan", "terjemahkan", "translate", "explain", "terangkan", "list",
+        "analyze", "analisis",
+    ];
     let mut j = 0;
     while j < tokens.len() {
         let clean = tokens[j].trim_matches(|c: char| !c.is_alphabetic());
-        if ORG_PREFIXES.contains(&clean.to_lowercase().as_str()) {
+        if ORG_PREFIXES.contains(&clean.to_lowercase().as_str())
+            && !ends_with_sentence_punct(tokens[j])
+        {
             let mut end = j + 1;
             while end < tokens.len() && end - j <= 5 {
-                let tw = tokens[end].trim_matches(|c: char| matches!(c, ',' | '.' | ';' | ':'));
+                if ends_with_sentence_punct(tokens[end - 1]) {
+                    break;
+                }
+                let tw = tokens[end].trim_matches(|c: char| matches!(c, ',' | '.' | ';' | ':' | '?' | '!'));
                 let tl = tw.to_lowercase();
+                if ORG_STOP_WORDS.contains(&tl.as_str()) {
+                    break;
+                }
                 if is_title_word(tw) || matches!(tl.as_str(), "dan" | "negeri" | "negara" | "malaysia") {
                     end += 1;
                 } else {
@@ -226,16 +285,21 @@ pub fn extract_archival_ner(text: &str) -> NerResult {
             // Trim trailing lowercase connectors (e.g. "arkib dan") so dangling conjunctions never leak into ORG
             while end > j + 1 {
                 let last_low = tokens[end - 1]
-                    .trim_matches(|c: char| matches!(c, ',' | '.' | ';' | ':'))
+                    .trim_matches(|c: char| matches!(c, ',' | '.' | ';' | ':' | '?' | '!'))
                     .to_lowercase();
-                if matches!(last_low.as_str(), "dan" | "atau" | "yang" | "di" | "ke" | "dari") {
+                if matches!(last_low.as_str(), "dan" | "atau" | "yang" | "di" | "ke" | "dari")
+                    || ORG_STOP_WORDS.contains(&last_low.as_str())
+                {
                     end -= 1;
                 } else {
                     break;
                 }
             }
             if end > j + 1 {
-                push_unique(&mut entities, &mut seen, "ORG", &tokens[j..end].join(" "));
+                let span = tokens[j..end].join(" ");
+                if !span.contains(". ") && !span.contains('?') && !span.contains('!') {
+                    push_unique(&mut entities, &mut seen, "ORG", &span);
+                }
                 j = end;
                 continue;
             }
@@ -356,6 +420,7 @@ pub fn extract_archival_ner(text: &str) -> NerResult {
             && t_raw
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '-' | '.' | '(' | ')'))
+            && !is_excluded_ref_code(t_raw)
         {
             push_unique(&mut entities, &mut seen, "REF_CODE", t_raw);
         }
@@ -548,13 +613,25 @@ pub fn detect_omr_marks(image_path: &str) -> Result<OmrResult, String> {
     })
 }
 
+fn plain_malay_ner_label(raw_label: &str) -> &str {
+    match raw_label {
+        "REF_CODE" => "Kod Rujukan",
+        "ORG" => "Organisasi",
+        "PERSON" => "Nama",
+        "LOCATION" => "Lokasi",
+        "DATE" | "DATE_HIJRI" | "DATE_MASIHI" => "Tarikh",
+        other => other,
+    }
+}
+
 pub fn format_ner_markdown(ner: &NerResult) -> String {
     if ner.entities.is_empty() {
-        return "Tiada entiti bernama (NER) dikesan dalam teks ini.".to_string();
+        return "Tiada maklumat atau entiti dikesan dalam teks ini.".to_string();
     }
-    let mut md = String::from("### Entiti Bernama (Archival NER)\n\n| Kategori | Entiti |\n| :--- | :--- |\n");
+    let mut md = String::from("### Maklumat & Entiti Dikesan\n\n| Kategori | Nilai |\n| :--- | :--- |\n");
     for e in &ner.entities {
-        md.push_str(&format!("| `{}` | {} |\n", e.label, e.text.replace('|', " ")));
+        let label = plain_malay_ner_label(&e.label);
+        md.push_str(&format!("| {} | {} |\n", label, e.text.replace('|', " ")));
     }
     md
 }
@@ -696,5 +773,41 @@ mod tests {
         let hijri = crate::jawi::extract_hijri_colophon_dates(stripped);
         assert!(!hijri.is_empty(), "Expected Hijri-to-Masihi conversion for 15 Syawal 1314 H");
         assert_eq!(hijri[0]["hijri_date"], "15 Syawal 1314H");
+    }
+
+    #[test]
+    fn test_ner_rejects_org_sentence_fragments_and_ai_model_ref_codes() {
+        let sample = "Dokumen ini disimpan di arkib. Apa tarikh penting? Menggunakan Qwen3-Embedding, Llama-3.1-8B, dan BGE-M3 untuk fail ANM/1957/001 dan SP-1957-12 di Arkib Negara Malaysia.";
+        let ner = extract_archival_ner(sample);
+        let has = |lbl: &str, sub: &str| {
+            ner.entities
+                .iter()
+                .any(|e| e.label == lbl && e.text.to_lowercase().contains(&sub.to_lowercase()))
+        };
+        assert!(
+            !has("ORG", "arkib. apa") && !has("ORG", "arkib apa"),
+            "Sentence fragment 'arkib. Apa' must NOT be extracted as ORG: {:?}",
+            ner.entities
+        );
+        assert!(has("ORG", "Arkib Negara Malaysia"), "Genuine ORG must still be extracted: {:?}", ner.entities);
+        assert!(
+            !has("REF_CODE", "Qwen3-Embedding"),
+            "AI model name 'Qwen3-Embedding' must NOT be extracted as REF_CODE: {:?}",
+            ner.entities
+        );
+        assert!(
+            !has("REF_CODE", "Llama-3.1-8B") && !has("REF_CODE", "BGE-M3"),
+            "AI model names must NOT be extracted as REF_CODE: {:?}",
+            ner.entities
+        );
+        assert!(has("REF_CODE", "ANM/1957/001"), "Genuine REF_CODE ANM/1957/001 missing: {:?}", ner.entities);
+        assert!(has("REF_CODE", "SP-1957-12"), "Genuine REF_CODE SP-1957-12 missing: {:?}", ner.entities);
+
+        let md = format_ner_markdown(&ner);
+        assert!(md.contains("### Maklumat & Entiti Dikesan"));
+        assert!(!md.contains("Archival NER"));
+        assert!(md.contains("| Kod Rujukan | ANM/1957/001 |"));
+        assert!(md.contains("| Organisasi | Arkib Negara Malaysia |"));
+        assert!(!md.contains("`REF_CODE`") && !md.contains("`ORG`"));
     }
 }

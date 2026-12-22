@@ -581,7 +581,161 @@ pub fn extract_pdf_text_from_bytes(pdf_bytes: &[u8]) -> Option<String> {
     None
 }
 
-fn decode_pdf_data_uri_to_text(uri: &str) -> Option<String> {
+/// Minimal pure-Rust XML text extractor for DOCX (`word/document.xml`) and XLSX XML streams.
+fn strip_xml_tags_simple(xml: &str) -> String {
+    let mut out = String::with_capacity(xml.len() / 2);
+    let mut in_tag = false;
+    for ch in xml.chars() {
+        match ch {
+            '<' => in_tag = true,
+            '>' => in_tag = false,
+            _ if !in_tag => out.push(ch),
+            _ => {}
+        }
+    }
+    out.replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'")
+}
+
+/// Pure-Rust `.docx` text extractor from raw ZIP bytes.
+fn extract_docx_text_from_bytes(bytes: &[u8]) -> Option<String> {
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).ok()?;
+    let mut doc_file = archive.by_name("word/document.xml").ok()?;
+    let mut xml = String::new();
+    std::io::Read::read_to_string(&mut doc_file, &mut xml).ok()?;
+    let with_breaks = xml.replace("</w:p>", "\n").replace("<w:tab/>", "\t");
+    let cleaned = strip_xml_tags_simple(&with_breaks)
+        .lines()
+        .map(|l| l.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|l| !l.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n");
+    if cleaned.is_empty() { None } else { Some(cleaned) }
+}
+
+/// Pure-Rust `.xlsx` spreadsheet extractor from raw ZIP bytes (`xl/sharedStrings.xml` + `xl/worksheets/sheet*.xml`).
+/// Automatically strips empty rows and trailing empty columns.
+pub fn extract_xlsx_text_from_bytes(bytes: &[u8]) -> Option<String> {
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).ok()?;
+
+    // 1. Parse shared strings table (if present)
+    let mut shared_strings: Vec<String> = Vec::new();
+    if let Ok(mut ss_file) = archive.by_name("xl/sharedStrings.xml") {
+        let mut xml = String::new();
+        if std::io::Read::read_to_string(&mut ss_file, &mut xml).is_ok() {
+            let mut rest = xml.as_str();
+            while let Some(si_start) = rest.find("<si") {
+                let after_open = &rest[si_start..];
+                let Some(tag_end) = after_open.find('>') else { break };
+                let body = &after_open[tag_end + 1..];
+                let Some(si_end) = body.find("</si>") else { break };
+                let si_content = &body[..si_end];
+                shared_strings.push(strip_xml_tags_simple(si_content).trim().to_string());
+                rest = &body[si_end + 5..];
+            }
+        }
+    }
+
+    // 2. Collect worksheet XML paths in deterministic order
+    let mut sheet_names: Vec<String> = (0..archive.len())
+        .filter_map(|i| archive.by_index(i).ok().map(|f| f.name().to_string()))
+        .filter(|n| n.starts_with("xl/worksheets/sheet") && n.ends_with(".xml"))
+        .collect();
+    sheet_names.sort();
+
+    let mut sections: Vec<String> = Vec::new();
+    for (idx, sname) in sheet_names.iter().enumerate() {
+        let Ok(mut sf) = archive.by_name(sname) else { continue };
+        let mut xml = String::new();
+        if std::io::Read::read_to_string(&mut sf, &mut xml).is_err() {
+            continue;
+        }
+        let mut rows_out: Vec<String> = Vec::new();
+        let mut rest = xml.as_str();
+        while let Some(r_start) = rest.find("<row") {
+            let after_r = &rest[r_start..];
+            let Some(r_open_end) = after_r.find('>') else { break };
+            let r_body = &after_r[r_open_end + 1..];
+            let Some(r_end) = r_body.find("</row>") else { break };
+            let row_xml = &r_body[..r_end];
+            rest = &r_body[r_end + 6..];
+
+            let mut cells: Vec<String> = Vec::new();
+            let mut c_rest = row_xml;
+            while let Some(c_start) = c_rest.find("<c ") {
+                let after_c = &c_rest[c_start..];
+                let Some(c_tag_end) = after_c.find('>') else { break };
+                let c_tag = &after_c[..c_tag_end];
+                let is_self_closing = c_tag.ends_with('/');
+                let cell_body = if is_self_closing {
+                    c_rest = &after_c[c_tag_end + 1..];
+                    ""
+                } else {
+                    let after_tag = &after_c[c_tag_end + 1..];
+                    let Some(c_end) = after_tag.find("</c>") else { break };
+                    c_rest = &after_tag[c_end + 4..];
+                    &after_tag[..c_end]
+                };
+
+                let is_shared = c_tag.contains("t=\"s\"") || c_tag.contains("t='s'");
+                let is_inline = c_tag.contains("t=\"inlineStr\"") || c_tag.contains("t='inlineStr'");
+                let val = if is_inline {
+                    strip_xml_tags_simple(cell_body).trim().to_string()
+                } else if let Some(v_start) = cell_body.find("<v>") {
+                    let after_v = &cell_body[v_start + 3..];
+                    let raw_v = after_v
+                        .find("</v>")
+                        .map(|e| after_v[..e].trim())
+                        .unwrap_or("");
+                    if is_shared {
+                        raw_v
+                            .parse::<usize>()
+                            .ok()
+                            .and_then(|i| shared_strings.get(i))
+                            .cloned()
+                            .unwrap_or_default()
+                    } else {
+                        strip_xml_tags_simple(raw_v).trim().to_string()
+                    }
+                } else {
+                    String::new()
+                };
+                cells.push(val);
+            }
+            while cells.last().is_some_and(|c| c.is_empty()) {
+                cells.pop();
+            }
+            if !cells.is_empty() && cells.iter().any(|c| !c.is_empty()) {
+                let csv_row = cells
+                    .into_iter()
+                    .map(|c| {
+                        if c.contains(',') {
+                            format!("\"{}\"", c.replace('"', "\"\""))
+                        } else {
+                            c
+                        }
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                rows_out.push(csv_row);
+            }
+        }
+        if !rows_out.is_empty() {
+            sections.push(format!("Sheet: Sheet{}\n{}", idx + 1, rows_out.join("\n")));
+        }
+    }
+
+    if sections.is_empty() {
+        None
+    } else {
+        Some(crate::orchestrator::sanitize_document_text(&sections.join("\n\n")))
+    }
+}
+
+fn decode_attached_file_data_uri_to_text(uri: &str, filename: &str) -> Option<String> {
     let trimmed = uri.trim();
     let b64_part = if let Some((_, rest)) = trimmed.split_once(',') {
         rest
@@ -592,23 +746,40 @@ fn decode_pdf_data_uri_to_text(uri: &str) -> Option<String> {
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(clean_b64.as_bytes())
         .ok()?;
-    if bytes.starts_with(b"%PDF") || trimmed.contains("application/pdf") {
+    let fname_low = filename.to_ascii_lowercase();
+    if bytes.starts_with(b"%PDF") || trimmed.contains("application/pdf") || fname_low.ends_with(".pdf") {
         extract_pdf_text_from_bytes(&bytes)
+    } else if bytes.starts_with(b"PK\x03\x04")
+        || fname_low.ends_with(".xlsx")
+        || trimmed.contains("spreadsheetml")
+        || fname_low.ends_with(".docx")
+        || trimmed.contains("wordprocessingml")
+    {
+        if fname_low.ends_with(".docx") || trimmed.contains("wordprocessingml") {
+            extract_docx_text_from_bytes(&bytes).or_else(|| extract_xlsx_text_from_bytes(&bytes))
+        } else {
+            extract_xlsx_text_from_bytes(&bytes).or_else(|| extract_docx_text_from_bytes(&bytes))
+        }
     } else {
         String::from_utf8(bytes)
             .ok()
-            .map(|s| s.trim().to_string())
+            .map(|s| crate::orchestrator::sanitize_document_text(&s))
             .filter(|s| !s.is_empty())
     }
 }
 
-fn extract_local_pdf_paths_from_text(text: &str) -> Vec<PathBuf> {
+fn extract_local_doc_paths_from_text(text: &str) -> Vec<PathBuf> {
     let mut found = Vec::new();
     for raw_tok in text.split_whitespace() {
         let tok = raw_tok.trim_matches(|c: char| {
             matches!(c, '"' | '\'' | '`' | '(' | ')' | '[' | ']' | ',' | ';' | ':')
         });
-        if !tok.to_ascii_lowercase().ends_with(".pdf") {
+        let low = tok.to_ascii_lowercase();
+        if !(low.ends_with(".pdf")
+            || low.ends_with(".docx")
+            || low.ends_with(".csv")
+            || low.ends_with(".xlsx"))
+        {
             continue;
         }
         let direct = PathBuf::from(tok);
@@ -631,6 +802,21 @@ fn extract_local_pdf_paths_from_text(text: &str) -> Vec<PathBuf> {
     found
 }
 
+fn extract_local_doc_text(path: &PathBuf) -> Option<String> {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if ext == "xlsx" {
+        let bytes = std::fs::read(path).ok()?;
+        return extract_xlsx_text_from_bytes(&bytes);
+    }
+    let raw = crate::archives::extract_text_from_file(path).ok()?;
+    let cleaned = crate::orchestrator::sanitize_document_text(&raw);
+    if cleaned.is_empty() { None } else { Some(cleaned) }
+}
+
 fn extract_system_attached_docs(messages: &[Value]) -> Vec<String> {
     let mut docs = Vec::new();
     for msg in messages {
@@ -647,26 +833,44 @@ fn extract_system_attached_docs(messages: &[Value]) -> Vec<String> {
             _ => continue,
         };
         if let Some((_, body)) = content_str.split_once("Attached document(s):") {
-            let b = body.trim();
-            if !b.is_empty() {
-                docs.push(b.to_string());
+            let b = body
+                .trim()
+                .trim_start_matches("```md")
+                .trim_start_matches("```markdown")
+                .trim_start_matches("```csv")
+                .trim_start_matches("```")
+                .trim_end_matches("```")
+                .trim();
+            let cleaned = crate::orchestrator::sanitize_document_text(b);
+            if !cleaned.is_empty() {
+                docs.push(cleaned);
             }
         } else if content_str.contains("# Document")
             || content_str.contains("<document")
             || content_str.contains("Filename:")
         {
-            let b = content_str.trim();
-            if !b.is_empty() {
-                docs.push(b.to_string());
+            let cleaned = crate::orchestrator::sanitize_document_text(content_str.trim());
+            if !cleaned.is_empty() {
+                docs.push(cleaned);
             }
         }
     }
     docs
 }
 
-/// Extract latest user text, optional attached image, and any attached PDF/document context
+fn is_librechat_doc_text_part(t: &str) -> bool {
+    let tr = t.trim();
+    tr.starts_with("Attached document(s):")
+        || tr.starts_with("# Document")
+        || tr.starts_with("<document")
+        || tr.starts_with("<attached_document>")
+        || tr.starts_with("Filename:")
+}
+
+/// Extract latest user text, optional attached image, and any attached PDF/DOCX/XLSX/CSV document context
 /// (from LibreChat `Attached document(s):` blocks in system/user messages, OpenAI `file`/`document`
-/// base64 PDF parts, or local `.pdf` file paths).
+/// base64 parts, or local document file paths).
+/// Guarantees the user's prompt text is kept cleanly separated from the extracted document body.
 pub fn extract_latest_user_input(messages: &[Value]) -> (String, Option<String>) {
     let mut user_text = String::new();
     let mut image_path: Option<String> = None;
@@ -688,7 +892,21 @@ pub fn extract_latest_user_input(messages: &[Value]) -> (String, Option<String>)
                         if let Some(t) = part.get("text").and_then(Value::as_str) {
                             let tr = t.trim();
                             if !tr.is_empty() {
-                                texts.push(tr.to_string());
+                                if is_librechat_doc_text_part(tr) {
+                                    let (p_part, d_part) =
+                                        crate::orchestrator::split_prompt_and_attached_doc(tr);
+                                    if !p_part.is_empty() {
+                                        texts.push(p_part);
+                                    }
+                                    if let Some(doc) = d_part {
+                                        let cleaned = crate::orchestrator::sanitize_document_text(&doc);
+                                        if !cleaned.is_empty() {
+                                            attached_docs.push(cleaned);
+                                        }
+                                    }
+                                } else {
+                                    texts.push(tr.to_string());
+                                }
                             }
                         }
                     } else if ptype == "image_url" {
@@ -696,9 +914,13 @@ pub fn extract_latest_user_input(messages: &[Value]) -> (String, Option<String>)
                             .get("image_url")
                             .and_then(|v| v.as_str().or_else(|| v.get("url").and_then(Value::as_str)));
                         if let Some(url) = url_opt {
-                            if url.trim().starts_with("data:application/pdf") {
-                                if let Some(pdf_txt) = decode_pdf_data_uri_to_text(url) {
-                                    attached_docs.push(pdf_txt);
+                            let u_trim = url.trim();
+                            if u_trim.starts_with("data:application/pdf")
+                                || u_trim.starts_with("data:text/csv")
+                                || u_trim.starts_with("data:application/vnd.openxmlformats")
+                            {
+                                if let Some(doc_txt) = decode_attached_file_data_uri_to_text(u_trim, "") {
+                                    attached_docs.push(doc_txt);
                                 }
                             } else if image_path.is_none() {
                                 image_path = decode_data_uri_to_temp_file(url);
@@ -717,21 +939,23 @@ pub fn extract_latest_user_input(messages: &[Value]) -> (String, Option<String>)
                             .or_else(|| file_obj.get("url"))
                             .and_then(Value::as_str);
                         if let Some(data_str) = data_opt {
-                            if let Some(pdf_txt) = decode_pdf_data_uri_to_text(data_str) {
-                                attached_docs.push(format!("Filename: {filename}\n{pdf_txt}"));
+                            if let Some(doc_txt) = decode_attached_file_data_uri_to_text(data_str, filename) {
+                                attached_docs.push(format!("Filename: {filename}\n{doc_txt}"));
                             }
                         } else if let Some(fpath) = file_obj.get("file_path").and_then(Value::as_str) {
                             let p = PathBuf::from(fpath);
                             if p.is_file()
-                                && let Ok(txt) = crate::archives::extract_text_from_file(&p)
-                                && !txt.trim().is_empty()
+                                && let Some(txt) = extract_local_doc_text(&p)
                             {
-                                attached_docs.push(format!("Filename: {filename}\n{}", txt.trim()));
+                                attached_docs.push(format!("Filename: {filename}\n{txt}"));
                             }
                         } else if let Some(txt) = file_obj.get("text").and_then(Value::as_str)
                             && !txt.trim().is_empty()
                         {
-                            attached_docs.push(format!("Filename: {filename}\n{}", txt.trim()));
+                            let cleaned = crate::orchestrator::sanitize_document_text(txt);
+                            if !cleaned.is_empty() {
+                                attached_docs.push(format!("Filename: {filename}\n{cleaned}"));
+                            }
                         }
                     }
                 }
@@ -742,22 +966,33 @@ pub fn extract_latest_user_input(messages: &[Value]) -> (String, Option<String>)
         break;
     }
 
-    // If the user referenced a local .pdf file path on disk and no document body is attached yet, extract it.
-    if !user_text.contains("Attached document(s):") && attached_docs.is_empty() {
-        for pdf_path in extract_local_pdf_paths_from_text(&user_text) {
-            if let Ok(txt) = crate::archives::extract_text_from_file(&pdf_path)
-                && !txt.trim().is_empty()
-            {
-                let fname = pdf_path
+    // If user_text itself already embeds an attached document block, split & sanitize it cleanly
+    // so the prompt is ALWAYS placed strictly before `Attached document(s):` and never inside the doc body.
+    if !user_text.is_empty() {
+        let (p_only, inline_doc_opt) = crate::orchestrator::split_prompt_and_attached_doc(&user_text);
+        if let Some(inline_doc) = inline_doc_opt {
+            let cleaned = crate::orchestrator::sanitize_document_text(&inline_doc);
+            if !cleaned.is_empty() {
+                attached_docs.push(cleaned);
+            }
+            user_text = p_only;
+        }
+    }
+
+    // If the user referenced a local .pdf/.docx/.csv/.xlsx path on disk and no document body is attached yet, extract it.
+    if attached_docs.is_empty() {
+        for doc_path in extract_local_doc_paths_from_text(&user_text) {
+            if let Some(txt) = extract_local_doc_text(&doc_path) {
+                let fname = doc_path
                     .file_name()
                     .and_then(|s| s.to_str())
-                    .unwrap_or("document.pdf");
-                attached_docs.push(format!("Filename: {fname}\n{}", txt.trim()));
+                    .unwrap_or("document");
+                attached_docs.push(format!("Filename: {fname}\n{txt}"));
             }
         }
     }
 
-    if !attached_docs.is_empty() && !user_text.contains("Attached document(s):") {
+    if !attached_docs.is_empty() {
         let joined = attached_docs.join("\n\n---\n\n");
         if user_text.is_empty() {
             user_text = format!("Attached document(s):\n```md\n{joined}\n```");
@@ -1895,5 +2130,37 @@ mod tests {
             "content": "Tukarkan teks Jawi ini ke Rumi: سجاره نݢارا"
         })];
         assert!(!is_title_generation_request(&normal_msgs));
+    }
+
+    #[test]
+    fn test_extract_spreadsheet_strips_empty_commas_and_separates_user_prompt() {
+        let csv_raw = "Tarikh,Aktiviti,Lokasi,,,,,,,\n,,,,,,,,,,,\n12 Januari 2025,Bengkel Arkib,Kuala Lumpur,,,,,\n , , , , , \n28 Februari 2025,Pameran Sejarah,Putrajaya,,,,,,";
+        let b64_csv = format!(
+            "data:text/csv;base64,{}",
+            base64::engine::general_purpose::STANDARD.encode(csv_raw.as_bytes())
+        );
+        let msgs = vec![json!({
+            "role": "user",
+            "content": [
+                {
+                    "type": "file",
+                    "file": {
+                        "filename": "aktiviti_arkib_2025.csv",
+                        "file_data": b64_csv
+                    }
+                },
+                { "type": "text", "text": "summarize, list key dates, and translate to English" }
+            ]
+        })];
+
+        let (combined, img) = extract_latest_user_input(&msgs);
+        assert!(img.is_none());
+        let (prompt_only, doc_opt) = crate::orchestrator::split_prompt_and_attached_doc(&combined);
+        assert_eq!(prompt_only, "summarize, list key dates, and translate to English");
+        let doc = doc_opt.expect("spreadsheet doc must be extracted");
+        assert!(!doc.contains(",,,"), "Empty comma rows/trailing commas must be stripped: {doc}");
+        assert!(!doc.contains("summarize, list key dates"), "Prompt must NEVER leak into doc body: {doc}");
+        assert!(doc.contains("12 Januari 2025"));
+        assert!(doc.contains("28 Februari 2025"));
     }
 }

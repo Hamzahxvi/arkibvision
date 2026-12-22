@@ -179,27 +179,416 @@ async fn call_tool(service: &Arc<ArkibService>, name: &str, args: Value) -> Valu
     }
 }
 
+/// Returns true if a line contains only commas, semicolons, tabs, quotes, or whitespace
+/// (e.g. `,,,,,,,,,,,` or `, , , ` from Excel/LibreChat CSV exports).
+pub fn is_comma_or_whitespace_only(line: &str) -> bool {
+    let t = line.trim();
+    t.is_empty()
+        || t.chars()
+            .all(|c| matches!(c, ',' | ';' | '\t' | '"' | '\'') || c.is_whitespace())
+}
+
+/// Parses a single CSV line respecting double-quoted fields and strips all trailing empty columns.
+pub fn parse_csv_line(line: &str) -> Vec<String> {
+    let mut cells: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    let mut in_quotes = false;
+    let mut chars = line.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => {
+                if in_quotes && chars.peek() == Some(&'"') {
+                    cur.push('"');
+                    chars.next();
+                } else {
+                    in_quotes = !in_quotes;
+                }
+            }
+            ',' if !in_quotes => {
+                cells.push(cur.trim().to_string());
+                cur.clear();
+            }
+            _ => cur.push(c),
+        }
+    }
+    cells.push(cur.trim().to_string());
+    while cells.last().is_some_and(|c| c.is_empty()) {
+        cells.pop();
+    }
+    cells
+}
+
+fn is_sheet_or_meta_header(line: &str) -> bool {
+    let t = line.trim();
+    let low = t.to_ascii_lowercase();
+    low.starts_with("filename:")
+        || low.starts_with("sheet:")
+        || low.starts_with("sheet ")
+        || low.starts_with("--- sheet")
+        || low.starts_with("=== sheet")
+        || low.starts_with("# sheet")
+        || low.starts_with("## sheet")
+        || low.starts_with("### sheet")
+        || t == "---"
+}
+
+/// Heuristic detector for spreadsheet / CSV / TSV extracted document text.
+pub fn looks_like_spreadsheet_text(text: &str) -> bool {
+    let mut csv_like_lines = 0usize;
+    let mut has_sheet_or_ext_cue = false;
+    for line in text.lines().take(120) {
+        let t = line.trim();
+        let low = t.to_ascii_lowercase();
+        if low.starts_with("filename:")
+            && (low.contains(".xlsx")
+                || low.contains(".xls")
+                || low.contains(".csv")
+                || low.contains(".tsv"))
+        {
+            return true;
+        }
+        if low.starts_with("sheet:") || low.starts_with("--- sheet") || low.starts_with("### sheet") {
+            has_sheet_or_ext_cue = true;
+        }
+        if t.contains(",,,") {
+            return true;
+        }
+        if t.matches(',').count() >= 2 {
+            csv_like_lines += 1;
+        }
+    }
+    has_sheet_or_ext_cue || csv_like_lines >= 2
+}
+
+/// Sanitizes extracted document / spreadsheet text:
+/// - Strips ALL rows containing only commas/whitespace (e.g. `,,,,,,,,,,,`).
+/// - Strips trailing empty CSV columns (`,,,,,` at end of lines).
+/// - Collapses excessive blank lines while preserving sheet headers & clean rows.
+pub fn sanitize_document_text(raw: &str) -> String {
+    let is_sheet = looks_like_spreadsheet_text(raw);
+    let mut out_lines: Vec<String> = Vec::new();
+    let mut prev_blank = false;
+
+    for raw_line in raw.lines() {
+        let trimmed = raw_line.trim();
+        if trimmed.is_empty() {
+            if !is_sheet && !prev_blank && !out_lines.is_empty() {
+                out_lines.push(String::new());
+                prev_blank = true;
+            }
+            continue;
+        }
+        if is_comma_or_whitespace_only(trimmed) {
+            continue;
+        }
+        prev_blank = false;
+
+        if is_sheet && !is_sheet_or_meta_header(trimmed) && trimmed.contains(',') {
+            let cells = parse_csv_line(trimmed);
+            if cells.is_empty() || cells.iter().all(|c| c.is_empty()) {
+                continue;
+            }
+            // Re-join cleanly without trailing empty columns
+            let cleaned_row = cells
+                .into_iter()
+                .map(|c| {
+                    if c.contains(',') {
+                        format!("\"{}\"", c.replace('"', "\"\""))
+                    } else {
+                        c
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            out_lines.push(cleaned_row);
+        } else if trimmed.ends_with(",,") {
+            let stripped = trimmed
+                .trim_end_matches(|c: char| c == ',' || c.is_whitespace())
+                .trim();
+            if !stripped.is_empty() {
+                out_lines.push(stripped.to_string());
+            }
+        } else {
+            out_lines.push(trimmed.to_string());
+        }
+    }
+
+    out_lines.join("\n").trim().to_string()
+}
+
+fn is_literal_null_like(s: &str) -> bool {
+    let t = s.trim();
+    t.is_empty()
+        || t.eq_ignore_ascii_case("none")
+        || t.eq_ignore_ascii_case("null")
+        || t.eq_ignore_ascii_case("nan")
+}
+
+/// Formats spreadsheet / CSV text as clean GitHub-Flavored Markdown tables,
+/// capped to `max_rows_per_sheet` non-empty rows per sheet with zero trailing empty columns.
+/// Replaces literal `None` / `null` / `NaN` cells with `—`, and renders single-cell
+/// colon-terminated rows (e.g. `test:`, `SENARAI FUNGSI AI UMUM:`) as `#### <name>` subheadings.
+pub fn format_spreadsheet_markdown_preview(raw: &str, max_rows_per_sheet: usize) -> String {
+    let max_rows = max_rows_per_sheet.max(2);
+    let mut sheets: Vec<(Option<String>, Vec<Vec<String>>)> = Vec::new();
+    let mut current_title: Option<String> = None;
+    let mut current_rows: Vec<Vec<String>> = Vec::new();
+    let mut filename_note: Option<String> = None;
+
+    for raw_line in raw.lines() {
+        let t = raw_line.trim();
+        if t.is_empty() || is_comma_or_whitespace_only(t) {
+            continue;
+        }
+        let low = t.to_ascii_lowercase();
+        if low.starts_with("filename:") {
+            filename_note = Some(t.to_string());
+            continue;
+        }
+        if low.starts_with("sheet:")
+            || low.starts_with("--- sheet")
+            || low.starts_with("=== sheet")
+            || low.starts_with("# sheet")
+            || low.starts_with("## sheet")
+            || low.starts_with("### sheet")
+        {
+            if !current_rows.is_empty() {
+                sheets.push((current_title.take(), std::mem::take(&mut current_rows)));
+            }
+            let title = t
+                .trim_matches(|c: char| matches!(c, '#' | '-' | '=' | ' '))
+                .to_string();
+            current_title = Some(title);
+            continue;
+        }
+        if t == "---" {
+            continue;
+        }
+        let cells = if t.contains(',') {
+            parse_csv_line(t)
+        } else if t.contains('\t') {
+            let mut c: Vec<String> = t.split('\t').map(|s| s.trim().to_string()).collect();
+            while c.last().is_some_and(|x| x.is_empty()) {
+                c.pop();
+            }
+            c
+        } else {
+            vec![t.to_string()]
+        };
+
+        // Check for sheet-name / section-header row: only 1 non-empty/non-null cell and ends with `:`
+        let meaningful_cells: Vec<&str> = cells
+            .iter()
+            .map(|c| c.trim())
+            .filter(|c| !is_literal_null_like(c))
+            .collect();
+        if meaningful_cells.len() == 1 && meaningful_cells[0].ends_with(':') {
+            let heading = meaningful_cells[0].trim_end_matches(':').trim();
+            if !heading.is_empty() {
+                if !current_rows.is_empty() {
+                    sheets.push((current_title.take(), std::mem::take(&mut current_rows)));
+                }
+                current_title = Some(heading.to_string());
+                continue;
+            }
+        }
+
+        if !meaningful_cells.is_empty() {
+            current_rows.push(cells);
+        }
+    }
+    if !current_rows.is_empty() {
+        sheets.push((current_title, current_rows));
+    }
+
+    if sheets.is_empty() {
+        return "*Tiada baris data bukan kosong dikesan dalam hamparan ini.*".to_string();
+    }
+
+    let mut md = String::new();
+    if let Some(fname) = filename_note {
+        md.push_str(&format!("**{fname}**\n\n"));
+    }
+
+    for (idx, (title_opt, rows)) in sheets.into_iter().enumerate() {
+        if idx > 0 {
+            md.push('\n');
+        }
+        if let Some(title) = title_opt {
+            md.push_str(&format!("#### {title}\n\n"));
+        }
+        let total_rows = rows.len();
+        let preview_rows: Vec<Vec<String>> = rows.into_iter().take(max_rows).collect();
+        let col_count = preview_rows
+            .iter()
+            .map(|r| r.len())
+            .max()
+            .unwrap_or(1)
+            .clamp(1, 16);
+
+        let escape_cell = |s: &str| -> String {
+            let trimmed = s.trim();
+            if trimmed.eq_ignore_ascii_case("none")
+                || trimmed.eq_ignore_ascii_case("null")
+                || trimmed.eq_ignore_ascii_case("nan")
+            {
+                return "—".to_string();
+            }
+            trimmed
+                .replace('|', "\\|")
+                .replace('\r', "")
+                .replace('\n', " ")
+                .trim()
+                .to_string()
+        };
+
+        // First non-empty row as header
+        let header = &preview_rows[0];
+        md.push('|');
+        for c in 0..col_count {
+            let val = header
+                .get(c)
+                .map(|s| escape_cell(s))
+                .filter(|s| !s.is_empty() && s != "—")
+                .unwrap_or_else(|| format!("Kolum {}", c + 1));
+            md.push_str(&format!(" {val} |"));
+        }
+        md.push('\n');
+        md.push('|');
+        for _ in 0..col_count {
+            md.push_str(" :--- |");
+        }
+        md.push('\n');
+
+        for row in preview_rows.iter().skip(1) {
+            md.push('|');
+            for c in 0..col_count {
+                let val = row.get(c).map(|s| escape_cell(s)).unwrap_or_default();
+                md.push_str(&format!(" {val} |"));
+            }
+            md.push('\n');
+        }
+
+        if total_rows > max_rows {
+            let remaining = total_rows - max_rows;
+            md.push_str(&format!(
+                "\n*... ({remaining} baris lagi tidak dipaparkan; jumlah {total_rows} baris bukan kosong).*\n"
+            ));
+        }
+    }
+
+    md.trim().to_string()
+}
+
+/// Truncates a prose document preview cleanly to a readable chat bubble length (never dumping 8,000+ raw words).
+fn format_clean_prose_preview(clean_doc: &str, max_chars: usize) -> String {
+    let total_chars = clean_doc.chars().count();
+    if total_chars <= max_chars {
+        return clean_doc.to_string();
+    }
+    let clipped: String = clean_doc.chars().take(max_chars).collect();
+    let cut = clipped
+        .rfind('\n')
+        .or_else(|| clipped.rfind(' '))
+        .unwrap_or(clipped.len());
+    let head = clipped[..cut].trim_end();
+    let total_words = clean_doc.split_whitespace().count();
+    format!(
+        "{head}\n\n*... (pratinjau dipendekkan daripada {total_words} patah perkataan).*"
+    )
+}
+
 /// Splits user text into `(prompt_only, Option<attached_doc_body>)` cleanly, stripping fenced
 /// Markdown wrappers from LibreChat's `Attached document(s):` injection.
-pub fn split_prompt_and_attached_doc(user_text: &str) -> (&str, Option<&str>) {
-    let markers = ["Attached document(s):", "# Document:", "<attached_document>"];
-    for marker in markers {
-        if let Some(idx) = user_text.find(marker) {
-            let prompt = user_text[..idx].trim();
-            let raw_body = user_text[idx + marker.len()..].trim();
-            let clean_body = raw_body
+/// Handles BOTH prompt-before-doc AND doc-before-prompt layouts so user instructions are NEVER
+/// concatenated into the extracted document body.
+pub fn split_prompt_and_attached_doc(user_text: &str) -> (String, Option<String>) {
+    let xml_pairs = [
+        ("<attached_document>", "</attached_document>"),
+        ("<document>", "</document>"),
+    ];
+    for (open, close) in xml_pairs {
+        if let Some(start) = user_text.find(open) {
+            let before = user_text[..start].trim();
+            let after_open = &user_text[start + open.len()..];
+            let (body_raw, after) = if let Some(end) = after_open.find(close) {
+                (after_open[..end].trim(), after_open[end + close.len()..].trim())
+            } else {
+                (after_open.trim(), "")
+            };
+            let clean_body = body_raw
                 .trim_start_matches("```md")
                 .trim_start_matches("```markdown")
+                .trim_start_matches("```csv")
                 .trim_start_matches("```")
                 .trim_end_matches("```")
-                .trim_end_matches("</attached_document>")
                 .trim();
             if !clean_body.is_empty() {
-                return (prompt, Some(clean_body));
+                let prompt = [before, after]
+                    .into_iter()
+                    .filter(|s| !s.is_empty())
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                return (prompt, Some(clean_body.to_string()));
             }
         }
     }
-    (user_text.trim(), None)
+
+    let markers = [
+        "Attached document(s):",
+        "# Document:",
+        "# Document\n",
+        "# Files:",
+        "Filename:",
+    ];
+    for marker in markers {
+        if let Some(idx) = user_text.find(marker) {
+            let before = user_text[..idx].trim();
+            let raw_after = if marker == "Filename:" {
+                user_text[idx..].trim()
+            } else {
+                user_text[idx + marker.len()..].trim()
+            };
+
+            // If wrapped in a fenced code block (```md ... ```), extract strictly inside the fence
+            // so any trailing user prompt after the closing ``` stays in `prompt_only`!
+            let (clean_body, after_fence) = if let Some(after_open_fence) = raw_after.strip_prefix("```") {
+                let body_start = after_open_fence
+                    .find('\n')
+                    .map(|p| &after_open_fence[p + 1..])
+                    .unwrap_or(after_open_fence);
+                if let Some(close_idx) = body_start.find("\n```") {
+                    let body = body_start[..close_idx].trim();
+                    let trailing = body_start[close_idx + 4..].trim();
+                    (body, trailing)
+                } else if let Some(close_idx) = body_start.rfind("```") {
+                    let body = body_start[..close_idx].trim();
+                    let trailing = body_start[close_idx + 3..].trim();
+                    (body, trailing)
+                } else {
+                    (body_start.trim(), "")
+                }
+            } else {
+                (
+                    raw_after
+                        .trim_end_matches("```")
+                        .trim_end_matches("</attached_document>")
+                        .trim(),
+                    "",
+                )
+            };
+
+            if !clean_body.is_empty() {
+                let prompt = [before, after_fence]
+                    .into_iter()
+                    .filter(|s| !s.is_empty())
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                return (prompt, Some(clean_body.to_string()));
+            }
+        }
+    }
+    (user_text.trim().to_string(), None)
 }
 
 /// Layer 0 — Deterministic Router (~1ms, 0 LLM tokens).
@@ -213,34 +602,44 @@ pub fn plan_deterministic(user_text: &str, has_image: bool) -> ExecutionPlan {
     let mut steps: Vec<SkillStep> = Vec::new();
     let mut reasons: Vec<&str> = Vec::new();
 
-    // 0. Attached Document (PDF/DOCX/TXT) with explicit user prompt (summarize, extract dates, QA, multi-step translate):
-    // Route directly to grounded `document_qa` so the real extracted PDF text is injected into the LLM
-    // with a strict grounding rule (and zero unrelated episodic memory contamination).
-    let wants_doc_analysis = low.contains("ringkas")
-        || low.contains("rumus")
-        || low.contains("summar")
-        || low.contains("tarikh")
-        || low.contains("date")
-        || low.contains("senarai")
-        || low.contains("list")
-        || low.contains("extract")
-        || low.contains("ekstrak")
-        || low.contains("terang")
-        || low.contains("jelas")
-        || low.contains("explain")
-        || low.contains("analy")
-        || low.contains("analisis")
-        || low.contains("apa ")
-        || low.contains("what ")
-        || low.contains("who ")
-        || low.contains("siapa");
-    if attached_doc_body.is_some() && !has_image && !prompt_only.is_empty() {
+    // 0. Attached Document / Spreadsheet (XLSX/CSV/DOCX/PDF/TXT):
+    // - If the user included an explicit instruction (summarize, list key dates, translate, analyze,
+    //   explain, ask questions, etc.), route directly to grounded `document_qa` so the cleaned
+    //   content is passed to the LLM to answer the actual request (NOT the generic IDP dump).
+    // - Only route to `document_idp` when there is NO prompt or the user explicitly asks for
+    //   OCR / IDP / NER / hOCR extraction only.
+    let wants_explicit_idp_only = (low.contains("idp")
+        || low.contains("ner")
+        || low.contains("named entity")
+        || low.contains("entiti")
+        || low.contains("hocr")
+        || low.contains("ekstrak ocr")
+        || low.contains("run ocr")
+        || low.trim() == "ocr")
+        && !low.contains("ringkas")
+        && !low.contains("summar")
+        && !low.contains("translate")
+        && !low.contains("terjemah")
+        && !low.contains("explain")
+        && !low.contains("terang");
+    if attached_doc_body.is_some() && !has_image {
         let prompt_has_jawi_chars = prompt_only
             .chars()
             .any(|c| ('\u{0600}'..='\u{077F}').contains(&c));
-        let pure_translate_only = (low.contains("translate") || low.contains("terjemah"))
-            && !wants_doc_analysis;
-        if !prompt_has_jawi_chars && !pure_translate_only {
+        if prompt_only.is_empty() || wants_explicit_idp_only {
+            steps.push(SkillStep {
+                agent: "document_idp".into(),
+                action: "analyze_attached_doc".into(),
+                params: json!({}),
+            });
+            reasons.push("attached document IDP & Archival NER");
+            return ExecutionPlan {
+                task_id,
+                router_layer: "layer0_deterministic".into(),
+                steps,
+                reasoning: reasons.join(" → "),
+            };
+        } else if !prompt_has_jawi_chars {
             steps.push(SkillStep {
                 agent: "document_qa".into(),
                 action: "grounded_doc_qa".into(),
@@ -289,6 +688,7 @@ pub fn plan_deterministic(user_text: &str, has_image: bool) -> ExecutionPlan {
         .chars()
         .any(|c| ('\u{0600}'..='\u{077F}').contains(&c));
     let attached_has_jawi = attached_doc_body
+        .as_ref()
         .map(|doc| {
             doc.chars()
                 .filter(|c| ('\u{0600}'..='\u{077F}').contains(c))
@@ -2810,12 +3210,16 @@ pub async fn execute_plan(
             "document_qa" => {
                 trace_push(
                     "Grounded Document Analysis",
-                    "Injecting extracted PDF/document text into LLM with strict grounding rule",
+                    "Sanitizing extracted document/spreadsheet text & injecting into grounded LLM",
                     "tool",
                 );
                 let (prompt_only, attached_body_opt) = split_prompt_and_attached_doc(&current_text);
-                let clean_doc = attached_body_opt.unwrap_or(current_text.trim());
-                let ner = crate::idp::extract_archival_ner(clean_doc);
+                let raw_doc = attached_body_opt
+                    .as_deref()
+                    .unwrap_or(current_text.trim());
+                let is_spreadsheet = looks_like_spreadsheet_text(raw_doc);
+                let clean_doc = sanitize_document_text(raw_doc);
+                let ner = crate::idp::extract_archival_ner(&clean_doc);
                 let extracted_dates: Vec<String> = ner
                     .entities
                     .iter()
@@ -2823,7 +3227,13 @@ pub async fn execute_plan(
                     .map(|e| e.text.clone())
                     .collect();
 
-                let doc_excerpt: String = clean_doc.chars().take(12_000).collect();
+                let llm_doc_context = if is_spreadsheet {
+                    let preview_tbl = format_spreadsheet_markdown_preview(raw_doc, 40);
+                    let clipped: String = preview_tbl.chars().take(12_000).collect();
+                    clipped
+                } else {
+                    clean_doc.chars().take(12_000).collect()
+                };
                 let dates_hint = if extracted_dates.is_empty() {
                     String::new()
                 } else {
@@ -2833,12 +3243,13 @@ pub async fn execute_plan(
                     )
                 };
                 let sys_grounded = "You are ArkibVision Document Analyst (Standard Bahasa Melayu Malaysia DBP & English; zero Indonesian words).\n\
-                    STRICT GROUNDING RULE: Answer ONLY using the exact facts, names, dates, and content inside <ATTACHED_DOCUMENT>...</ATTACHED_DOCUMENT>.\n\
+                    STRICT GROUNDING RULE: Answer ONLY using the exact facts, names, dates, tables, and content inside <ATTACHED_DOCUMENT>...</ATTACHED_DOCUMENT>.\n\
                     NEVER invent, speculate, or bring in unrelated external history (e.g., 1957 Merdeka) that is not written in the attached document.\n\
+                    Format your response in clean, human-readable Markdown (use headings and bullet points or tables; NEVER output raw HTML tags like <details> or raw CSV comma lines).\n\
                     Execute EVERY part of the user's request completely and clearly (e.g. summary, full list of dates from the document, and translation to English if requested).";
                 let user_grounded = format!(
                     "User Request:\n{}\n{}\n<ATTACHED_DOCUMENT>\n{}\n</ATTACHED_DOCUMENT>",
-                    prompt_only, dates_hint, doc_excerpt
+                    prompt_only, dates_hint, llm_doc_context
                 );
 
                 let llm_reply = {
@@ -2882,8 +3293,12 @@ pub async fn execute_plan(
                     ans
                 } else {
                     // Deterministic grounded fallback when Ollama is offline
-                    let preview: String = clean_doc.chars().take(800).collect();
-                    let mut fb = format!("### Ringkasan Dokumen Dilampirkan\n\n{preview}");
+                    let preview = if is_spreadsheet {
+                        format_spreadsheet_markdown_preview(raw_doc, 20)
+                    } else {
+                        format_clean_prose_preview(&clean_doc, 1000)
+                    };
+                    let mut fb = format!("### Ringkasan\n\n### Pratinjau Kandungan\n\n{preview}");
                     if !extracted_dates.is_empty() {
                         fb.push_str("\n\n### Tarikh Dikesan dalam Dokumen\n");
                         for d in &extracted_dates {
@@ -2914,26 +3329,26 @@ pub async fn execute_plan(
                     "Cleaning extracted text & running Malaysian Archival NER",
                     "tool",
                 );
-                // Strip LibreChat's `Attached document(s):` and fenced ```md wrapper
-                let raw_doc = current_text
-                    .split_once("Attached document(s):")
-                    .map(|(_, body)| body.trim())
+                // Strictly separate any prompt text from the attached document body
+                let (_prompt_only, attached_body_opt) = split_prompt_and_attached_doc(&current_text);
+                let raw_doc = attached_body_opt
+                    .as_deref()
                     .unwrap_or(current_text.trim());
-                let clean_doc = raw_doc
-                    .trim_start_matches("```md")
-                    .trim_start_matches("```markdown")
-                    .trim_start_matches("```")
-                    .trim_end_matches("```")
-                    .trim();
+                let is_spreadsheet = looks_like_spreadsheet_text(raw_doc);
+                let clean_doc = sanitize_document_text(raw_doc);
                 let word_count = clean_doc.split_whitespace().count();
-                let ner = crate::idp::extract_archival_ner(clean_doc);
+                let ner = crate::idp::extract_archival_ner(&clean_doc);
                 let mut md = format!(
-                    "### Analisis Dokumen (IDP)\n\n*Dokumen berjaya diekstrak ({word_count} patah perkataan).*\n\n"
+                    "### Ringkasan\n\n*Dokumen berjaya diekstrak ({word_count} patah perkataan · {} entiti arkib dikesan).*\n\n",
+                    ner.entities.len()
                 );
                 md.push_str(&crate::idp::format_ner_markdown(&ner));
-                md.push_str("\n\n<details>\n<summary>Lihat Teks Penuh Dokumen</summary>\n\n");
-                md.push_str(clean_doc);
-                md.push_str("\n\n</details>");
+                md.push_str("\n\n### Pratinjau Kandungan\n\n");
+                if is_spreadsheet {
+                    md.push_str(&format_spreadsheet_markdown_preview(raw_doc, 20));
+                } else {
+                    md.push_str(&format_clean_prose_preview(&clean_doc, 1200));
+                }
                 sections.push(md);
                 trace_update_last(
                     "Analyzing Attached Document (IDP + NER)",
@@ -3250,5 +3665,62 @@ mod tests {
         assert_eq!(plan.steps.len(), 1);
         assert_eq!(plan.steps[0].agent, "document_qa");
         assert_eq!(plan.steps[0].action, "grounded_doc_qa");
+    }
+
+    #[test]
+    fn test_spreadsheet_routing_prompt_separation_and_sanitization() {
+        // 1. Document BEFORE user prompt (LibreChat fenced block followed by prompt)
+        let raw_msg = "Attached document(s):\n```md\nFilename: jadual_arkib.xlsx\nSheet: Rekod 2025\nTarikh,Perkara,Status,,,,,\n,,,,,,,,,,,\n15 Januari 2025,Mesyuarat Arkib,Selesai,,,,\n , , , , ,\n20 Mac 2025,\"Laporan, Tahunan\",Dalam Proses,,,\n```\n\nsummarize, list key dates, and translate to English";
+        let (prompt_only, doc_opt) = split_prompt_and_attached_doc(raw_msg);
+        assert_eq!(prompt_only, "summarize, list key dates, and translate to English");
+        let doc = doc_opt.expect("doc body must be extracted");
+        assert!(
+            !doc.contains("summarize, list key dates"),
+            "User prompt must NEVER be concatenated into extracted doc body: {doc}"
+        );
+
+        // 2. Spreadsheet with prompt routes to grounded document_qa (not document_idp)
+        let plan_with_prompt = plan_deterministic(raw_msg, false);
+        assert_eq!(plan_with_prompt.steps.len(), 1);
+        assert_eq!(plan_with_prompt.steps[0].agent, "document_qa");
+
+        // 3. Pure translate on attached doc ALSO routes to document_qa
+        let translate_msg = "Translate to English\n\nAttached document(s):\n```md\nFilename: report.docx\nLaporan Arkib Negara 2025\n```";
+        let plan_translate = plan_deterministic(translate_msg, false);
+        assert_eq!(plan_translate.steps.len(), 1);
+        assert_eq!(plan_translate.steps[0].agent, "document_qa");
+
+        // 4. Attached doc with NO prompt routes to document_idp
+        let no_prompt_msg = "Attached document(s):\n```md\nFilename: jadual.csv\nA,B,C,,,\n1,2,3,,,\n```";
+        let plan_no_prompt = plan_deterministic(no_prompt_msg, false);
+        assert_eq!(plan_no_prompt.steps.len(), 1);
+        assert_eq!(plan_no_prompt.steps[0].agent, "document_idp");
+
+        // 5. Explicit NER/IDP request routes to document_idp
+        let ner_msg = "Jalankan ekstraksi NER dan IDP\n\nAttached document(s):\n```md\nSurat rasmi ANM/2025/001\n```";
+        let plan_ner = plan_deterministic(ner_msg, false);
+        assert_eq!(plan_ner.steps.len(), 1);
+        assert_eq!(plan_ner.steps[0].agent, "document_idp");
+
+        // 6. Sanitization strips empty comma rows & trailing commas, and preview builds clean Markdown table
+        let sanitized = sanitize_document_text(&doc);
+        assert!(!sanitized.contains(",,,"), "Sanitized doc must not contain ',,,': {sanitized}");
+        assert!(sanitized.contains("15 Januari 2025"));
+        assert!(sanitized.contains("\"Laporan, Tahunan\""));
+
+        let md_table = format_spreadsheet_markdown_preview(&doc, 20);
+        assert!(md_table.contains("| Tarikh | Perkara | Status |"), "Expected clean Markdown table header: {md_table}");
+        assert!(md_table.contains("| 15 Januari 2025 | Mesyuarat Arkib | Selesai |"));
+        assert!(md_table.contains("| 20 Mac 2025 | Laporan, Tahunan | Dalam Proses |"));
+        assert!(!md_table.contains(",,,"));
+        assert!(!md_table.contains("<details>"));
+
+        // 7. Section-header rows (single non-empty cell ending with `:`) become `#### <name>` and `None`/`null`/`NaN` become `—`
+        let section_csv = "test:,,,,\nBil,Modul,Isu,Catatan\n1,OCR,None,null\nSENARAI FUNGSI AI UMUM:,None,None\nBil,Fungsi,Status\n1,Ringkasan,NaN";
+        let section_md = format_spreadsheet_markdown_preview(section_csv, 20);
+        assert!(section_md.contains("#### test\n\n| Bil | Modul | Isu | Catatan |"), "Expected `#### test` subheading + fresh table: {section_md}");
+        assert!(section_md.contains("| 1 | OCR | — | — |"), "Expected None/null replaced with —: {section_md}");
+        assert!(section_md.contains("#### SENARAI FUNGSI AI UMUM\n\n| Bil | Fungsi | Status |"), "Expected second subheading + fresh table: {section_md}");
+        assert!(section_md.contains("| 1 | Ringkasan | — |"), "Expected NaN replaced with —: {section_md}");
     }
 }
