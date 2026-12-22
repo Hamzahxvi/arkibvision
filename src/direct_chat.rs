@@ -1238,6 +1238,9 @@ fn normalize_title_word_dbp(word: &str) -> String {
         "bisa" => Some("boleh"),
         "karena" => Some("kerana"),
         "berhasil" => Some("berjaya"),
+        "buram" => Some("kabur"),
+        "berantakan" => Some("kusut"),
+        "coklat" => Some("perang"),
         _ => None,
     };
     let Some(rep) = replacement else {
@@ -1561,16 +1564,34 @@ fn extract_title_from_assistant_reply(
             }
         }
 
-        // 4. Opening subject sentence
+        // 4. Opening subject sentence (strip generic lead-ins like "Foto ini memaparkan ...")
         if !first_para.is_empty() {
-            let cand = sanitize_generated_title(first_para);
+            let mut subject_line = first_para.to_string();
+            let low_s = subject_line.to_ascii_lowercase();
+            for lead in [
+                "foto ini memaparkan ",
+                "foto ini menunjukkan ",
+                "imej ini memaparkan ",
+                "imej ini menunjukkan ",
+                "gambar ini memaparkan ",
+                "gambar ini menunjukkan ",
+                "this photo shows ",
+                "this image shows ",
+                "this picture shows ",
+            ] {
+                if low_s.starts_with(lead) {
+                    subject_line = subject_line[lead.len()..].trim().to_string();
+                    break;
+                }
+            }
+            let cand = sanitize_generated_title(&subject_line);
             if !is_generic_placeholder_title(&cand) {
                 return cand;
             }
         }
     }
 
-    // 5. Fallback to cleaned filename (never "File Attached")
+    // 5. Fallback to cleaned filename (never "File Attached" or raw clipboard/image slugs)
     if let Some(fname) = filename_opt {
         let base = fname
             .rsplit_once('.')
@@ -1578,7 +1599,7 @@ fn extract_title_from_assistant_reply(
             .unwrap_or(fname)
             .replace(['_', '-'], " ");
         let cand = sanitize_generated_title(&format!("Analisis {base}"));
-        if !is_generic_placeholder_title(&cand) {
+        if !is_generic_placeholder_title(&cand) && !is_generic_placeholder_title(fname) {
             return cand;
         }
     }
@@ -1592,19 +1613,63 @@ fn extract_title_from_assistant_reply(
 
 fn messages_look_like_image_chat(messages: &[Value], asst_text: &str) -> bool {
     let asst_low = asst_text.to_ascii_lowercase();
-    if asst_low.contains("imej")
-        || asst_low.contains("gambar")
-        || asst_low.contains("halaman buku")
-        || asst_low.contains("visual & fokus")
-        || asst_low.contains("visuals & script")
+    let has_doc_cue = asst_low.contains("jumlah sheet")
+        || asst_low.contains("struktur fail")
+        || asst_low.contains("ringkasan eksekutif")
+        || asst_low.contains(".pdf")
+        || asst_low.contains(".xlsx")
+        || asst_low.contains(".docx")
+        || asst_low.contains(".csv");
+    if !has_doc_cue
+        && (asst_low.contains("imej")
+            || asst_low.contains("gambar")
+            || asst_low.contains("foto")
+            || asst_low.contains("kamera")
+            || asst_low.contains("pencahayaan")
+            || asst_low.contains("latar belakang")
+            || asst_low.contains("seekor ")
+            || asst_low.contains("halaman buku")
+            || asst_low.contains("visual & fokus")
+            || asst_low.contains("visuals & script"))
     {
         return true;
     }
-    messages.iter().any(|m| {
-        m.get("content")
-            .and_then(Value::as_array)
-            .is_some_and(|parts| parts.iter().any(|p| p.get("type").and_then(Value::as_str) == Some("image_url")))
-    })
+    for m in messages {
+        match m.get("content") {
+            Some(Value::Array(parts)) => {
+                for p in parts {
+                    if p.get("type").and_then(Value::as_str) == Some("image_url") {
+                        return true;
+                    }
+                    if let Some(t) = p.get("text").and_then(Value::as_str) {
+                        let tl = t.to_ascii_lowercase();
+                        if tl.contains(".png")
+                            || tl.contains(".jpg")
+                            || tl.contains(".jpeg")
+                            || tl.contains(".webp")
+                            || tl.contains("clipboard_")
+                        {
+                            return true;
+                        }
+                    }
+                }
+            }
+            Some(Value::String(s)) => {
+                let sl = s.to_ascii_lowercase();
+                if sl.contains(".png")
+                    || sl.contains(".jpg")
+                    || sl.contains(".jpeg")
+                    || sl.contains(".webp")
+                    || sl.contains("clipboard_")
+                    || sl.contains("data:image/")
+                {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 /// Deterministic 0ms title builder that decodes Jawi via DBP lexicon, handles promptless
@@ -2886,6 +2951,48 @@ mod tests {
         let cb_title = extract_title_fallback_from_messages(&clipboard_msgs);
         assert!(!is_generic_placeholder_title(&cb_title), "Must not leak clipboard slug: {cb_title}");
         assert!(!cb_title.contains("clipboard_") && !cb_title.contains(".png"), "Got: {cb_title}");
+        assert_ne!(cb_title, "Analisis Dokumen");
+
+        // (g) Promptless natural cat photo reply -> subject-based image title (NEVER "Analisis Dokumen")
+        let cat_photo_msgs = vec![
+            json!({
+                "role": "system",
+                "content": "Provide a concise title in 5 words or less."
+            }),
+            json!({
+                "role": "user",
+                "content": "Conversation:\nUser: \nAssistant: Seekor kucing berwarna kelabu dengan corak belang halus sedang memandang ke arah kamera.\nTitle:"
+            }),
+        ];
+        let cat_title = extract_title_fallback_from_messages(&cat_photo_msgs);
+        assert_ne!(cat_title, "Analisis Dokumen", "Natural cat photo must NEVER be titled Analisis Dokumen");
+        assert!(cat_title.to_ascii_lowercase().contains("kucing"), "Expected cat subject in title, got: {cat_title}");
+
+        // Promptless clipboard image with empty assistant text falls back to "Analisis Imej"
+        let empty_cb_img = vec![
+            json!({
+                "role": "system",
+                "content": "Provide a concise title in 5 words or less."
+            }),
+            json!({
+                "role": "user",
+                "content": "Conversation:\nUser: Attached file(s) clipboard_1797926820657_image.png\nAssistant: \nTitle:"
+            }),
+        ];
+        assert_eq!(extract_title_fallback_from_messages(&empty_cb_img), "Analisis Imej");
+
+        // Actual PDF/document fallback with no heading still uses "Analisis Dokumen"
+        let empty_pdf_msgs = vec![
+            json!({
+                "role": "system",
+                "content": "Provide a concise title in 5 words or less."
+            }),
+            json!({
+                "role": "user",
+                "content": "Conversation:\nUser: Attached document(s): \nAssistant: \nTitle:"
+            }),
+        ];
+        assert_eq!(extract_title_fallback_from_messages(&empty_pdf_msgs), "Analisis Dokumen");
     }
 
     #[test]

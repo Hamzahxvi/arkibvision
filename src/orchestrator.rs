@@ -985,7 +985,7 @@ pub fn build_holistic_image_prompt_for_type(
             };
             return (sys, usr, true);
         } else {
-            let sys = "Anda ialah Penganalisis Visual ArkibVision. Huraikan foto ini secara semula jadi dalam 1–2 perenggan ringkas dalam **Bahasa Melayu Malaysia standard (DBP)** sahaja (gunakan 'kusut' bukannya 'berantakan', utamakan 'tiada' bukannya 'tidak ada', dan SIFAR perkataan Indonesia seperti 'unduh', 'informasi', 'kantor', 'karena', 'bisa', 'terkait').\n\
+            let sys = "Anda ialah Penganalisis Visual ArkibVision. Huraikan foto ini secara semula jadi dalam 1–2 perenggan ringkas dalam **Bahasa Melayu Malaysia standard (DBP)** sahaja (gunakan 'kabur' bukannya 'buram', 'perang' atau 'cokelat' bukannya 'coklat', 'ke arah kamera' bukannya 'ke arah penonton', 'kusut' bukannya 'berantakan', utamakan 'tiada' bukannya 'tidak ada', dan SIFAR perkataan Indonesia seperti 'unduh', 'informasi', 'kantor', 'karena', 'bisa', 'terkait').\n\
                 Fokus kepada subjek utama, rupa/aksi, latar tempat, serta pencahayaan atau kualiti gambar.\n\
                 PERATURAN KETAT:\n\
                 1. Huraikan HANYA apa yang benar-benar kelihatan dalam foto—jangan reka butiran.\n\
@@ -1078,11 +1078,62 @@ fn is_non_text_negative_filler_line(line: &str) -> bool {
         || low.contains("no metadata visible")
 }
 
+/// Applies gentle DBP Bahasa Melayu Malaysia phrasing polish outside quoted archival/historical text
+/// (e.g. `buram` → `kabur`, `coklat` → `perang`, `ke arah penonton` → `ke arah kamera`, `berantakan` → `kusut`).
 fn apply_dbp_casual_phrasing_polish(text: &str) -> String {
-    text.replace("berantakan", "kusut")
-        .replace("Berantakan", "Kusut")
-        .replace("Tidak ada ", "Tiada ")
-        .replace("tidak ada ", "tiada ")
+    let apply_segment = |seg: &str| -> String {
+        seg.replace("berantakan", "kusut")
+            .replace("Berantakan", "Kusut")
+            .replace("buram", "kabur")
+            .replace("Buram", "Kabur")
+            .replace("coklat", "perang")
+            .replace("Coklat", "Perang")
+            .replace("ke arah penonton", "ke arah kamera")
+            .replace("Ke arah penonton", "Ke arah kamera")
+            .replace("Tidak ada ", "Tiada ")
+            .replace("tidak ada ", "tiada ")
+    };
+
+    // Preserve quoted archival/historical text verbatim (anything inside "..." or “...”)
+    let mut out = String::with_capacity(text.len());
+    let mut buf = String::new();
+    let mut in_ascii_quote = false;
+    let mut in_curly_quote = false;
+    for ch in text.chars() {
+        if !in_curly_quote && ch == '"' {
+            if in_ascii_quote {
+                buf.push(ch);
+                out.push_str(&buf);
+                buf.clear();
+                in_ascii_quote = false;
+            } else {
+                out.push_str(&apply_segment(&buf));
+                buf.clear();
+                buf.push(ch);
+                in_ascii_quote = true;
+            }
+        } else if !in_ascii_quote && ch == '“' {
+            out.push_str(&apply_segment(&buf));
+            buf.clear();
+            buf.push(ch);
+            in_curly_quote = true;
+        } else if in_curly_quote && ch == '”' {
+            buf.push(ch);
+            out.push_str(&buf);
+            buf.clear();
+            in_curly_quote = false;
+        } else {
+            buf.push(ch);
+        }
+    }
+    if !buf.is_empty() {
+        if in_ascii_quote || in_curly_quote {
+            out.push_str(&buf);
+        } else {
+            out.push_str(&apply_segment(&buf));
+        }
+    }
+    out
 }
 
 /// Cleans a holistic VLM response (strips stray `<details>`/Workbench links, negative metadata/filler
@@ -5223,11 +5274,15 @@ mod tests {
         assert!(sys_photo_ms.contains("1–2 perenggan ringkas"));
         assert!(sys_photo_ms.contains("kusut"));
         let stripped_photo = polish_holistic_vlm_reply_with_mode(
-            "Foto ini memaparkan seekor kucing oren dengan bulu berantakan.\nTiada teks yang kelihatan.\nTidak ada tulisan Jawi dalam imej.\nTiada metadata tambahan.",
+            "Foto ini memaparkan seekor kucing coklat dengan bulu berantakan, sedikit buram, memandang ke arah penonton. Petikan arkib \"buram coklat\" dikekalkan.\nTiada teks yang kelihatan.\nTidak ada tulisan Jawi dalam imej.\nTiada metadata tambahan.",
             false,
             false,
         );
+        assert!(stripped_photo.contains("kucing perang"), "Expected DBP 'coklat' -> 'perang': {stripped_photo}");
         assert!(stripped_photo.contains("bulu kusut"), "Expected DBP 'berantakan' -> 'kusut': {stripped_photo}");
+        assert!(stripped_photo.contains("sedikit kabur"), "Expected DBP 'buram' -> 'kabur': {stripped_photo}");
+        assert!(stripped_photo.contains("ke arah kamera"), "Expected DBP 'ke arah penonton' -> 'ke arah kamera': {stripped_photo}");
+        assert!(stripped_photo.contains("\"buram coklat\""), "Quoted archival text must NOT be altered: {stripped_photo}");
         assert!(!stripped_photo.contains("Tiada teks"), "Must strip non-text filler: {stripped_photo}");
         assert!(!stripped_photo.contains("tulisan Jawi"), "Must strip non-text Jawi filler: {stripped_photo}");
         assert!(!stripped_photo.contains("Tiada metadata"), "Must strip non-text metadata filler: {stripped_photo}");
