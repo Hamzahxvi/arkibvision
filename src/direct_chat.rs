@@ -1920,11 +1920,12 @@ fn format_enhance_response(res: &Value, has_text: bool, is_en: bool) -> String {
         };
     }
     let mut out = String::new();
-    let mode_lbl = res
+    let mode_raw = res
         .get("mode_applied")
         .or_else(|| res.get("mode"))
         .and_then(Value::as_str)
         .unwrap_or("auto");
+    let mode_lbl = crate::orchestrator::humanize_restoration_mode(mode_raw, is_en);
     if is_en {
         out.push_str(&format!("Image restoration complete (**{mode_lbl}**).\n"));
         if has_text {
@@ -2306,30 +2307,112 @@ async fn run_direct_pipeline_inner(
                 "face_restore"
             } else if lower.contains("jawi") || lower.contains("manuskrip") || lower.contains("manuscript") {
                 "jawi_manuscript"
-            } else if lower.contains("4x") {
+            } else if lower.contains("4x") || lower.contains("4×") {
                 "ai_upscale_4x"
-            } else if lower.contains("2x") || lower.contains("tajam") || lower.contains("upscale") {
+            } else if lower.contains("2x") || lower.contains("2×") || lower.contains("tajam") || lower.contains("upscale") {
                 "ai_upscale_2x"
             } else {
                 "auto"
             };
             let (prompt_only, _) = crate::orchestrator::split_prompt_and_attached_doc(user_text);
             let is_en = crate::orchestrator::prefers_english_for_image_prompt(&prompt_only);
+
+            // Stage 1: Target image resolution
+            let mut target_img = img_arg.clone();
+            let mut reused_prev = false;
+            if target_img.trim().is_empty()
+                && let Some(last_img) = crate::orchestrator::resolve_latest_chat_upload_image()
+            {
+                target_img = last_img;
+                reused_prev = true;
+            }
             crate::orchestrator::trace_push(
-                if is_en { "Enhancing image..." } else { "Memulihara imej..." },
-                if is_en {
-                    format!("Running image restoration ({mode})")
+                if is_en { "Resolving target image" } else { "Menyediakan sasaran imej" },
+                if reused_prev {
+                    if is_en {
+                        "Reusing uploaded image from previous turn"
+                    } else {
+                        "Menggunakan semula imej muat naik daripada giliran sebelumnya"
+                    }
+                } else if is_en {
+                    "Using current uploaded image"
                 } else {
-                    format!("Menjalankan pemulihan imej ({mode})")
+                    "Menggunakan imej muat naik semasa"
                 },
+                "route",
+            );
+            crate::orchestrator::trace_update_last(
+                if is_en { "Resolving target image" } else { "Menyediakan sasaran imej" },
+                if reused_prev {
+                    if is_en {
+                        "Reusing uploaded image from previous turn"
+                    } else {
+                        "Menggunakan semula imej muat naik daripada giliran sebelumnya"
+                    }
+                } else if is_en {
+                    "Using current uploaded image"
+                } else {
+                    "Menggunakan imej muat naik semasa"
+                },
+                "done",
+            );
+
+            // Stage 2: Domain classification + chosen profile
+            let t_cls = std::time::Instant::now();
+            crate::orchestrator::trace_push(
+                if is_en { "Classifying image domain..." } else { "Mengelas jenis imej..." },
+                if is_en {
+                    "Determining whether to use soft photo profile or high-contrast document profile"
+                } else {
+                    "Menentukan profil bayang lembut foto atau kontras tinggi dokumen"
+                },
+                "route",
+            );
+            let cfg_chk = service.cfg.clone();
+            let chk_path = target_img.clone();
+            let mode_in = mode.to_string();
+            let (mut has_text, layout_src) = crate::biometrics::run_heavy_blocking(move || {
+                crate::orchestrator::detect_restored_image_has_text_detailed(
+                    &cfg_chk,
+                    &chk_path,
+                    &mode_in,
+                    false,
+                )
+            })
+            .await
+            .unwrap_or((false, "heuristic"));
+            let cls_dur = crate::orchestrator::format_elapsed_secs(t_cls.elapsed());
+            let src_lbl = crate::orchestrator::humanize_layout_source(layout_src, is_en);
+            crate::orchestrator::trace_update_last(
+                if is_en { "Image domain classified" } else { "Jenis imej dikenal pasti" },
+                if has_text {
+                    if is_en {
+                        format!("Document / Text — archival high-contrast mode ({src_lbl}) {cls_dur}")
+                    } else {
+                        format!("Dokumen / Teks — mod kontras tinggi arkib ({src_lbl}) {cls_dur}")
+                    }
+                } else if is_en {
+                    format!("Photo / Visual — soft shadow profile ({src_lbl}) {cls_dur}")
+                } else {
+                    format!("Foto / Visual — menggunakan profil bayang lembut ({src_lbl}) {cls_dur}")
+                },
+                "done",
+            );
+
+            // Stage 3: Restoration execution
+            let t_enh = std::time::Instant::now();
+            crate::orchestrator::trace_push(
+                if is_en { "Running image restoration..." } else { "Menjalankan pemulihan imej..." },
+                crate::orchestrator::restoration_mode_trace_desc(mode, false, is_en, None),
                 "tool",
             );
             let res = call_tool(
                 service,
                 "arkib_enhance_image",
-                json!({ "image_path": img_arg, "mode": mode }),
+                json!({ "image_path": target_img, "mode": mode }),
             )
             .await;
+            let enh_elapsed = t_enh.elapsed();
             let mode_applied = res
                 .get("mode_applied")
                 .or_else(|| res.get("mode"))
@@ -2340,23 +2423,31 @@ async fn run_direct_pipeline_inner(
                 .get("signboard_roi_url")
                 .and_then(Value::as_str)
                 .is_some_and(|s| !s.trim().is_empty());
-            let chk_path = res
-                .get("enhanced_image_path")
-                .and_then(Value::as_str)
-                .filter(|p| std::path::Path::new(p).is_file())
-                .unwrap_or(&img_arg)
-                .to_string();
-            let cfg_chk = service.cfg.clone();
-            let has_text = crate::biometrics::run_heavy_blocking(move || {
-                crate::orchestrator::detect_restored_image_has_text(
-                    &cfg_chk,
-                    &chk_path,
+            if has_signboard_roi {
+                has_text = true;
+            }
+            let face_enhanced = res
+                .get("face_restored")
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+                || mode_applied.to_ascii_lowercase().contains("face");
+            crate::orchestrator::trace_update_last(
+                if is_en { "Image restoration complete" } else { "Pemulihan imej selesai" },
+                crate::orchestrator::restoration_mode_trace_desc(
                     &mode_applied,
-                    has_signboard_roi,
-                )
-            })
-            .await
-            .unwrap_or(false);
+                    face_enhanced,
+                    is_en,
+                    Some(enh_elapsed),
+                ),
+                "done",
+            );
+
+            // Stage 4: Saving output & Before/After comparison
+            let (save_title, save_desc) =
+                crate::orchestrator::restoration_save_trace_step(&mode_applied, is_en);
+            crate::orchestrator::trace_push(&save_title, &save_desc, "done");
+            crate::orchestrator::trace_update_last(&save_title, &save_desc, "done");
+
             format_enhance_response(&res, has_text, is_en)
         }
         "arkib-face-biometrics" => {
@@ -2435,9 +2526,25 @@ async fn run_direct_pipeline_inner(
                 let verified = res.get("verified_files").and_then(Value::as_u64).unwrap_or(0);
                 format!("**Integriti Arkib (SHA-256):** `{status}` ({verified} fail disahkan).")
             } else {
+                let (prompt_only, _) = crate::orchestrator::split_prompt_and_attached_doc(user_text);
+                let is_en = crate::orchestrator::prefers_english_for_image_prompt(&prompt_only);
+                let t_for = std::time::Instant::now();
                 crate::orchestrator::trace_push(
-                    "Running 4-Layer Forensics",
-                    "Inspecting C2PA, EXIF/DQT, ELA & Copy-Move signals",
+                    if is_en { "Selecting inspection target" } else { "Memilih sasaran semakan" },
+                    if is_en { "Using original uploaded image" } else { "Menggunakan imej muat naik asal" },
+                    "done",
+                );
+                crate::orchestrator::trace_push(
+                    if is_en {
+                        "Checking metadata, JPEG structure & pixel signals..."
+                    } else {
+                        "Menyemak metadata, struktur JPEG & ralat piksel..."
+                    },
+                    if is_en {
+                        "Inspecting EXIF, C2PA, compression tables & ELA edit markers"
+                    } else {
+                        "Memeriksa EXIF, C2PA, mampatan JPEG dan analisis suntingan piksel"
+                    },
                     "tool",
                 );
                 let res = call_tool(
@@ -2446,8 +2553,24 @@ async fn run_direct_pipeline_inner(
                     json!({ "file_path": img_arg }),
                 )
                 .await;
-                let (prompt_only, _) = crate::orchestrator::split_prompt_and_attached_doc(user_text);
-                let is_en = crate::orchestrator::prefers_english_for_image_prompt(&prompt_only);
+                let for_dur = crate::orchestrator::format_elapsed_secs(t_for.elapsed());
+                let raw_verdict = res
+                    .get("verdict")
+                    .or_else(|| res.get("fraud_risk"))
+                    .or_else(|| res.get("risk_level"))
+                    .or_else(|| res.get("status"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("NO_AI_MARKERS_FOUND");
+                let human_v = crate::orchestrator::humanize_forensics_verdict(raw_verdict, is_en);
+                crate::orchestrator::trace_update_last(
+                    if is_en { "Metadata & pixel scan complete" } else { "Semakan metadata & piksel selesai" },
+                    if is_en {
+                        format!("Verdict: {human_v} {for_dur}")
+                    } else {
+                        format!("Keputusan: {human_v} {for_dur}")
+                    },
+                    "done",
+                );
                 format_forensics_response(&res, is_en)
             }
         }

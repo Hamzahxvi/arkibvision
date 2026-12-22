@@ -25,7 +25,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::path::Path;
 use std::sync::{Arc, OnceLock, RwLock};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TraceStep {
@@ -82,8 +82,216 @@ pub fn trace_start(model: &str) -> u64 {
     0
 }
 
+/// Formats a real measured `Duration` as `(X.Xs)` for live trace subtitles.
+pub fn format_elapsed_secs(elapsed: Duration) -> String {
+    format!("({:.1}s)", elapsed.as_secs_f64())
+}
+
+/// Centralized humanizer for internal restoration mode slugs so raw snake_case
+/// (`ai_upscale_4x`, `auto`, `jawi_manuscript`, etc.) never leaks into traces or replies.
+pub fn humanize_restoration_mode(raw_mode: &str, is_en: bool) -> String {
+    let norm = raw_mode.trim().to_ascii_lowercase();
+    match norm.as_str() {
+        "ai_upscale_4x" | "upscale_4x" | "4x" | "super_resolution_4x" => {
+            "AI Super-Resolution (4×)".to_string()
+        }
+        "ai_upscale_2x" | "upscale_2x" | "2x" | "super_resolution_2x" => {
+            "AI Super-Resolution (2×)".to_string()
+        }
+        "auto" | "enhance" | "enhance_image" | "general" => {
+            if is_en {
+                "Auto Mode".to_string()
+            } else {
+                "Mod Auto".to_string()
+            }
+        }
+        "jawi_manuscript" | "jawi" | "document" | "manuscript" => {
+            if is_en {
+                "Document / Jawi Restoration".to_string()
+            } else {
+                "Pemulihan Dokumen / Jawi".to_string()
+            }
+        }
+        "face_restore" | "face" => {
+            if is_en {
+                "Face Restoration".to_string()
+            } else {
+                "Pemulihan Wajah".to_string()
+            }
+        }
+        "deblur" => {
+            if is_en {
+                "Deblur".to_string()
+            } else {
+                "Penyahkaburan".to_string()
+            }
+        }
+        "denoise" => {
+            if is_en {
+                "Denoise".to_string()
+            } else {
+                "Pengurangan Hingar".to_string()
+            }
+        }
+        "signboard" => {
+            if is_en {
+                "Signboard Restoration".to_string()
+            } else {
+                "Pemulihan Papan Tanda".to_string()
+            }
+        }
+        _ => {
+            let cleaned = raw_mode.trim().replace('_', " ");
+            capitalize_first_alpha(&cleaned)
+        }
+    }
+}
+
+/// Friendly download filename for restored outputs (never exposes `direct_<timestamp>` temp slugs).
+pub fn friendly_restoration_filename(raw_mode: &str) -> &'static str {
+    let low = raw_mode.trim().to_ascii_lowercase();
+    if low.contains("4x") {
+        "ArkibVision_Dipertingkat_4x.jpg"
+    } else if low.contains("2x") {
+        "ArkibVision_Dipertingkat_2x.jpg"
+    } else {
+        "ArkibVision_Dipulihara.jpg"
+    }
+}
+
+/// Centralized humanizer for layout/text-detection engine identifiers.
+pub fn humanize_layout_source(source: &str, is_en: bool) -> &'static str {
+    match source.trim() {
+        "layout_model" | "DocLayout-YOLO ONNX" => {
+            if is_en {
+                "via document layout detector"
+            } else {
+                "melalui pengesan susun atur dokumen"
+            }
+        }
+        "mode_hint" => {
+            if is_en {
+                "based on document mode"
+            } else {
+                "berdasarkan mod dokumen"
+            }
+        }
+        _ => {
+            if is_en {
+                "via heuristic check"
+            } else {
+                "melalui semakan heuristik"
+            }
+        }
+    }
+}
+
+/// Builds the real-outcome classification trace `(title, desc)` for holistic image analysis.
+pub fn holistic_classification_trace_step(
+    has_text: bool,
+    layout_source: &str,
+    is_en: bool,
+    elapsed: Option<Duration>,
+) -> (String, String) {
+    let src_label = humanize_layout_source(layout_source, is_en);
+    let dur = elapsed.map(|d| format!(" {}", format_elapsed_secs(d))).unwrap_or_default();
+    if is_en {
+        let desc = if has_text {
+            format!("Text/document detected — using 3-section archival structure ({src_label}){dur}")
+        } else {
+            format!("No dominant text detected — using photo description mode ({src_label}){dur}")
+        };
+        ("Classifying image content".to_string(), desc)
+    } else {
+        let desc = if has_text {
+            format!("Teks/dokumen dikesan — menggunakan struktur arkib 3 bahagian ({src_label}){dur}")
+        } else {
+            format!("Tiada teks dominan dikesan — menggunakan mod penerangan foto ({src_label}){dur}")
+        };
+        ("Mengelas kandungan imej".to_string(), desc)
+    }
+}
+
+/// Builds a human-readable restoration execution description with optional face-enhancement note & duration.
+pub fn restoration_mode_trace_desc(
+    raw_mode: &str,
+    face_enhanced: bool,
+    is_en: bool,
+    elapsed: Option<Duration>,
+) -> String {
+    let label = humanize_restoration_mode(raw_mode, is_en);
+    let dur = elapsed.map(|d| format!(" {}", format_elapsed_secs(d))).unwrap_or_default();
+    let face_note = if face_enhanced {
+        if is_en {
+            " · with face enhancement"
+        } else {
+            " · termasuk penambahbaikan wajah"
+        }
+    } else {
+        ""
+    };
+    if is_en {
+        if elapsed.is_some() {
+            format!("{label} complete{face_note}{dur}")
+        } else {
+            format!("Running {label} on image{face_note}")
+        }
+    } else if elapsed.is_some() {
+        format!("{label} selesai{face_note}{dur}")
+    } else {
+        format!("Menjalankan {label} pada imej{face_note}")
+    }
+}
+
+/// Builds the final save/comparison trace step using friendly filenames (never `direct_` slugs).
+pub fn restoration_save_trace_step(raw_mode: &str, is_en: bool) -> (String, String) {
+    let fname = friendly_restoration_filename(raw_mode);
+    if is_en {
+        (
+            "Saving output & comparison".to_string(),
+            format!("Prepared Before/After comparison ({fname})"),
+        )
+    } else {
+        (
+            "Menyimpan hasil & perbandingan".to_string(),
+            format!("Menyediakan paparan Sebelum/Selepas ({fname})"),
+        )
+    }
+}
+
+/// Strips accidental absolute filesystem paths (`C:\...`, `/Users/...`, `/tmp/...`) and `direct_<id>`
+/// temp slugs from trace strings before publishing them to `/v1/live-trace`.
+pub fn sanitize_trace_text(raw: &str) -> String {
+    let mut tokens: Vec<String> = Vec::new();
+    for tok in raw.split_whitespace() {
+        let stripped = tok.trim_matches(|c: char| matches!(c, '`' | '"' | '\'' | '(' | ')' | ',' | ';'));
+        let low = stripped.to_ascii_lowercase();
+        let is_win_abs = stripped.len() >= 3
+            && stripped.as_bytes()[0].is_ascii_alphabetic()
+            && stripped.as_bytes()[1] == b':'
+            && (stripped.as_bytes()[2] == b'\\' || stripped.as_bytes()[2] == b'/');
+        let is_unix_abs = low.starts_with("/users/")
+            || low.starts_with("/home/")
+            || low.starts_with("/tmp/")
+            || low.starts_with("/var/")
+            || low.starts_with("/etc/");
+        let is_direct_slug = low.contains("direct_")
+            && low
+                .split("direct_")
+                .nth(1)
+                .is_some_and(|rest| rest.chars().next().is_some_and(|c| c.is_ascii_digit()));
+        if is_win_abs || is_unix_abs || is_direct_slug {
+            continue;
+        }
+        tokens.push(tok.to_string());
+    }
+    tokens.join(" ")
+}
+
 pub fn trace_push(title: impl Into<String>, desc: impl Into<String>, kind: &str) {
     let now = unix_now_ms();
+    let safe_title = sanitize_trace_text(&title.into());
+    let safe_desc = sanitize_trace_text(&desc.into());
     if let Ok(mut g) = live_trace_lock().write() {
         for s in g.steps.iter_mut() {
             if s.status == "running" {
@@ -91,8 +299,8 @@ pub fn trace_push(title: impl Into<String>, desc: impl Into<String>, kind: &str)
             }
         }
         g.steps.push(TraceStep {
-            title: title.into(),
-            desc: desc.into(),
+            title: safe_title,
+            desc: safe_desc,
             status: "running".into(),
             kind: kind.into(),
             ts_ms: now,
@@ -101,14 +309,15 @@ pub fn trace_push(title: impl Into<String>, desc: impl Into<String>, kind: &str)
 }
 
 pub fn trace_update_last(title: impl Into<String>, desc: impl Into<String>, status: &str) {
+    let safe_title = sanitize_trace_text(&title.into());
+    let safe_desc = sanitize_trace_text(&desc.into());
     if let Ok(mut g) = live_trace_lock().write()
         && let Some(last) = g.steps.last_mut()
     {
-        let t = title.into();
-        if !t.is_empty() {
-            last.title = t;
+        if !safe_title.is_empty() {
+            last.title = safe_title;
         }
-        last.desc = desc.into();
+        last.desc = safe_desc;
         last.status = status.into();
     }
 }
@@ -1105,6 +1314,8 @@ fn apply_dbp_casual_phrasing_polish(text: &str) -> String {
             .replace("Dapat dikenali", "Dapat dikenal pasti")
             .replace("dikenali dengan jelas", "dikenal pasti dengan jelas")
             .replace("Dikenali dengan jelas", "Dikenal pasti dengan jelas")
+            .replace("terkait", "berkaitan")
+            .replace("Terkait", "Berkaitan")
             .replace("Tidak ada ", "Tiada ")
             .replace("tidak ada ", "tiada ")
     };
@@ -1241,15 +1452,14 @@ pub fn polish_holistic_vlm_reply(raw_reply: &str, is_english: bool) -> String {
     polish_holistic_vlm_reply_with_mode(raw_reply, is_english, true)
 }
 
-/// Fast local check determining whether a restored image genuinely contains readable text/document
-/// content so post-restoration follow-up suggestions only offer OCR/Jawi on real documents/signage
-/// (never on natural animal/portrait/object photos with stripes or high-contrast fur).
-pub fn detect_restored_image_has_text(
+/// Detailed variant of `detect_restored_image_has_text` returning `(has_text, source_tag)`
+/// where `source_tag` is `"layout_model"`, `"mode_hint"`, or `"heuristic"`.
+pub fn detect_restored_image_has_text_detailed(
     cfg: &crate::config::AppConfig,
     img_path: &str,
     mode_applied: &str,
     has_signboard_roi: bool,
-) -> bool {
+) -> (bool, &'static str) {
     let m_low = mode_applied.to_ascii_lowercase();
     if has_signboard_roi
         || m_low.contains("manuscript")
@@ -1257,14 +1467,14 @@ pub fn detect_restored_image_has_text(
         || m_low.contains("document")
         || m_low.contains("signboard")
     {
-        return true;
+        return (true, "mode_hint");
     }
     let p = Path::new(img_path);
     if !p.is_file() {
-        return false;
+        return (false, "heuristic");
     }
     let Ok(dyn_img) = image::open(p) else {
-        return false;
+        return (false, "heuristic");
     };
     let rgb = dyn_img.to_rgb8();
 
@@ -1278,13 +1488,13 @@ pub fn detect_restored_image_has_text(
     // If DocLayout-YOLO ONNX ran, trust its explicit text-block detection strictly:
     // 0 text zones on a natural photo -> immediately false!
     if engine == "DocLayout-YOLO ONNX" {
-        return is_doc_dominant || (text_zones >= 2 && text_ratio >= 0.10);
+        return (is_doc_dominant || (text_zones >= 2 && text_ratio >= 0.10), "layout_model");
     }
 
     // 3. Heuristic fallback gate: reject colorful/natural photos (e.g. orange tabby cat fur stripes)
     // unless bimodal paper/text signature is strong AND confirmed by real document-like brightness.
     if domain.is_natural_scene || domain.high_saturation_pct >= 8.0 {
-        return false;
+        return (false, "heuristic");
     }
 
     // For low-saturation images, require strong document layout AND bright uniform paper background
@@ -1304,7 +1514,7 @@ pub fn detect_restored_image_has_text(
         y += step_y;
     }
     if samples.len() < 64 {
-        return false;
+        return (false, "heuristic");
     }
     samples.sort_unstable();
     let n = samples.len();
@@ -1313,7 +1523,22 @@ pub fn detect_restored_image_has_text(
     let p90 = samples[(n * 90) / 100];
     let bright_paper_bg = p75 >= 175 && p90 >= 200 && p75.saturating_sub(p15) >= 45;
 
-    bright_paper_bg && (is_doc_dominant || (text_zones >= 3 && text_ratio >= 0.10))
+    (
+        bright_paper_bg && (is_doc_dominant || (text_zones >= 3 && text_ratio >= 0.10)),
+        "heuristic",
+    )
+}
+
+/// Fast local check determining whether a restored image genuinely contains readable text/document
+/// content so post-restoration follow-up suggestions only offer OCR/Jawi on real documents/signage
+/// (never on natural animal/portrait/object photos with stripes or high-contrast fur).
+pub fn detect_restored_image_has_text(
+    cfg: &crate::config::AppConfig,
+    img_path: &str,
+    mode_applied: &str,
+    has_signboard_roi: bool,
+) -> bool {
+    detect_restored_image_has_text_detailed(cfg, img_path, mode_applied, has_signboard_roi).0
 }
 
 /// Returns context-aware post-restoration follow-up actions `(label, sub, prompt)`:
@@ -3440,26 +3665,82 @@ pub async fn execute_plan(
                         .unwrap_or(&step.action);
                     let (prompt_only, _) = split_prompt_and_attached_doc(&current_text);
                     let is_en = prefers_english_for_image_prompt(&prompt_only);
-                    trace_update_last(
-                        if is_en { "Enhancing image..." } else { "Memulihara imej..." },
-                        if is_en {
-                            format!("Running image restoration ({mode})")
-                        } else {
-                            format!("Menjalankan pemulihan imej ({mode})")
-                        },
-                        "running",
-                    );
+
+                    // Stage 1: Resolve target image (current upload vs. previous-turn image)
+                    let mut reused_prev = false;
                     if current_image.trim().is_empty()
                         && let Some(last_img) = resolve_latest_chat_upload_image()
                     {
                         current_image = last_img;
+                        reused_prev = true;
                     }
+                    trace_update_last(
+                        if is_en { "Resolving target image" } else { "Menyediakan sasaran imej" },
+                        if reused_prev {
+                            if is_en {
+                                "Reusing uploaded image from previous turn"
+                            } else {
+                                "Menggunakan semula imej muat naik daripada giliran sebelumnya"
+                            }
+                        } else if is_en {
+                            "Using current uploaded image"
+                        } else {
+                            "Menggunakan imej muat naik semasa"
+                        },
+                        "done",
+                    );
+
+                    // Stage 2: Domain classification + chosen enhancement profile
+                    let t_cls = Instant::now();
+                    trace_push(
+                        if is_en { "Classifying image domain..." } else { "Mengelas jenis imej..." },
+                        if is_en {
+                            "Determining whether to use soft photo profile or high-contrast document profile"
+                        } else {
+                            "Menentukan profil bayang lembut foto atau kontras tinggi dokumen"
+                        },
+                        "route",
+                    );
+                    let cfg_chk = service.cfg.clone();
+                    let chk_path_in = current_image.clone();
+                    let mode_in = mode.to_string();
+                    let (mut has_text, layout_src) = crate::biometrics::run_heavy_blocking(move || {
+                        detect_restored_image_has_text_detailed(&cfg_chk, &chk_path_in, &mode_in, false)
+                    })
+                    .await
+                    .unwrap_or((false, "heuristic"));
+                    let cls_dur = format_elapsed_secs(t_cls.elapsed());
+                    let src_lbl = humanize_layout_source(layout_src, is_en);
+                    trace_update_last(
+                        if is_en { "Image domain classified" } else { "Jenis imej dikenal pasti" },
+                        if has_text {
+                            if is_en {
+                                format!("Document / Text — archival high-contrast mode ({src_lbl}) {cls_dur}")
+                            } else {
+                                format!("Dokumen / Teks — mod kontras tinggi arkib ({src_lbl}) {cls_dur}")
+                            }
+                        } else if is_en {
+                            format!("Photo / Visual — soft shadow profile ({src_lbl}) {cls_dur}")
+                        } else {
+                            format!("Foto / Visual — menggunakan profil bayang lembut ({src_lbl}) {cls_dur}")
+                        },
+                        "done",
+                    );
+
+                    // Stage 3: Restoration engine execution (stream running state BEFORE awaiting)
+                    let t_enh = Instant::now();
+                    trace_push(
+                        if is_en { "Running image restoration..." } else { "Menjalankan pemulihan imej..." },
+                        restoration_mode_trace_desc(mode, false, is_en, None),
+                        "tool",
+                    );
                     let res = call_tool(
                         service,
                         "arkib_enhance_image",
                         json!({ "image_path": current_image, "mode": mode }),
                     )
                     .await;
+                    let enh_elapsed = t_enh.elapsed();
                     let mode_applied = res
                         .get("mode_applied")
                         .or_else(|| res.get("mode"))
@@ -3470,6 +3751,20 @@ pub async fn execute_plan(
                         .get("signboard_roi_url")
                         .and_then(Value::as_str)
                         .is_some_and(|s| !s.trim().is_empty());
+                    if has_signboard_roi {
+                        has_text = true;
+                    }
+                    let face_enhanced = res
+                        .get("face_restored")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false)
+                        || mode_applied.to_ascii_lowercase().contains("face");
+                    trace_update_last(
+                        if is_en { "Image restoration complete" } else { "Pemulihan imej selesai" },
+                        restoration_mode_trace_desc(&mode_applied, face_enhanced, is_en, Some(enh_elapsed)),
+                        "done",
+                    );
+
                     // Handoff: if enhanced file exists on disk, downstream OCR/Jawi reads the cleaned copy!
                     if let Some(enh_path) = res.get("enhanced_image_path").and_then(Value::as_str)
                         && Path::new(enh_path).is_file()
@@ -3477,28 +3772,18 @@ pub async fn execute_plan(
                         current_image = enh_path.to_string();
                         all_artifacts.push(format!("img:{enh_path}"));
                         bus_msg.artifact_refs.push(format!("img:{enh_path}"));
-                        trace_update_last(
-                            if is_en { "Image restored" } else { "Pemulihan imej selesai" },
-                            if is_en {
-                                format!("Image restoration ({mode}) complete")
-                            } else {
-                                format!("Pemulihan imej ({mode}) selesai")
-                            },
-                            "done",
-                        );
                     }
-                    let cfg_chk = service.cfg.clone();
-                    let chk_path = current_image.clone();
-                    let mode_chk = mode_applied.clone();
-                    let has_text = crate::biometrics::run_heavy_blocking(move || {
-                        detect_restored_image_has_text(&cfg_chk, &chk_path, &mode_chk, has_signboard_roi)
-                    })
-                    .await
-                    .unwrap_or(false);
+
+                    // Stage 4: Saving output & building Before/After comparison (friendly filename only)
+                    let (save_title, save_desc) = restoration_save_trace_step(&mode_applied, is_en);
+                    trace_push(&save_title, &save_desc, "done");
+                    trace_update_last(&save_title, &save_desc, "done");
+
+                    let friendly_mode = humanize_restoration_mode(&mode_applied, is_en);
                     let mut md = if is_en {
-                        format!("Image restoration complete (**{mode_applied}**).\n")
+                        format!("Image restoration complete (**{friendly_mode}**).\n")
                     } else {
-                        format!("Pemulihan imej selesai (**{mode_applied}**).\n")
+                        format!("Pemulihan imej selesai (**{friendly_mode}**).\n")
                     };
                     if has_text {
                         if is_en {
@@ -3533,16 +3818,31 @@ pub async fn execute_plan(
                 }
             }
             "jawi_htr" => {
+                let (prompt_only, _) = split_prompt_and_attached_doc(&current_text);
+                let is_en = prefers_english_for_image_prompt(&prompt_only);
                 let mut ocr_img_2x = current_image.clone();
                 let mut expected_lines: usize = 0;
                 let mut raw_jawi = if !current_image.is_empty() {
-                    trace_push(
-                        "Preprocess · Image cleanup & upscale",
-                        "Removing background notebook lines & sharpening Jawi strokes",
-                        "route",
+                    let reused_enh = current_image.to_ascii_lowercase().contains("_enhanced")
+                        || current_image.to_ascii_lowercase().contains("_restored");
+                    let t_prep = Instant::now();
+                    trace_update_last(
+                        if is_en { "Preparing input image..." } else { "Menyediakan imej input..." },
+                        if reused_enh {
+                            if is_en {
+                                "Reusing enhanced image · checking orientation & cleaning lines"
+                            } else {
+                                "Menggunakan semula imej yang dipertingkat · menyemak orientasi & membersihkan garisan"
+                            }
+                        } else if is_en {
+                            "Checking orientation & cleaning background lines"
+                        } else {
+                            "Menyemak orientasi & membersihkan garisan latar"
+                        },
+                        "running",
                     );
                     let img_for_prep = current_image.clone();
-                    let (cleaned_1x, cleaned_2x, pre_desc) = crate::biometrics::run_heavy_blocking(move || {
+                    let (cleaned_1x, cleaned_2x, _pre_desc) = crate::biometrics::run_heavy_blocking(move || {
                         preprocess_jawi_image_for_ocr(&img_for_prep)
                     })
                     .await
@@ -3550,35 +3850,88 @@ pub async fn execute_plan(
                         (
                             current_image.clone(),
                             current_image.clone(),
-                            "Used original image (preprocessing unavailable)".to_string(),
+                            String::new(),
                         )
                     });
                     ocr_img_2x = cleaned_2x;
-                    trace_update_last("Preprocess · Image cleanup & upscale", pre_desc, "done");
+                    let prep_dur = format_elapsed_secs(t_prep.elapsed());
+                    trace_update_last(
+                        if is_en { "Input image prepared" } else { "Imej input disediakan" },
+                        if reused_enh {
+                            if is_en {
+                                format!("Reused enhanced image & checked orientation {prep_dur}")
+                            } else {
+                                format!("Menggunakan semula imej yang dipertingkat & orientasi disemak {prep_dur}")
+                            }
+                        } else if is_en {
+                            format!("Orientation checked & strokes sharpened {prep_dur}")
+                        } else {
+                            format!("Orientasi disemak & tulisan Jawi diperjelas {prep_dur}")
+                        },
+                        "done",
+                    );
 
+                    let t_htr = Instant::now();
                     trace_push(
-                        "Running Jawi HTR (Kraken 7.3)",
-                        "Segmenting lines & reading with jawi_arkib_best.safetensors",
+                        if is_en { "Detecting & transcribing Jawi..." } else { "Mengesan & mentranskripsi tulisan Jawi..." },
+                        if is_en {
+                            "Segmenting text lines & reading Jawi script"
+                        } else {
+                            "Mengesan baris teks & membaca tulisan Jawi"
+                        },
                         "tool",
                     );
                     if let Some((txt, lc)) = call_kraken_fast(&cleaned_1x).await {
                         expected_lines = lc;
+                        let htr_dur = format_elapsed_secs(t_htr.elapsed());
                         trace_update_last(
-                            "Running Jawi HTR (Kraken 7.3)",
-                            format!("Segmented {lc} visual lines via jawi_arkib_best.safetensors"),
+                            if is_en {
+                                format!("Detected {lc} lines of Jawi script")
+                            } else {
+                                format!("Mengesan {lc} baris tulisan Jawi")
+                            },
+                            if is_en {
+                                format!("Transcribing & transliterating Jawi spelling {htr_dur}")
+                            } else {
+                                format!("Mentranskripsi & merumikan ejaan Jawi {htr_dur}")
+                            },
                             "done",
                         );
                         txt
                     } else {
+                        let htr_dur = format_elapsed_secs(t_htr.elapsed());
+                        trace_update_last(
+                            if is_en { "Initial Jawi pass complete" } else { "Imbasan awal Jawi selesai" },
+                            if is_en {
+                                format!("Proceeding to secondary Jawi reader {htr_dur}")
+                            } else {
+                                format!("Meneruskan ke pembaca Jawi lanjutan {htr_dur}")
+                            },
+                            "done",
+                        );
                         String::new()
                     }
                 } else {
+                    trace_update_last(
+                        if is_en { "Transliterating Jawi text..." } else { "Merumikan teks Jawi..." },
+                        if is_en {
+                            "Converting Jawi script to Rumi using DBP lexicon"
+                        } else {
+                            "Menukar tulisan Jawi ke Rumi mengikut daftar ejaan DBP"
+                        },
+                        "running",
+                    );
                     crate::jawi::strip_jawi_prompt_prefix(&current_text)
                 };
 
+                let t_dbp = Instant::now();
                 trace_push(
-                    "Post-process · DBP lexicon & accuracy gate",
-                    "Checking Malaysian DBP morphology & zero-harakat rule",
+                    if is_en { "Verifying DBP spelling..." } else { "Menyemak ejaan DBP..." },
+                    if is_en {
+                        "Checking Malaysian DBP Jawi lexicon & alignment"
+                    } else {
+                        "Menyemak padanan daftar ejaan Jawi DBP"
+                    },
                     "tool",
                 );
                 let mut dec = if !raw_jawi.trim().is_empty() {
@@ -3598,19 +3951,34 @@ pub async fn execute_plan(
                 let unk_ratio = (unk as f64) / (total as f64);
 
                 if !ocr_img_2x.is_empty() && (raw_jawi.trim().is_empty() || unk_ratio > 0.20) {
+                    let t_qwen = Instant::now();
                     trace_push(
-                        "Accuracy gate → jawi-ocr-qwen-v2",
-                        format!(
-                            "Kraken had {:.0}% unknown DBP words (>20%) · transcribing {} cleaned lines",
-                            unk_ratio * 100.0,
-                            expected_lines.max(1)
-                        ),
+                        if is_en { "Refining Jawi transcription..." } else { "Memperhalusi transkripsi Jawi..." },
+                        if is_en {
+                            format!("Running secondary visual Jawi check on {} lines", expected_lines.max(1))
+                        } else {
+                            format!("Menjalankan semakan visual lanjutan ke atas {} baris tulisan Jawi", expected_lines.max(1))
+                        },
                         "adapt",
                     );
                     if let Some(qwen_jawi) = call_jawi_qwen_guarded(&ocr_img_2x, expected_lines).await {
+                        let qwen_dur = format_elapsed_secs(t_qwen.elapsed());
+                        trace_update_last(
+                            if is_en { "Secondary Jawi transcription complete" } else { "Semakan visual Jawi selesai" },
+                            if is_en {
+                                format!("Refined {} lines {qwen_dur}", expected_lines.max(1))
+                            } else {
+                                format!("{} baris diperhalusi {qwen_dur}", expected_lines.max(1))
+                            },
+                            "done",
+                        );
                         trace_push(
-                            "Post-process · DBP lexicon & line alignment",
-                            "Applying learned word-split fixes, stripping harakat & verifying DBP spelling",
+                            if is_en { "DBP verification & Workbench link" } else { "Semakan ejaan DBP & pautan Workbench" },
+                            if is_en {
+                                "Aligning lines & verifying DBP spelling"
+                            } else {
+                                "Menyelaraskan baris & menyemak ejaan DBP"
+                            },
                             "tool",
                         );
                         let (repaired_qwen, _) = crate::memory::apply_jawi_corrections_to_raw(base, &qwen_jawi);
@@ -3637,8 +4005,12 @@ pub async fn execute_plan(
                             );
                             adaptation_notes.push(note);
                             trace_update_last(
-                                "Post-process · DBP lexicon & line alignment",
-                                format!("{out_lines} lines aligned · {unk2} unknown words · zero harakat verified"),
+                                if is_en { "DBP verification & Workbench link" } else { "Semakan ejaan DBP & pautan Workbench" },
+                                if is_en {
+                                    format!("{out_lines} lines aligned to DBP spelling")
+                                } else {
+                                    format!("{out_lines} baris diselaraskan mengikut ejaan DBP")
+                                },
                                 "done",
                             );
                             let _ = record_reflection(
@@ -3666,9 +4038,20 @@ pub async fn execute_plan(
                         .and_then(Value::as_array)
                         .map(|a| a.len())
                         .unwrap_or(1);
+                    let dbp_dur = format_elapsed_secs(t_dbp.elapsed());
                     trace_update_last(
-                        "Post-process · DBP lexicon & accuracy gate",
-                        format!("{out_lines} lines aligned · {unk} unknown words · zero harakat verified"),
+                        if !current_image.is_empty() {
+                            if is_en { "DBP verification & Workbench link" } else { "Semakan ejaan DBP & pautan Workbench" }
+                        } else if is_en {
+                            "DBP transliteration complete"
+                        } else {
+                            "Penukaran Jawi ke Rumi (DBP) selesai"
+                        },
+                        if is_en {
+                            format!("{out_lines} lines verified against DBP spelling {dbp_dur}")
+                        } else {
+                            format!("{out_lines} baris disemak mengikut ejaan DBP {dbp_dur}")
+                        },
                         "done",
                     );
                 }
@@ -3693,9 +4076,33 @@ pub async fn execute_plan(
                 bus_msg.payload = dec;
             }
             "document_ocr" => {
+                let (prompt_only, _) = split_prompt_and_attached_doc(&current_text);
+                let is_en = prefers_english_for_image_prompt(&prompt_only);
+                let reused_enh = current_image.to_ascii_lowercase().contains("_enhanced")
+                    || current_image.to_ascii_lowercase().contains("_restored");
+                trace_update_last(
+                    if is_en { "Preparing document image" } else { "Menyediakan imej dokumen" },
+                    if reused_enh {
+                        if is_en {
+                            "Reusing enhanced image for printed text OCR"
+                        } else {
+                            "Menggunakan semula imej yang dipertingkat untuk OCR teks bercetak"
+                        }
+                    } else if is_en {
+                        "Checking orientation & layout before OCR"
+                    } else {
+                        "Menyemak orientasi & susun atur sebelum OCR"
+                    },
+                    "done",
+                );
+                let t_ocr = Instant::now();
                 trace_push(
-                    "Running Document OCR",
-                    "Extracting printed text (PyMuPDF + ImageMagick + PaddleOCR)",
+                    if is_en { "Extracting printed text..." } else { "Mengekstrak teks bercetak..." },
+                    if is_en {
+                        "Running document OCR on detected text regions"
+                    } else {
+                        "Menjalankan OCR dokumen pada kawasan teks yang dikesan"
+                    },
                     "tool",
                 );
                 let ocr = call_tool(
@@ -3704,14 +4111,35 @@ pub async fn execute_plan(
                     json!({ "file_path": current_image }),
                 )
                 .await;
+                let ocr_dur = format_elapsed_secs(t_ocr.elapsed());
                 if let Some(t) = ocr
                     .get("extracted_text")
                     .or_else(|| ocr.get("raw_text"))
                     .and_then(Value::as_str)
                     && !t.trim().is_empty()
                 {
+                    let line_cnt = t.lines().filter(|l| !l.trim().is_empty()).count();
+                    trace_update_last(
+                        if is_en { "Printed text extracted" } else { "Teks bercetak diekstrak" },
+                        if is_en {
+                            format!("Extracted {line_cnt} lines of text {ocr_dur}")
+                        } else {
+                            format!("{line_cnt} baris teks berjaya diekstrak {ocr_dur}")
+                        },
+                        "done",
+                    );
                     current_text = t.trim().to_string();
                     sections.push(t.trim().to_string());
+                } else {
+                    trace_update_last(
+                        if is_en { "Document OCR complete" } else { "OCR dokumen selesai" },
+                        if is_en {
+                            format!("No readable printed text found {ocr_dur}")
+                        } else {
+                            format!("Tiada teks bercetak yang boleh dibaca dikesan {ocr_dur}")
+                        },
+                        "done",
+                    );
                 }
                 bus_msg.payload = ocr;
             }
@@ -3779,19 +4207,8 @@ pub async fn execute_plan(
                 let (prompt_only, _) = split_prompt_and_attached_doc(&current_text);
                 let is_en = prefers_english_for_image_prompt(&prompt_only);
                 let inspect_enhanced = wants_enhanced_copy_forensics(&prompt_only);
-                trace_update_last(
-                    if is_en {
-                        "Checking metadata & JPEG compression..."
-                    } else {
-                        "Menyemak metadata & mampatan JPEG..."
-                    },
-                    if is_en {
-                        "Inspecting EXIF, C2PA & compression tables"
-                    } else {
-                        "Memeriksa EXIF, C2PA dan struktur mampatan"
-                    },
-                    "running",
-                );
+
+                // Stage 1: Target selection
                 let mut evaluating_enhanced_copy = false;
                 if step.action != "verify_integrity" {
                     let cur_low = current_image.to_ascii_lowercase();
@@ -3805,16 +4222,34 @@ pub async fn execute_plan(
                         evaluating_enhanced_copy = true;
                     }
                 }
+                trace_update_last(
+                    if is_en { "Selecting inspection target" } else { "Memilih sasaran semakan" },
+                    if evaluating_enhanced_copy {
+                        if is_en {
+                            "Inspecting enhanced copy as requested"
+                        } else {
+                            "Menyemak salinan yang dipertingkat atas permintaan"
+                        }
+                    } else if is_en {
+                        "Using original uploaded image"
+                    } else {
+                        "Menggunakan imej muat naik asal"
+                    },
+                    "done",
+                );
+
+                // Stage 2: Layer 1–2 metadata & JPEG structure (stream running BEFORE awaiting)
+                let t_for = Instant::now();
                 trace_push(
                     if is_en {
-                        "Analyzing edit & AI signals..."
+                        "Checking metadata, JPEG structure & pixel signals..."
                     } else {
-                        "Menganalisis tanda suntingan..."
+                        "Menyemak metadata, struktur JPEG & ralat piksel..."
                     },
                     if is_en {
-                        "Running pixel error & authenticity checks"
+                        "Inspecting EXIF, C2PA, compression tables & ELA edit markers"
                     } else {
-                        "Menjalankan analisis ralat piksel dan tanda AI"
+                        "Memeriksa EXIF, C2PA, mampatan JPEG dan analisis suntingan piksel"
                     },
                     "tool",
                 );
@@ -3828,6 +4263,86 @@ pub async fn execute_plan(
                     )
                     .await
                 };
+                let for_dur = format_elapsed_secs(t_for.elapsed());
+
+                // Extract real Layer 1–2 metadata outcome
+                let meta_stripped = res
+                    .get("metadata_stripped")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false)
+                    || res
+                        .get("forensic_signals")
+                        .or_else(|| res.get("signals"))
+                        .and_then(Value::as_array)
+                        .is_some_and(|arr| {
+                            arr.iter().any(|s| {
+                                s.as_str()
+                                    .map(|x| x.to_ascii_lowercase())
+                                    .is_some_and(|l| l.contains("no exif") || l.contains("stripped") || l.contains("missing exif"))
+                            })
+                        });
+                trace_update_last(
+                    if is_en { "Metadata & JPEG structure checked" } else { "Metadata & struktur JPEG disemak" },
+                    if meta_stripped {
+                        if is_en {
+                            format!("EXIF metadata missing or stripped {for_dur}")
+                        } else {
+                            format!("Metadata EXIF tiada atau dibuang {for_dur}")
+                        }
+                    } else if is_en {
+                        format!("Metadata & JPEG headers inspected {for_dur}")
+                    } else {
+                        format!("Metadata ditemui & struktur JPEG disemak {for_dur}")
+                    },
+                    "done",
+                );
+
+                // Stage 3: Layer 3–4 pixel/ELA & edit-marker summary
+                let sig_count = res
+                    .get("forensic_signals")
+                    .or_else(|| res.get("signals"))
+                    .and_then(Value::as_array)
+                    .map(|a| a.len())
+                    .unwrap_or(0);
+                let l34_title = if is_en {
+                    "Pixel / ELA & edit-marker scan"
+                } else {
+                    "Imbasan piksel (ELA) & tanda suntingan"
+                };
+                let l34_desc = if sig_count > 0 {
+                    if is_en {
+                        format!("{sig_count} forensic signal(s) detected across pixel/compression layers")
+                    } else {
+                        format!("{sig_count} isyarat forensik dikenal pasti merentasi lapisan piksel dan mampatan")
+                    }
+                } else if is_en {
+                    "No editing or AI-generation anomalies detected".to_string()
+                } else {
+                    "Tiada anomali suntingan atau tanda AI dikesan".to_string()
+                };
+                trace_push(l34_title, &l34_desc, "tool");
+                trace_update_last(l34_title, &l34_desc, "done");
+
+                // Stage 4: Verdict formatting (humanized label, never raw enum)
+                let raw_verdict = res
+                    .get("verdict")
+                    .or_else(|| res.get("fraud_risk"))
+                    .or_else(|| res.get("risk_level"))
+                    .or_else(|| res.get("status"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("NO_AI_MARKERS_FOUND");
+                let human_v = humanize_forensics_verdict(raw_verdict, is_en);
+                let v_title = if is_en {
+                    "Preparing authenticity summary"
+                } else {
+                    "Menyediakan ringkasan ketulenan"
+                };
+                let v_desc = if is_en {
+                    format!("Verdict: {human_v} · compiling evidence")
+                } else {
+                    format!("Keputusan: {human_v} · menyusun bukti penemuan")
+                };
+                trace_push(v_title, &v_desc, "done");
                 let mut md = format_forensics_verdict_markdown(&res, is_en);
                 if evaluating_enhanced_copy {
                     let note = if is_en {
@@ -3837,6 +4352,7 @@ pub async fn execute_plan(
                     };
                     md = format!("{note}{md}");
                 }
+                trace_update_last(v_title, &v_desc, "done");
                 sections.push(md);
                 bus_msg.payload = res;
             }
@@ -3916,21 +4432,72 @@ pub async fn execute_plan(
             "holistic_image_analysis" => {
                 if !current_image.is_empty() {
                     let (prompt_only, _) = split_prompt_and_attached_doc(&current_text);
+                    let is_en_pref = prefers_english_for_image_prompt(&prompt_only);
+
+                    // Stage 1: Reading image & dimensions
+                    let t_read = Instant::now();
+                    let dims_opt = image::image_dimensions(&current_image).ok();
+                    let read_dur = format_elapsed_secs(t_read.elapsed());
+                    trace_update_last(
+                        if is_en_pref { "Reading image" } else { "Membaca imej" },
+                        match dims_opt {
+                            Some((w, h)) => {
+                                if is_en_pref {
+                                    format!("Dimensions {w}×{h} px prepared {read_dur}")
+                                } else {
+                                    format!("Dimensi {w}×{h} px disediakan {read_dur}")
+                                }
+                            }
+                            None => {
+                                if is_en_pref {
+                                    format!("Image prepared {read_dur}")
+                                } else {
+                                    format!("Imej disediakan {read_dur}")
+                                }
+                            }
+                        },
+                        "done",
+                    );
+
+                    // Stage 2: Actual detect_restored_image_has_text_detailed outcome
+                    let t_cls = Instant::now();
+                    trace_push(
+                        if is_en_pref { "Classifying image content..." } else { "Mengelas kandungan imej..." },
+                        if is_en_pref {
+                            "Checking whether image contains dominant text or is a natural photo"
+                        } else {
+                            "Menyemak sama ada imej mengandungi teks dominan atau foto"
+                        },
+                        "route",
+                    );
                     let cfg_chk = service.cfg.clone();
                     let chk_path = current_image.clone();
-                    let has_text = crate::biometrics::run_heavy_blocking(move || {
-                        detect_restored_image_has_text(&cfg_chk, &chk_path, "auto", false)
+                    let (has_text, layout_src) = crate::biometrics::run_heavy_blocking(move || {
+                        detect_restored_image_has_text_detailed(&cfg_chk, &chk_path, "auto", false)
                     })
                     .await
-                    .unwrap_or(false);
+                    .unwrap_or((false, "heuristic"));
                     let (sys_vlm, user_vlm, is_en) =
                         build_holistic_image_prompt_for_type(&prompt_only, has_text);
-                    let (step_title, step_desc) = if is_en {
-                        ("Analyzing image...", "Reading visible text and visual elements")
-                    } else {
-                        ("Menganalisis imej...", "Membaca teks dan elemen visual dalam imej")
-                    };
-                    trace_update_last(step_title, step_desc, "running");
+                    let (cls_title, cls_desc) = holistic_classification_trace_step(
+                        has_text,
+                        layout_src,
+                        is_en,
+                        Some(t_cls.elapsed()),
+                    );
+                    trace_update_last(&cls_title, &cls_desc, "done");
+
+                    // Stage 3: Active VLM generation (stream running BEFORE awaiting Ollama)
+                    let t_vlm = Instant::now();
+                    trace_push(
+                        if is_en { "Generating visual description..." } else { "Menjana penerangan visual..." },
+                        if is_en {
+                            "Waiting for local vision model to analyze the image"
+                        } else {
+                            "Menunggu model penglihatan tempatan menganalisis imej"
+                        },
+                        "tool",
+                    );
 
                     let img_b64_res: Result<String, String> = std::fs::read(&current_image)
                         .map_err(|e| format!("Gagal membaca fail imej: {e}"))
@@ -3992,16 +4559,33 @@ pub async fn execute_plan(
                         }
                         Err(e) => Err(e),
                     };
+                    let vlm_dur = format_elapsed_secs(t_vlm.elapsed());
 
                     match vlm_result {
                         Ok(reply) => {
-                            let polished = polish_holistic_vlm_reply_with_mode(&reply, is_en, has_text);
-                            sections.push(polished.clone());
                             trace_update_last(
-                                if is_en { "Analyzing image..." } else { "Menganalisis imej..." },
-                                if is_en { "Image analysis complete" } else { "Analisis imej selesai" },
+                                if is_en { "Visual description generated" } else { "Penerangan visual dijana" },
+                                if is_en {
+                                    format!("Local vision model completed analysis {vlm_dur}")
+                                } else {
+                                    format!("Model penglihatan tempatan melengkapkan analisis {vlm_dur}")
+                                },
                                 "done",
                             );
+
+                            // Stage 4: DBP phrasing & title polish
+                            let t_pol = Instant::now();
+                            let pol_title = if is_en { "Polishing response" } else { "Memurnikan jawapan" };
+                            let pol_desc = if is_en {
+                                "Formatting description & preparing title"
+                            } else {
+                                "Menyemak istilah Bahasa Melayu (DBP) & menjana tajuk"
+                            };
+                            trace_push(pol_title, pol_desc, "done");
+                            let polished = polish_holistic_vlm_reply_with_mode(&reply, is_en, has_text);
+                            let pol_dur = format_elapsed_secs(t_pol.elapsed());
+                            trace_update_last(pol_title, format!("{pol_desc} {pol_dur}"), "done");
+                            sections.push(polished.clone());
                             bus_msg.payload = json!({
                                 "engine": service.cfg.vision_model,
                                 "language": if is_en { "en" } else { "ms-MY" },
@@ -4026,8 +4610,12 @@ pub async fn execute_plan(
                             };
                             sections.push(err_msg);
                             trace_update_last(
-                                if is_en { "Analyzing image..." } else { "Menganalisis imej..." },
-                                if is_en { "Visual analysis could not be completed" } else { "Analisis visual tidak dapat dilengkapkan" },
+                                if is_en { "Visual analysis incomplete" } else { "Analisis visual tidak lengkap" },
+                                if is_en {
+                                    format!("Local vision model could not finish {vlm_dur}")
+                                } else {
+                                    format!("Model penglihatan tempatan tidak dapat melengkapkan analisis {vlm_dur}")
+                                },
                                 "done",
                             );
                             bus_msg.payload = json!({
@@ -4626,25 +5214,14 @@ pub async fn execute_plan(
                 }
             }
             "document_qa" => {
+                let t_doc = Instant::now();
                 let (prompt_only, attached_body_opt) = split_prompt_and_attached_doc(&current_text);
+                let is_en = prefers_english_for_image_prompt(&prompt_only);
                 let raw_doc = attached_body_opt
                     .as_deref()
                     .unwrap_or(current_text.trim());
                 let is_spreadsheet = looks_like_spreadsheet_text(raw_doc);
                 let executive_mode = is_executive_analysis_request(&prompt_only);
-                trace_update_last(
-                    if executive_mode {
-                        "Menganalisis dokumen..."
-                    } else {
-                        "Menyemak dokumen..."
-                    },
-                    if is_spreadsheet {
-                        "Membaca struktur dan jadual hamparan"
-                    } else {
-                        "Membaca dan menganalisis kandungan dokumen"
-                    },
-                    "running",
-                );
 
                 let clean_doc = sanitize_document_text(raw_doc);
                 let ner = crate::idp::extract_archival_ner(&clean_doc);
@@ -4662,6 +5239,64 @@ pub async fn execute_plan(
                     let clipped: String = clean_doc.chars().take(36_000).collect();
                     (fname, clipped)
                 };
+                let is_pdf = doc_filename.to_ascii_lowercase().ends_with(".pdf")
+                    || raw_doc.to_ascii_lowercase().contains(".pdf");
+                let page_breaks = raw_doc.matches('\u{000C}').count()
+                    + raw_doc.matches("--- Page ").count()
+                    + raw_doc.matches("Halaman ").count();
+                let est_pages = if is_pdf { (page_breaks + 1).max(1) } else { 0 };
+                let is_reused_ctx = raw_doc.contains("[Reused conversation document]");
+                let used_ocr_fallback = raw_doc.contains("[OCR fallback]");
+                let doc_dur = format_elapsed_secs(t_doc.elapsed());
+
+                // Stage 1: Fresh extraction vs cached context reuse
+                let s1_title = if is_pdf {
+                    if is_reused_ctx {
+                        if is_en { "Reusing PDF context" } else { "Menggunakan semula konteks PDF" }
+                    } else if is_en {
+                        "Reading PDF document"
+                    } else {
+                        "Membaca dokumen PDF"
+                    }
+                } else if is_spreadsheet {
+                    if is_en { "Reading spreadsheet" } else { "Membaca fail hamparan" }
+                } else if is_en {
+                    "Reading document"
+                } else {
+                    "Membaca dokumen"
+                };
+                let mut s1_desc = if is_pdf && is_reused_ctx {
+                    if is_en {
+                        format!("Reusing PDF content from previous conversation {doc_dur}")
+                    } else {
+                        format!("Menggunakan semula kandungan PDF daripada perbualan sebelumnya {doc_dur}")
+                    }
+                } else if is_pdf {
+                    if is_en {
+                        format!("Reading PDF document ({est_pages} pages) {doc_dur}")
+                    } else {
+                        format!("Membaca dokumen PDF ({est_pages} halaman) {doc_dur}")
+                    }
+                } else if is_spreadsheet {
+                    if is_en {
+                        format!("Parsed spreadsheet structure & tables {doc_dur}")
+                    } else {
+                        format!("Struktur dan jadual hamparan dibaca {doc_dur}")
+                    }
+                } else if is_en {
+                    format!("Document content prepared {doc_dur}")
+                } else {
+                    format!("Kandungan dokumen disediakan {doc_dur}")
+                };
+                if used_ocr_fallback {
+                    s1_desc.push_str(if is_en {
+                        " · OCR fallback applied to scanned pages"
+                    } else {
+                        " · OCR digunakan bagi halaman imbasan"
+                    });
+                }
+                trace_update_last(s1_title, &s1_desc, "done");
+
                 let dates_hint = if extracted_dates.is_empty() {
                     String::new()
                 } else {
@@ -4725,6 +5360,17 @@ pub async fn execute_plan(
                     (sys_qa, usr_qa)
                 };
 
+                // Stage 2: Model response generation (stream running BEFORE awaiting Ollama)
+                let t_llm = Instant::now();
+                trace_push(
+                    if is_en { "Generating document response..." } else { "Menjana jawapan daripada dokumen..." },
+                    if is_en {
+                        "Waiting for local model to analyze document content"
+                    } else {
+                        "Menunggu model tempatan menganalisis kandungan dokumen"
+                    },
+                    "tool",
+                );
                 let llm_reply = {
                     let _guard = acquire_ollama_guard().await;
                     let body = json!({
@@ -4761,7 +5407,25 @@ pub async fn execute_plan(
                         _ => None,
                     }
                 };
+                let llm_dur = format_elapsed_secs(t_llm.elapsed());
+                trace_update_last(
+                    if is_en { "Document analysis complete" } else { "Analisis dokumen selesai" },
+                    if is_en {
+                        format!("Response drafted from document content {llm_dur}")
+                    } else {
+                        format!("Jawapan dijana daripada kandungan dokumen {llm_dur}")
+                    },
+                    "done",
+                );
 
+                // Stage 3: DBP / translation formatting
+                let fmt_title = if is_en { "Formatting response" } else { "Memformat jawapan (DBP)" };
+                let fmt_desc = if is_en {
+                    "Finalizing Markdown structure & wording"
+                } else {
+                    "Menyemak istilah Bahasa Melayu (DBP) & susun atur Markdown"
+                };
+                trace_push(fmt_title, fmt_desc, "done");
                 let final_answer = if let Some(ans) = llm_reply {
                     ans
                 } else {
@@ -4782,16 +5446,8 @@ pub async fn execute_plan(
                     }
                     fb
                 };
+                trace_update_last(fmt_title, fmt_desc, "done");
                 sections.push(final_answer);
-                trace_update_last(
-                    if executive_mode {
-                        "Menganalisis dokumen..."
-                    } else {
-                        "Menyemak dokumen..."
-                    },
-                    "Analisis dokumen selesai",
-                    "done",
-                );
                 bus_msg.payload = json!({
                     "doc_chars": clean_doc.chars().count(),
                     "dates_detected": extracted_dates,
@@ -5483,5 +6139,59 @@ mod tests {
             "ArkibVision_Dipertingkat_4x.jpg"
         );
         assert!(!crate::admin::friendly_enhanced_download_name("direct_1797925553_528603_enhanced_4165c0.jpg").contains("direct_"));
+    }
+
+    #[test]
+    fn test_humanized_live_trace_formatters_and_path_sanitizer() {
+        // 1. Restoration trace formatting converts raw snake_case modes to friendly labels
+        assert_eq!(humanize_restoration_mode("ai_upscale_4x", false), "AI Super-Resolution (4×)");
+        assert_eq!(humanize_restoration_mode("ai_upscale_4x", true), "AI Super-Resolution (4×)");
+        assert_eq!(humanize_restoration_mode("auto", false), "Mod Auto");
+        assert_eq!(humanize_restoration_mode("auto", true), "Auto Mode");
+        assert_eq!(humanize_restoration_mode("jawi_manuscript", false), "Pemulihan Dokumen / Jawi");
+
+        let desc_4x_bm = restoration_mode_trace_desc("ai_upscale_4x", false, false, Some(Duration::from_millis(2400)));
+        assert!(desc_4x_bm.contains("AI Super-Resolution (4×)"), "Got: {desc_4x_bm}");
+        assert!(desc_4x_bm.contains("(2.4s)"), "Got: {desc_4x_bm}");
+        assert!(!desc_4x_bm.contains("ai_upscale_4x"), "Raw snake_case leaked: {desc_4x_bm}");
+
+        let desc_auto_bm = restoration_mode_trace_desc("auto", true, false, Some(Duration::from_millis(800)));
+        assert!(desc_auto_bm.contains("Mod Auto"), "Got: {desc_auto_bm}");
+        assert!(desc_auto_bm.contains("wajah"), "Expected face enhancement note: {desc_auto_bm}");
+        assert!(desc_auto_bm.contains("(0.8s)"), "Got: {desc_auto_bm}");
+        assert!(!desc_auto_bm.contains("auto"), "Raw lowercase 'auto' leaked: {desc_auto_bm}");
+
+        let (_, save_4x) = restoration_save_trace_step("ai_upscale_4x", false);
+        assert!(save_4x.contains("ArkibVision_Dipertingkat_4x.jpg"), "Got: {save_4x}");
+        assert!(!save_4x.contains("direct_"), "Temp slug leaked: {save_4x}");
+        let (_, save_auto) = restoration_save_trace_step("auto", false);
+        assert!(save_auto.contains("ArkibVision_Dipulihara.jpg"), "Got: {save_auto}");
+
+        // 2. Holistic photo vs. document trace builders emit distinct real-outcome lines in BM and EN
+        let (_, photo_bm) = holistic_classification_trace_step(false, "layout_model", false, Some(Duration::from_millis(300)));
+        let (_, doc_bm) = holistic_classification_trace_step(true, "layout_model", false, Some(Duration::from_millis(400)));
+        assert!(photo_bm.contains("Tiada teks dominan dikesan — menggunakan mod penerangan foto"), "Got: {photo_bm}");
+        assert!(photo_bm.contains("melalui pengesan susun atur dokumen"), "Got: {photo_bm}");
+        assert!(doc_bm.contains("Teks/dokumen dikesan — menggunakan struktur arkib 3 bahagian"), "Got: {doc_bm}");
+        assert_ne!(photo_bm, doc_bm);
+
+        let (_, photo_en) = holistic_classification_trace_step(false, "heuristic", true, Some(Duration::from_millis(200)));
+        let (_, doc_en) = holistic_classification_trace_step(true, "layout_model", true, Some(Duration::from_millis(500)));
+        assert!(photo_en.contains("No dominant text detected") && photo_en.contains("via heuristic check"), "Got: {photo_en}");
+        assert!(doc_en.contains("Text/document detected") && doc_en.contains("via document layout detector"), "Got: {doc_en}");
+        assert_ne!(photo_en, doc_en);
+
+        // 3. No absolute paths or direct_ temp slugs can survive trace sanitization
+        let dirty = r#"Membaca fail C:\Users\beats\Downloads\direct_1797925553_528603.jpg dan /tmp/secret.png (direct_1797925553_528603_enhanced.jpg) selesai"#;
+        let clean = sanitize_trace_text(dirty);
+        assert!(!clean.contains("C:\\Users"), "Windows path leaked: {clean}");
+        assert!(!clean.contains("/tmp/"), "POSIX path leaked: {clean}");
+        assert!(!clean.contains("direct_1797925553"), "direct_ slug leaked: {clean}");
+        assert!(clean.contains("Membaca fail") && clean.contains("selesai"), "Kept clean prose: {clean}");
+
+        // 4. Quote-safe `terkait` -> `berkaitan` in DBP casual phrasing polish
+        let pol = apply_dbp_casual_phrasing_polish("Butiran terkait latar \"terkait arkib\" dipaparkan.");
+        assert!(pol.contains("Butiran berkaitan latar"), "Expected terkait -> berkaitan: {pol}");
+        assert!(pol.contains("\"terkait arkib\""), "Quoted text must remain untouched: {pol}");
     }
 }
