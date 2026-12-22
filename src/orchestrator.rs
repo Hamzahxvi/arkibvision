@@ -964,7 +964,7 @@ pub fn build_holistic_image_prompt(prompt_only: &str) -> (String, String, bool) 
             - Opening 1–2 sentences: Immediately identify what the image is (e.g., document type, textbook page, poster, signboard, or photo scene).\n\
             - `### 1. Topic & Main Text`: Transcribe any main visible printed text cleanly. If the printed text is in Bahasa Melayu, include a natural English translation.\n\
             - `### 2. Visuals & Script Focus`: Describe key visual elements, illustrations, or layout. If Jawi script appears in the image, display the Jawi text clearly alongside its Rumi reading.\n\
-            - `### 3. Footer & Metadata Details`: Extract any visible footers, notes, dates, reference codes, publishers, or labels (omit this section completely if none exist).".to_string();
+            - `### 3. Footer & Metadata Details`: List ONLY metadata fields that are actually visible in the image (footers, notes, dates, reference codes, publishers, or labels). NEVER write negative placeholder bullets like \"None visible\", \"No date visible\", or \"No reference code\". Omit this entire section if no metadata is visible.".to_string();
         let usr = if prompt_only.trim().is_empty() {
             "Analyze this image and provide a clean, structured breakdown following the format above.".to_string()
         } else {
@@ -983,7 +983,7 @@ pub fn build_holistic_image_prompt(prompt_only: &str) -> (String, String, bool) 
             - 1–2 ayat pembukaan: Nyatakan terus jenis dan isi utama imej (contohnya halaman buku teks, poster, papan tanda, dokumen rasmi, atau foto suasana).\n\
             - `### 1. Tajuk & Teks Utama`: Transkripsikan teks bercetak utama yang kelihatan dengan kemas. Jika teks utama dalam Bahasa Inggeris, sertakan terjemahan Bahasa Melayu (DBP) yang semula jadi.\n\
             - `### 2. Visual & Fokus Tulisan`: Huraikan elemen visual utama, ilustrasi, atau susun atur. Jika terdapat tulisan Jawi dalam imej, paparkan teks Jawi tersebut dengan jelas bersama bacaan **Rumi**nya.\n\
-            - `### 3. Butiran Tambahan / Metadata`: Senaraikan nota kaki, tarikh, kod rujukan, penerbit, atau label yang kelihatan dalam imej (abaikan bahagian ini sepenuhnya jika tiada).".to_string();
+            - `### 3. Butiran Tambahan / Metadata`: Senaraikan HANYA medan metadata yang benar-benar kelihatan dalam imej (nota kaki, tarikh, kod rujukan, penerbit, atau label). JANGAN sekali-kali menulis butiran negatif seperti \"Tiada kod rujukan yang kelihatan\", \"Tiada penerbit...\", \"Tiada tarikh...\", atau \"None visible\". Abaikan keseluruhan bahagian ini jika tiada metadata yang kelihatan.".to_string();
         let usr = if prompt_only.trim().is_empty() {
             "Analisis imej ini dan berikan pecahan berstruktur yang bersih mengikut format di atas dalam Bahasa Melayu (DBP).".to_string()
         } else {
@@ -996,20 +996,65 @@ pub fn build_holistic_image_prompt(prompt_only: &str) -> (String, String, bool) 
     }
 }
 
-/// Cleans a holistic VLM response (strips any stray `<details>` or Workbench links) and,
+fn is_negative_empty_metadata_line(line: &str) -> bool {
+    let t = line.trim();
+    let is_bullet = t.starts_with("- ")
+        || t.starts_with("* ")
+        || t.starts_with("• ")
+        || (t.len() > 2 && t.as_bytes()[0].is_ascii_digit() && t[1..].starts_with(". "));
+    if !is_bullet {
+        return false;
+    }
+    let low = t.to_ascii_lowercase();
+    (low.contains("tiada ") && (low.contains("kelihatan") || low.contains("tambahan")))
+        || low.contains("none visible")
+        || low.contains("not visible")
+}
+
+/// Cleans a holistic VLM response (strips any stray `<details>` or Workbench links,
+/// removes negative empty-metadata placeholder bullets, drops empty `### 3.` headings) and,
 /// if Arabic/Jawi script appears in the response, verifies its Rumi reading via the internal DBP FST helper.
-fn polish_holistic_vlm_reply(raw_reply: &str, is_english: bool) -> String {
-    let cleaned = raw_reply
+pub fn polish_holistic_vlm_reply(raw_reply: &str, is_english: bool) -> String {
+    let base_lines: Vec<String> = raw_reply
         .replace("<details>", "")
         .replace("</details>", "")
         .replace("<summary>", "")
         .replace("</summary>", "")
         .lines()
         .filter(|l| !l.contains("Open in Jawi OCR Workbench"))
-        .collect::<Vec<_>>()
-        .join("\n")
-        .trim()
-        .to_string();
+        .filter(|l| !is_negative_empty_metadata_line(l))
+        .map(str::to_string)
+        .collect();
+
+    // Drop `### 3.` heading if no non-empty content lines remain underneath it
+    let mut final_lines: Vec<String> = Vec::with_capacity(base_lines.len());
+    let mut i = 0;
+    while i < base_lines.len() {
+        let trimmed = base_lines[i].trim();
+        if trimmed.starts_with("### 3.") {
+            let mut j = i + 1;
+            let mut has_content = false;
+            while j < base_lines.len() {
+                let nt = base_lines[j].trim();
+                if nt.starts_with("### ") || nt.starts_with("## ") {
+                    break;
+                }
+                if !nt.is_empty() {
+                    has_content = true;
+                    break;
+                }
+                j += 1;
+            }
+            if !has_content {
+                i = j;
+                continue;
+            }
+        }
+        final_lines.push(base_lines[i].clone());
+        i += 1;
+    }
+
+    let cleaned = final_lines.join("\n").trim().to_string();
 
     // Extract any Jawi/Arabic tokens present in the VLM reply for deterministic DBP FST verification
     let jawi_words: Vec<&str> = cleaned
@@ -2530,8 +2575,25 @@ pub fn build_human_review_word_table(base: &Path, dec: &Value) -> String {
 }
 
 /// Format Jawi archival output cleanly in 2 stages:
+fn capitalize_first_alpha(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut done = false;
+    for ch in s.chars() {
+        if !done && ch.is_alphabetic() {
+            for up in ch.to_uppercase() {
+                out.push(up);
+            }
+            done = true;
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
 /// Returns ONLY the clean Rumi transliteration text for text-only Jawi→Rumi requests
-/// (no image OCR/HTR headings, blockquotes, comparison tables, or Workbench links).
+/// (no image OCR/HTR headings, blockquotes, comparison tables, or Workbench links),
+/// ensuring the first alphabetic character is capitalized.
 pub fn format_jawi_text_only(dec: &Value) -> String {
     if let Some(lines) = dec
         .get("standard_malay_rumi_lines")
@@ -2544,16 +2606,17 @@ pub fn format_jawi_text_only(dec: &Value) -> String {
             .filter(|s| !s.is_empty())
             .collect();
         if !joined.is_empty() {
-            return joined.join("\n");
+            return capitalize_first_alpha(&joined.join("\n"));
         }
     }
-    dec.get("rumi")
+    let raw = dec
+        .get("rumi")
         .or_else(|| dec.get("rumi_translation"))
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .unwrap_or("")
-        .to_string()
+        .unwrap_or("");
+    capitalize_first_alpha(raw)
 }
 
 /// Formats Jawi decoding output appropriately for the input modality:
@@ -4536,5 +4599,28 @@ mod tests {
         assert!(sys_en.contains("### 1. Topic & Main Text"));
         assert!(sys_en.contains("### 2. Visuals & Script Focus"));
         assert!(sys_en.contains("### 3. Footer & Metadata Details"));
+
+        // 5. polish_holistic_vlm_reply strips negative empty-metadata bullets and drops empty ### 3. heading
+        let noisy_vlm = "Halaman poster sejarah.\n\n### 1. Tajuk & Teks Utama\n- Merdeka 1957\n\n### 3. Butiran Tambahan / Metadata\n- Tiada kod rujukan yang kelihatan.\n- Tiada maklumat tambahan.\n- None visible.";
+        let polished_empty_sec = polish_holistic_vlm_reply(noisy_vlm, false);
+        assert!(!polished_empty_sec.contains("Tiada kod rujukan"), "Empty metadata bullet must be stripped: {polished_empty_sec}");
+        assert!(!polished_empty_sec.contains("None visible"), "None visible bullet must be stripped: {polished_empty_sec}");
+        assert!(!polished_empty_sec.contains("### 3. Butiran Tambahan"), "Empty ### 3. heading must be dropped: {polished_empty_sec}");
+
+        let partial_vlm = "Halaman buku teks.\n\n### 3. Butiran Tambahan / Metadata\n- Penerbit: KPM\n- Tiada tarikh yang kelihatan.";
+        let polished_partial = polish_holistic_vlm_reply(partial_vlm, false);
+        assert!(polished_partial.contains("### 3. Butiran Tambahan / Metadata"));
+        assert!(polished_partial.contains("- Penerbit: KPM"));
+        assert!(!polished_partial.contains("Tiada tarikh"));
+
+        // 6. format_jawi_text_only capitalizes the first alphabetic character
+        let lower_dec = json!({
+            "rumi": "parlimen Malaysia mengambil langkah drastik.",
+            "standard_malay_rumi_lines": ["parlimen Malaysia mengambil langkah drastik."]
+        });
+        assert_eq!(
+            format_jawi_text_only(&lower_dec),
+            "Parlimen Malaysia mengambil langkah drastik."
+        );
     }
 }
