@@ -3230,7 +3230,7 @@ pub async fn execute_plan(
                 if !current_image.is_empty() {
                     trace_push(
                         "Holistic Visual Breakdown (qwen3-vl)",
-                        "Downscaling image (<=1024px) & sending directly to qwen3-vl (num_ctx=4096)",
+                        "Downscaling image (<=768px) & sending directly to qwen3-vl (num_ctx=4096)",
                         "tool",
                     );
                     let (prompt_only, _) = split_prompt_and_attached_doc(&current_text);
@@ -3239,7 +3239,7 @@ pub async fn execute_plan(
                     let img_b64_res: Result<String, String> = std::fs::read(&current_image)
                         .map_err(|e| format!("Gagal membaca fail imej: {e}"))
                         .and_then(|bytes| {
-                            crate::vision_ops::encode_image_bytes_b64(&bytes, 1024, 85)
+                            crate::vision_ops::encode_image_bytes_b64(&bytes, 768, 82)
                                 .or_else(|_| Ok(base64::engine::general_purpose::STANDARD.encode(&bytes)))
                         });
 
@@ -3253,7 +3253,7 @@ pub async fn execute_plan(
                                 "keep_alive": "30m",
                                 "options": {
                                     "temperature": 0.2,
-                                    "num_predict": 1536,
+                                    "num_predict": 1024,
                                     "num_ctx": 4096
                                 },
                                 "messages": [
@@ -3268,7 +3268,7 @@ pub async fn execute_plan(
                             match service
                                 .http
                                 .post(&service.cfg.ollama_url)
-                                .timeout(std::time::Duration::from_secs(180))
+                                .timeout(std::time::Duration::from_secs(300))
                                 .json(&body)
                                 .send()
                                 .await
