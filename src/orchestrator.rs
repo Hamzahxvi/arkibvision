@@ -119,13 +119,21 @@ pub fn trace_finish(summary_desc: impl Into<String>) {
         for s in g.steps.iter_mut() {
             s.status = "done".into();
         }
-        g.steps.push(TraceStep {
-            title: "Generated response".into(),
-            desc: summary_desc.into(),
-            status: "done".into(),
-            kind: "done".into(),
-            ts_ms: now,
-        });
+        let desc = summary_desc.into();
+        if !desc.trim().is_empty() {
+            let title = if desc.eq_ignore_ascii_case("Response ready") {
+                "Generating response"
+            } else {
+                "Menjana jawapan"
+            };
+            g.steps.push(TraceStep {
+                title: title.into(),
+                desc,
+                status: "done".into(),
+                kind: "done".into(),
+                ts_ms: now,
+            });
+        }
         g.active = false;
         g.finished_at_ms = Some(now);
     }
@@ -3228,13 +3236,14 @@ pub async fn execute_plan(
             }
             "holistic_image_analysis" => {
                 if !current_image.is_empty() {
-                    trace_push(
-                        "Holistic Visual Breakdown (qwen3-vl)",
-                        "Downscaling image (<=768px) & sending directly to qwen3-vl (num_ctx=4096)",
-                        "tool",
-                    );
                     let (prompt_only, _) = split_prompt_and_attached_doc(&current_text);
                     let (sys_vlm, user_vlm, is_en) = build_holistic_image_prompt(&prompt_only);
+                    let (step_title, step_desc) = if is_en {
+                        ("Analyzing image...", "Reading visible text and visual elements")
+                    } else {
+                        ("Menganalisis imej...", "Membaca teks dan elemen visual dalam imej")
+                    };
+                    trace_update_last(step_title, step_desc, "running");
 
                     let img_b64_res: Result<String, String> = std::fs::read(&current_image)
                         .map_err(|e| format!("Gagal membaca fail imej: {e}"))
@@ -3302,8 +3311,8 @@ pub async fn execute_plan(
                             let polished = polish_holistic_vlm_reply(&reply, is_en);
                             sections.push(polished.clone());
                             trace_update_last(
-                                "Holistic Visual Breakdown (qwen3-vl)",
-                                format!("Generated structured multimodal analysis ({} chars)", polished.chars().count()),
+                                if is_en { "Analyzing image..." } else { "Menganalisis imej..." },
+                                if is_en { "Image analysis complete" } else { "Analisis imej selesai" },
                                 "done",
                             );
                             bus_msg.payload = json!({
@@ -3330,8 +3339,8 @@ pub async fn execute_plan(
                             };
                             sections.push(err_msg);
                             trace_update_last(
-                                "Holistic Visual Breakdown (qwen3-vl)",
-                                format!("VLM error: {err}"),
+                                if is_en { "Analyzing image..." } else { "Menganalisis imej..." },
+                                if is_en { "Visual analysis could not be completed" } else { "Analisis visual tidak dapat dilengkapkan" },
                                 "done",
                             );
                             bus_msg.payload = json!({
@@ -3936,18 +3945,18 @@ pub async fn execute_plan(
                     .unwrap_or(current_text.trim());
                 let is_spreadsheet = looks_like_spreadsheet_text(raw_doc);
                 let executive_mode = is_executive_analysis_request(&prompt_only);
-                trace_push(
+                trace_update_last(
                     if executive_mode {
-                        "Executive Document Analysis"
+                        "Menganalisis dokumen..."
                     } else {
-                        "Grounded Document Analysis"
+                        "Menyemak dokumen..."
                     },
                     if is_spreadsheet {
-                        "Pre-computing multi-sheet workbook metadata, deduplication & grounded LLM report"
+                        "Membaca struktur dan jadual hamparan"
                     } else {
-                        "Sanitizing extracted document text & injecting into grounded LLM"
+                        "Membaca dan menganalisis kandungan dokumen"
                     },
-                    "tool",
+                    "running",
                 );
 
                 let clean_doc = sanitize_document_text(raw_doc);
@@ -4089,15 +4098,11 @@ pub async fn execute_plan(
                 sections.push(final_answer);
                 trace_update_last(
                     if executive_mode {
-                        "Executive Document Analysis"
+                        "Menganalisis dokumen..."
                     } else {
-                        "Grounded Document Analysis"
+                        "Menyemak dokumen..."
                     },
-                    format!(
-                        "Analyzed {} chars & {} detected date(s) strictly from attached document",
-                        clean_doc.chars().count(),
-                        extracted_dates.len()
-                    ),
+                    "Analisis dokumen selesai",
                     "done",
                 );
                 bus_msg.payload = json!({
@@ -4170,12 +4175,7 @@ pub async fn execute_plan(
     // Safety Gate: strip any accidental Arabic harakat marks from final output
     let final_body = crate::jawi::strip_arabic_harakat(&sections.join("\n\n---\n\n"));
 
-    // Record compact episodic memory for recall & "save as skill"
-    trace_push(
-        "Saving episodic memory",
-        "Persisting task trace for recall & Save-as-Skill",
-        "memory",
-    );
+    // Record compact episodic memory for recall & "save as skill" (silent background housekeeping)
     let summary = format!(
         "{} ({} langkah{})",
         plan.reasoning,
@@ -4213,26 +4213,31 @@ pub async fn run_orchestrator_turn(
     user_text: &str,
     image_path: Option<String>,
 ) -> String {
-    trace_push(
-        "Routing request",
-        "Analyzing intent and selecting specialist agents",
-        "route",
-    );
+    let has_img = image_path.as_deref().is_some_and(|p| !p.is_empty());
+    let (prompt_only, _) = split_prompt_and_attached_doc(user_text);
+    let is_en = prefers_english_for_image_prompt(&prompt_only);
+    if has_img {
+        trace_push(
+            if is_en { "Analyzing image..." } else { "Menganalisis imej..." },
+            if is_en { "Reading visible text and visual elements" } else { "Membaca teks dan elemen visual dalam imej" },
+            "route",
+        );
+    } else {
+        trace_push(
+            if is_en { "Analyzing request..." } else { "Menyemak permintaan..." },
+            if is_en { "Understanding prompt and context" } else { "Memahami soalan dan konteks" },
+            "route",
+        );
+    }
     if let Some(meta_reply) = try_handle_meta_command(service, user_text, image_path.as_deref()).await {
-        trace_update_last("Executed memory/skill command", "Handled directly in 0 LLM tokens", "done");
+        trace_update_last("Menyemak permintaan...", "Selesai", "done");
         return meta_reply;
     }
-    let has_img = image_path.as_deref().is_some_and(|p| !p.is_empty());
     let mut plan = plan_deterministic(user_text, has_img);
 
     // Layer 1A — Tool & Skill RAG + Hybrid BM25/Cosine RRF Rerank (nomic-embed-text, ~25ms)
     // Automatically routes open-ended/semantic queries to the top matching specialist or saved skill!
     if plan.steps.is_empty() && !user_text.trim().is_empty() {
-        trace_update_last(
-            "Routing via Tool & Memory RAG",
-            "Embedding query with nomic-embed-text + BM25 RRF reranker",
-            "running",
-        );
         let data_dir = service.cfg.project_root.join("data");
         let hits = crate::rag_router::retrieve_top_tools(&data_dir, user_text, has_img, 2).await;
         if let Some(top) = hits.first()
@@ -4250,15 +4255,6 @@ pub async fn run_orchestrator_turn(
                 plan.reasoning = format!("Tool RAG reranked `{}` (score {:.2})", top.agent, top.score);
             }
         }
-    }
-
-    if !plan.steps.is_empty() {
-        let chain: Vec<&str> = plan.steps.iter().map(|s| s.agent.as_str()).collect();
-        trace_update_last(
-            "Planned execution graph",
-            format!("{} · {}", plan.router_layer, chain.join(" → ")),
-            "done",
-        );
     }
 
     execute_plan(service, plan, user_text, image_path).await

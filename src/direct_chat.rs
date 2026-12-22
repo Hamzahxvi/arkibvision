@@ -1923,7 +1923,13 @@ async fn chat_completions_handler(
     let img_for_audit = image_path.clone();
     let _run_id = crate::orchestrator::trace_start(&model);
     let (content, rerouted_from) = run_direct_pipeline(&service, &model, &user_text, image_path).await;
-    crate::orchestrator::trace_finish("Answer ready");
+    let (prompt_only, _) = crate::orchestrator::split_prompt_and_attached_doc(&user_text);
+    let finish_label = if crate::orchestrator::prefers_english_for_image_prompt(&prompt_only) {
+        "Response ready"
+    } else {
+        "Jawapan sedia"
+    };
+    crate::orchestrator::trace_finish(finish_label);
 
     // Record immutable SHA-256 chain-of-custody entry on Jawi HTR / archival OCR completions
     let is_archival_ocr_run = matches!(model.as_str(), "arkib-jawi-htr" | "arkib-document-ocr")

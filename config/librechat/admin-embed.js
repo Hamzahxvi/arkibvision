@@ -10830,9 +10830,16 @@
       latestBackendTrace &&
       Array.isArray(latestBackendTrace.steps) &&
       latestBackendTrace.steps.length &&
-      (latestBackendTrace.active || !refStart || (latestBackendTrace.started_at_ms || 0) >= (refStart - 10000))
+      (latestBackendTrace.active || (refStart > 0 && (latestBackendTrace.started_at_ms || 0) >= (refStart - 2000)))
     ) {
       var mapped = mapBackendTraceSteps(latestBackendTrace, isDoneAll);
+      // Never show premature "Generated response" / "Jawapan sedia" / "Response ready" while still thinking
+      if (!isDoneAll && mapped && mapped.length) {
+        mapped = mapped.filter(function (st) {
+          var t = String(st.title || '').toLowerCase();
+          return t !== 'generated response' && t !== 'menjana jawapan' && t !== 'generating response';
+        });
+      }
       if (mapped && mapped.length) return mapped;
     }
 
@@ -10852,33 +10859,22 @@
       if (!toolLabel) toolLabel = 'Archival pipeline';
     }
 
-    // Step 1: Real model analysis / image inspection
+    // Step 1: Clean single-step analysis indicator
     var step1Done = isDoneAll || !!flowCard || hasText;
     steps.push({
       icon: isImg ? COT_ICON_IMG : COT_ICON_SCAN,
-      title: isImg ? (step1Done ? 'Inspected uploaded image' : 'Inspecting uploaded image') : (step1Done ? 'Analyzed request' : 'Analyzing request'),
-      desc: isImg ? 'Reading visual input with local model' : 'Understanding prompt and language context',
+      title: isImg ? 'Menganalisis imej...' : 'Menyemak permintaan...',
+      desc: isImg ? (step1Done ? 'Analisis imej selesai' : 'Membaca teks dan elemen visual dalam imej') : (step1Done ? 'Selesai' : 'Memahami soalan dan konteks'),
       done: step1Done
     });
 
-    // Step 2: ONLY shown when a real backend MCP tool actually runs
-    if (flowCard) {
-      var step2Done = isDoneAll || !toolRunning || hasText;
-      steps.push({
-        icon: COT_ICON_SPARK,
-        title: (step2Done ? 'Ran ' : 'Running ') + toolLabel,
-        desc: step2Done ? 'Backend tool finished (see Trace below)' : 'Executing local ArkibVision tool',
-        done: step2Done
-      });
-    }
-
-    // Step 3: ONLY shown when text actually starts streaming or finishes
-    if (hasText || isDoneAll) {
+    // Step 2: ONLY shown when text actually finishes streaming
+    if (isDoneAll) {
       steps.push({
         icon: COT_ICON_CHECK,
-        title: isDoneAll ? 'Generated response' : 'Writing response',
-        desc: isDoneAll ? 'Answer ready' : 'Streaming output',
-        done: isDoneAll
+        title: 'Menjana jawapan',
+        desc: 'Jawapan sedia',
+        done: true
       });
     }
     return steps;
@@ -11161,12 +11157,31 @@
     activeTurn.classList.add('affect-is-thinking');
     hideRedundantAgentChrome(activeTurn, true);
 
-    var wrap = activeTurn.querySelector('.affect-thinking-live');
+    // Deduplicate: ensure strictly ONE thinking block per active turn (never render both live + done accordions)
+    var allCots = activeTurn.querySelectorAll('[data-ai-cot="1"]');
+    var wrap = activeTurn.querySelector('.affect-thinking-live') || (allCots.length ? allCots[0] : null);
+    if (allCots.length > 1) {
+      for (var d = 0; d < allCots.length; d++) {
+        if (allCots[d] !== wrap) allCots[d].remove();
+      }
+    }
+    if (wrap && !wrap.classList.contains('affect-thinking-live')) {
+      wrap.removeAttribute('data-cot-done');
+      wrap.classList.remove('is-done', 'is-collapsed');
+      wrap.classList.add('affect-thinking-live');
+      var lblEl = wrap.querySelector('.affect-thinking-text');
+      if (lblEl) lblEl.textContent = 'Thinking...';
+      var bEl = wrap.querySelector('.affect-cot-body');
+      if (bEl) bEl.style.display = '';
+    }
     var flowCard = activeTurn.querySelector('[data-arkib-flow-card]');
     var topAnchor = flowCard || mdEl;
     if (!wrap) {
       var isImg = turnHasImageContext();
       var persistedStart = getOrSetConvoThinkStart();
+      if (latestBackendTrace && !latestBackendTrace.active && (latestBackendTrace.started_at_ms || 0) < (persistedStart - 2000)) {
+        latestBackendTrace = null;
+      }
       wrap = buildCotElement(isImg, persistedStart, '', activeTurn, null);
       if (topAnchor && topAnchor.parentNode) topAnchor.parentNode.insertBefore(wrap, topAnchor);
       else if (activeTurn.firstChild) activeTurn.insertBefore(wrap, activeTurn.firstChild);
