@@ -972,13 +972,23 @@
         if (!pVal) { setFieldError(pEl, 'Password is required.'); hasErr = true; }
         if (hasErr) { (uVal ? pEl : uEl).focus(); return; }
         try {
+          var lcUserId = '';
+          try {
+            var uResp = await fetch('/api/user', { credentials: 'include' });
+            if (uResp && uResp.ok) {
+              var uJson = await uResp.json();
+              lcUserId = String((uJson && (uJson._id || uJson.id || (uJson.user && (uJson.user._id || uJson.user.id)))) || '').trim();
+            }
+          } catch (_) {}
+          var loginBody = {
+            username: uVal,
+            password: pVal
+          };
+          if (lcUserId) loginBody.librechat_user_id = lcUserId;
           var r = await api('/admin/api/login', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              username: uVal,
-              password: pVal
-            })
+            body: JSON.stringify(loginBody)
           });
           if (!r.ok) {
             setFieldError(pEl, (r.data && r.data.reason) || 'Invalid username or password.');
@@ -11647,10 +11657,12 @@
         cWrap.appendChild(cRes);
         box.appendChild(cWrap);
       }
-      var isGuestFaceCard = isGuestConsentNotice || /AV-\d{4}-\d{4}|GST-FR-[A-Z0-9]+|Padanan Arkib Awam|Public Archive Match|Identiti:\s*Terhad|Identity:\s*Restricted|Status:\s*(Tidak dibenarkan|Not permitted|Padanan mungkin|Possible match|Tiada padanan|No match|Kualiti rendah|Low quality|Tidak tersedia|Not available)/i.test(txt);
+      var isGuestRestrictedCard = isGuestConsentNotice || /AV-\d{4}-\d{4}|GST-FR-[A-Z0-9]+|Identiti:\s*Terhad|Identity:\s*Restricted|Status:\s*(Tidak dibenarkan|Not permitted|Padanan mungkin|Possible match|Tiada padanan|No match|Kualiti rendah|Low quality|Tidak tersedia|Not available)/i.test(txt);
+      var isDisclosedPublicArchiveCard = !isGuestRestrictedCard && /Public Archive Profile|Profil Arkib Awam|Public Archive Match|Padanan Arkib Awam/i.test(txt);
+      var isStaffProfileCard = !isGuestRestrictedCard && !isDisclosedPublicArchiveCard && /Registered Face Match\s*[—-]|Padanan Wajah Berdaftar\s*[—-]|Staff Profile Record\s*[—-]|Rekod Profil Kakitangan\s*[—-]/i.test(txt);
       var isPureTranslate = /Glossary Locks|Indonesian leakage|kebocoran Indonesia|terjemahan rasmi/i.test(txt);
       var chatHasImage = !!document.querySelector('main img[src*="/images/"], main img[src*="/uploads/"], main img[src*="/media/"], main img[src*="/api/files/"], main img[src^="blob:"], main img[src^="data:image/"]');
-      if (isGuestFaceCard || isPureTranslate || !chatHasImage) return;
+      if (isGuestRestrictedCard || isPureTranslate || (!chatHasImage && !isDisclosedPublicArchiveCard && !isStaffProfileCard)) return;
       var isSceneSignEnhanced = /Isolated Signboard ROI|Scene Photo Preserved|Original Quality Preserved|Cropped Signboard ROI|papan tanda/i.test(txt) || !!box.querySelector('[data-a2ui-signboard-card="1"]');
       var isGeneralEnhanced = /Before\s*·\s*Original|After\s*·\s*Enhanced|Sebelum\s*·\s*Asal|Selepas\s*·\s*Dipertingkat|Pemulihan imej selesai|Conservation & Integrity/i.test(txt) || !!box.querySelector('[data-a2ui-ba-grid="1"]');
       var isForensicReply = /fraud_risk|Forensic Verdict|Verdict:\s*(LOW|MEDIUM|HIGH)|Error Level Analysis|\bELA\b|Copy-Move|Double JPEG|Skor Ketulenan|C2PA Manifest/i.test(txt);
@@ -11660,9 +11672,51 @@
       var isObjectScene = /\b(car|motorcycle|building|house|tree|flower|food|object|toy|kereta|motosikal|bangunan|objek)\b/i.test(txtNoUnknownTag);
       var isHuman = /\b(person|people|man|woman|boy|girl|child|human|face|faces|selfie|group photo|portrait|potret|individu|orang|lelaki|wanita|kanak-kanak|wajah|muka|Padanan Wajah Berdaftar)\b/i.test(txtNoUnknownTag) && !isAnimal && !hasOcrText;
       var hasHumanOrObj = isHuman || isAnimal || isObjectScene || (!hasOcrText && /\b(photo|foto|image|gambar|blurry|kabur)\b/i.test(txtNoUnknownTag));
-      if (!isForensicReply && (isSceneSignEnhanced || isGeneralEnhanced || hasOcrText || hasHumanOrObj)) {
+      if (!isForensicReply && (isDisclosedPublicArchiveCard || isStaffProfileCard || isSceneSignEnhanced || isGeneralEnhanced || hasOcrText || hasHumanOrObj)) {
         var qChoices = [];
-        if (isSceneSignEnhanced) {
+        var qIsEn = false;
+        var qDescOverride = '';
+        if (isDisclosedPublicArchiveCard) {
+          qIsEn = /Public Archive (Profile|Match)/i.test(txt);
+          var pubNameMatch = txt.match(/(?:Name|Nama):\s*([^\n]+)/i);
+          var pubName = (pubNameMatch && pubNameMatch[1] ? pubNameMatch[1].trim() : (qIsEn ? 'this public archive profile' : 'profil arkib awam ini'));
+          qDescOverride = qIsEn ? 'Choose a public archive follow-up action:' : 'Pilih tindakan susulan arkib awam:';
+          if (qIsEn) {
+            qChoices = [
+              { key: '1', label: 'Search Related Archive Records', sub: 'Find public archive items linked to this profile', prompt: 'Search related public archive records for ' + pubName + '.' },
+              { key: '2', label: 'Summarize Public Profile', sub: 'Generate a concise summary of the public details', prompt: 'Summarize the public archive profile for ' + pubName + '.' },
+              { key: '3', label: 'Prepare Archival Citation', sub: 'Format a ready-to-use citation for this public record', prompt: 'Prepare an archival citation for ' + pubName + '.' },
+              { key: '4', label: 'Request Curator Verification', sub: 'View steps to verify official records with archive staff', prompt: 'How can I request curator verification for ' + pubName + '?' }
+            ];
+          } else {
+            qChoices = [
+              { key: '1', label: 'Cari Rekod Arkib Berkaitan', sub: 'Cari bahan arkib awam yang berkaitan dengan profil ini', prompt: 'Cari rekod arkib awam berkaitan ' + pubName + '.' },
+              { key: '2', label: 'Ringkaskan Profil Awam', sub: 'Jana ringkasan padat berdasarkan maklumat awam', prompt: 'Ringkaskan profil arkib awam bagi ' + pubName + '.' },
+              { key: '3', label: 'Sediakan Petikan Arkib', sub: 'Formatkan petikan rujukan untuk rekod arkib awam ini', prompt: 'Sediakan petikan arkib bagi ' + pubName + '.' },
+              { key: '4', label: 'Mohon Pengesahan Kurator', sub: 'Dapatkan langkah pengesahan rasmi bersama kakitangan arkib', prompt: 'Bagaimanakah saya boleh memohon pengesahan kurator bagi ' + pubName + '?' }
+            ];
+          }
+        } else if (isStaffProfileCard) {
+          qIsEn = /Registered Face Match|Staff Profile Record/i.test(txt);
+          var staffNameMatch = txt.match(/(?:Registered Face Match|Padanan Wajah Berdaftar|Staff Profile Record|Rekod Profil Kakitangan)\s*[—-]\s*([^\n]+)/i);
+          var staffName = (staffNameMatch && staffNameMatch[1] ? staffNameMatch[1].trim() : (qIsEn ? 'this profile' : 'profil ini'));
+          qDescOverride = qIsEn ? 'Choose a staff profile action:' : 'Pilih tindakan susulan kakitangan:';
+          if (qIsEn) {
+            qChoices = [
+              { key: '1', label: 'Search Linked Documents & Locations', sub: 'Find archival documents and locations associated with this profile', prompt: 'Search linked archival documents and locations for ' + staffName + '.' },
+              { key: '2', label: 'Manage Profile & Reference Photos', sub: 'Open Admin Portal (People) to edit fields, visibility, or photos', action: 'open_admin_people', prompt: '' },
+              { key: '3', label: 'Match Against a New Photo', sub: 'Verify another uploaded photo against this profile record', prompt: 'I want to match a new photo against ' + staffName + '.' },
+              { key: '4', label: 'Generate Internal Profile Summary', sub: 'Draft a concise staff summary of this profile record', prompt: 'Generate an internal staff profile summary for ' + staffName + '.' }
+            ];
+          } else {
+            qChoices = [
+              { key: '1', label: 'Cari Dokumen & Lokasi Berkaitan', sub: 'Cari dokumen arkib dan lokasi yang berkait dengan profil ini', prompt: 'Cari dokumen arkib dan lokasi berkaitan ' + staffName + '.' },
+              { key: '2', label: 'Urus Profil & Foto Rujukan', sub: 'Buka Portal Admin (Individu) untuk sunting butiran, keterlihatan, atau foto', action: 'open_admin_people', prompt: '' },
+              { key: '3', label: 'Padankan Dengan Foto Baharu', sub: 'Muat naik foto lain untuk semakan terhadap rekod profil ini', prompt: 'Saya ingin memadankan foto baharu dengan profil ' + staffName + '.' },
+              { key: '4', label: 'Jana Ringkasan Profil Dalaman', sub: 'Sediakan ringkasan kakitangan bagi rekod profil ini', prompt: 'Jana ringkasan profil kakitangan bagi ' + staffName + '.' }
+            ];
+          }
+        } else if (isSceneSignEnhanced) {
           qChoices = [
             { key: '1', label: 'Baca Teks Papan Tanda (Jawi & Rumi DBP)', sub: 'Ekstrak dan sahkan tulisan Jawi serta Rumi DBP daripada papan tanda', prompt: 'Baca dan transkripsikan semua tulisan Jawi dan Rumi pada papan tanda dalam gambar ini mengikut ejaan DBP.' },
             { key: '2', label: 'Cam Individu / Objek dalam Gambar', sub: 'Kenal pasti individu atau objek daripada direktori arkib', prompt: 'Kenal pasti individu atau objek yang kelihatan dalam gambar ini.' },
@@ -11723,9 +11777,23 @@
         qBox.className = 'sh-q-root sh-q-inline';
         qBox.style.cssText = 'margin:10px 0 0 0;padding:12px 14px;box-shadow:none;';
         var sel = 0;
+        var qTitleTxt = qIsEn ? 'Next Steps' : 'Langkah Seterusnya';
+        var qDescTxt = qDescOverride || (qIsEn ? 'Choose a follow-up action for this image:' : 'Pilih tindakan susulan yang sesuai untuk gambar ini:');
+        var qSubmitTxt = qIsEn ? 'Run Action' : 'Jalankan Tindakan';
+        // Avoid double-rendering the backend's plain-text Next Steps list when the interactive card mounts
+        if (isDisclosedPublicArchiveCard || isStaffProfileCard) {
+          box.querySelectorAll('p, h3, h4').forEach(function (pEl) {
+            var pt = (pEl.textContent || '').trim();
+            if (/^(Next Steps|Langkah Seterusnya)$/i.test(pt)) {
+              pEl.style.display = 'none';
+              var nxt = pEl.nextElementSibling;
+              if (nxt && (nxt.tagName === 'OL' || nxt.tagName === 'UL')) nxt.style.display = 'none';
+            }
+          });
+        }
         qBox.innerHTML =
           '<div class="sh-q-header">' +
-          '<div><h4 class="sh-q-title">Langkah Seterusnya</h4><p class="sh-q-desc">Pilih tindakan susulan yang sesuai untuk gambar ini:</p></div>' +
+          '<div><h4 class="sh-q-title">' + qTitleTxt + '</h4><p class="sh-q-desc">' + qDescTxt + '</p></div>' +
           '</div>' +
           '<fieldset class="sh-q-choices">' +
           qChoices.map(function (o, i) {
@@ -11737,8 +11805,17 @@
           }).join('') +
           '</fieldset>' +
           '<div class="sh-q-footer">' +
-          '<button type="button" class="sh-q-btn-submit" data-iq-submit="1">Jalankan Tindakan</button>' +
+          '<button type="button" class="sh-q-btn-submit" data-iq-submit="1">' + qSubmitTxt + '</button>' +
           '</div>';
+        function runQChoice(choice) {
+          if (!choice) return;
+          if (choice.action === 'open_admin_people') {
+            state.tab = 'people';
+            openAdmin();
+            return;
+          }
+          if (choice.prompt) shDispatchPrompt(choice.prompt, false);
+        }
         qBox.querySelectorAll('[data-iq-idx]').forEach(function (b) {
           b.onclick = function () {
             sel = parseInt(b.getAttribute('data-iq-idx'), 10);
@@ -11750,11 +11827,11 @@
           };
           b.ondblclick = function () {
             sel = parseInt(b.getAttribute('data-iq-idx'), 10);
-            if (qChoices[sel]) shDispatchPrompt(qChoices[sel].prompt, false);
+            runQChoice(qChoices[sel]);
           };
         });
         qBox.querySelector('[data-iq-submit]').onclick = function () {
-          if (qChoices[sel]) shDispatchPrompt(qChoices[sel].prompt, false);
+          runQChoice(qChoices[sel]);
         };
         box.appendChild(qBox);
         void msgWrap;

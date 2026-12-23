@@ -80,6 +80,46 @@ fn valid_session_token(
 
 static SHARED_ADMIN_SESSIONS: std::sync::OnceLock<Arc<Mutex<HashMap<String, u64>>>> =
     std::sync::OnceLock::new();
+/// Per-user Admin Portal session map: `librechat_user_id -> (session_token, expires_at_secs)`.
+/// Strictly isolated per user (NO global boolean), expiring on TTL and cleared on logout.
+static SHARED_ADMIN_USER_SESSIONS: std::sync::OnceLock<Mutex<HashMap<String, (String, u64)>>> =
+    std::sync::OnceLock::new();
+
+fn admin_user_sessions_map() -> &'static Mutex<HashMap<String, (String, u64)>> {
+    SHARED_ADMIN_USER_SESSIONS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+pub fn bind_admin_user_session(librechat_user_id: &str, token: &str, expires_at: u64) {
+    let uid = librechat_user_id.trim();
+    if uid.is_empty() || uid.contains("{{") {
+        return;
+    }
+    let mut g = admin_user_sessions_map().lock().expect("admin_user_sessions lock");
+    let now = now_secs();
+    g.retain(|_, (_, exp)| *exp > now);
+    g.insert(uid.to_string(), (token.to_string(), expires_at));
+}
+
+pub fn revoke_admin_user_sessions_for_token(token: &str) {
+    let mut g = admin_user_sessions_map().lock().expect("admin_user_sessions lock");
+    g.retain(|_, (tok, _)| tok != token);
+}
+
+pub fn is_valid_admin_user_id(librechat_user_id: &str) -> bool {
+    let uid = librechat_user_id.trim();
+    if uid.is_empty() || uid.contains("{{") {
+        return false;
+    }
+    let now = now_secs();
+    let mut g = admin_user_sessions_map().lock().expect("admin_user_sessions lock");
+    if let Some((_, exp)) = g.get(uid) {
+        if *exp > now {
+            return true;
+        }
+        g.remove(uid);
+    }
+    false
+}
 
 /// Registers the process-wide Admin Portal session map so `direct_chat` can verify
 /// Admin Portal `HttpOnly` session cookies strictly server-side (fail-closed to Guest).
@@ -717,6 +757,8 @@ async fn guest_track_behavior_analytics(
 struct LoginPayload {
     username: Option<String>,
     password: Option<String>,
+    #[serde(default)]
+    librechat_user_id: Option<String>,
 }
 
 async fn admin_api_session(State(state): State<AdminState>, headers: HeaderMap) -> Json<Value> {
@@ -752,10 +794,14 @@ async fn admin_api_login(
     let mut tok_bytes = [0u8; 32];
     rand::rng().fill_bytes(&mut tok_bytes);
     let token = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(tok_bytes);
+    let exp = now + ADMIN_SESSION_TTL_SECS;
     {
         let mut guard = state.sessions.lock().expect("sessions lock");
-        guard.retain(|_, &mut exp| exp > now);
-        guard.insert(token.clone(), now + ADMIN_SESSION_TTL_SECS);
+        guard.retain(|_, &mut e| e > now);
+        guard.insert(token.clone(), exp);
+    }
+    if let Some(ref lc_uid) = payload.librechat_user_id {
+        bind_admin_user_session(lc_uid, &token, exp);
     }
     let cookie = format!(
         "{ADMIN_SESSION_COOKIE}={token}; Max-Age={ADMIN_SESSION_TTL_SECS}; HttpOnly; SameSite=Lax; Path=/"
@@ -778,6 +824,7 @@ async fn admin_api_login(
 async fn admin_api_logout(State(state): State<AdminState>, headers: HeaderMap) -> Response {
     if let Some(tok) = valid_session_token(&headers, &state.sessions) {
         state.sessions.lock().expect("sessions lock").remove(&tok);
+        revoke_admin_user_sessions_for_token(&tok);
     }
     let mut resp = (
         StatusCode::OK,

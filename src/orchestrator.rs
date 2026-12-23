@@ -44,6 +44,7 @@ pub struct GuestRequestContext {
     pub consent_version: String,
     pub session_id_hash: String,
     pub prior_guest_face_turn: bool,
+    pub disclosed_public_profile: Option<String>,
 }
 
 impl GuestRequestContext {
@@ -54,6 +55,7 @@ impl GuestRequestContext {
             consent_version: "staff".to_string(),
             session_id_hash: "staff".to_string(),
             prior_guest_face_turn: false,
+            disclosed_public_profile: None,
         }
     }
 
@@ -64,6 +66,24 @@ impl GuestRequestContext {
             consent_version: consent_version.into(),
             session_id_hash: session_id_hash.into(),
             prior_guest_face_turn,
+            disclosed_public_profile: None,
+        }
+    }
+
+    pub fn guest_with_public_profile(
+        consent_granted: bool,
+        consent_version: impl Into<String>,
+        session_id_hash: impl Into<String>,
+        prior_guest_face_turn: bool,
+        disclosed_public_profile: Option<String>,
+    ) -> Self {
+        Self {
+            role: AccessRole::Guest,
+            consent_granted,
+            consent_version: consent_version.into(),
+            session_id_hash: session_id_hash.into(),
+            prior_guest_face_turn,
+            disclosed_public_profile,
         }
     }
 
@@ -253,38 +273,326 @@ fn extract_profile_custom_kv(profile: &Value) -> (Vec<(String, String)>, Vec<(St
     (public_kv, private_kv)
 }
 
+/// Role-aware Next Steps appended to disclosed `public_archive` Guest cards (4 public-safe actions).
+pub fn format_guest_public_next_steps(name: &str, is_en: bool) -> String {
+    if is_en {
+        format!(
+            "\n\n### Next Steps\n\
+             1. **Search Related Archive Records** — Search public archive records mentioning {name}\n\
+             2. **Summarize Public Profile** — Concise biography and public-field summary for {name}\n\
+             3. **Prepare Archival Citation** — Copy-ready reference note using public fields only\n\
+             4. **Request Curator Verification** — Official archival verification guidance"
+        )
+    } else {
+        format!(
+            "\n\n### Langkah Seterusnya\n\
+             1. **Cari Rekod Arkib Berkaitan** — Cari rekod arkib awam yang menyebut {name}\n\
+             2. **Ringkaskan Profil Awam** — Ringkasan biografi dan maklumat awam bagi {name}\n\
+             3. **Sediakan Petikan Arkib** — Nota rujukan sedia salin berasaskan maklumat awam sahaja\n\
+             4. **Minta Pengesahan Kurator** — Panduan pengesahan rasmi bersama kurator/kakitangan"
+        )
+    }
+}
+
+/// Role-aware Next Steps appended to authorized `Staff` profile cards (4 staff actions).
+pub fn format_staff_profile_next_steps(name: &str, is_en: bool) -> String {
+    if is_en {
+        format!(
+            "\n\n### Next Steps\n\
+             1. **Search Linked Documents & Locations** — Find archival documents and locations linked to {name}\n\
+             2. **Manage Profile & Reference Photos** — Edit profile fields or photos in Admin Portal → People\n\
+             3. **Match Against a New Photo** — Upload another photo to verify against {name}\n\
+             4. **Generate Internal Profile Summary** — Compile a complete staff briefing for {name}"
+        )
+    } else {
+        format!(
+            "\n\n### Langkah Seterusnya\n\
+             1. **Cari Dokumen & Lokasi Berkaitan** — Cari dokumen arkib dan lokasi berkaitan {name}\n\
+             2. **Urus Profil & Foto Rujukan** — Sunting profil atau foto di Portal Admin → People\n\
+             3. **Padankan Dengan Foto Baharu** — Muat naik foto lain untuk semakan bersama {name}\n\
+             4. **Jana Ringkasan Profil Kakitangan** — Sediakan ringkasan penuh kakitangan bagi {name}"
+        )
+    }
+}
+
+/// Extracts a person name query from text-only identity lookup prompts (`who is <name>`, `siapa <name>`, etc.).
+pub fn extract_person_lookup_query(prompt: &str) -> Option<String> {
+    let trimmed = prompt.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let low = trimmed.to_ascii_lowercase();
+    let prefixes = [
+        "who is ",
+        "who's ",
+        "tell me about ",
+        "details of ",
+        "profile of ",
+        "search records for ",
+        "identify ",
+        "siapa itu ",
+        "siapa ",
+        "maklumat ",
+        "profil ",
+        "kenal pasti ",
+        "cari rekod ",
+    ];
+    for pref in prefixes {
+        if let Some(idx) = low.find(pref) {
+            let after = trimmed[idx + pref.len()..]
+                .trim()
+                .trim_end_matches(|c: char| matches!(c, '?' | '.' | '!' | ',' | ';'))
+                .trim();
+            let after_low = after.to_ascii_lowercase();
+            // Reject generic pronoun/photo references ("this", "him", "ini", "lelaki ini")
+            if after.is_empty()
+                || matches!(
+                    after_low.as_str(),
+                    "this" | "this person" | "him" | "her" | "he" | "she" | "ini" | "dia" | "lelaki ini" | "wanita ini" | "individu ini" | "wajah ini"
+                )
+                || after_low.starts_with("this ")
+                || after_low.starts_with("wajah ")
+                || after_low.contains("gambar ini")
+                || after_low.contains("imej ini")
+            {
+                return None;
+            }
+            return Some(after.to_string());
+        }
+    }
+    None
+}
+
+/// Case-insensitive exact or substring lookup of an enrolled profile by name.
+pub fn find_enrolled_profile_by_name(
+    service: &ArkibService,
+    query: &str,
+) -> Option<(String, Value)> {
+    let q_low = query.trim().to_ascii_lowercase();
+    if q_low.len() < 2 {
+        return None;
+    }
+    let mut candidates: Vec<String> = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(&service.cfg.profile_dir) {
+        for entry in entries.flatten() {
+            let meta_path = entry.path().join("metadata.json");
+            if let Ok(raw) = std::fs::read_to_string(&meta_path)
+                && let Ok(v) = serde_json::from_str::<Value>(&raw)
+                && let Some(id) = v.get("identity").and_then(Value::as_str)
+            {
+                let clean = id.trim();
+                if !clean.is_empty() {
+                    candidates.push(clean.to_string());
+                }
+            }
+        }
+    }
+    // 1. Exact case-insensitive match first
+    if let Some(exact) = candidates.iter().find(|c| c.to_ascii_lowercase() == q_low) {
+        return Some((exact.clone(), service.admin_profile_record(exact)));
+    }
+    // 2. Substring match (either query contained in identity or identity contained in query)
+    let mut sub_matches: Vec<&String> = candidates
+        .iter()
+        .filter(|c| {
+            let cl = c.to_ascii_lowercase();
+            cl.contains(&q_low) || (cl.len() >= 4 && q_low.contains(&cl))
+        })
+        .collect();
+    sub_matches.sort_by_key(|c| c.len());
+    if let Some(best) = sub_matches.first() {
+        return Some(((*best).clone(), service.admin_profile_record(best)));
+    }
+    None
+}
+
+/// Returns true when a Guest follow-up asks for restricted attributes (Private Data, street Address,
+/// or VLM visual appearance description of an uploaded photo).
+pub fn is_guest_restricted_attribute_query(prompt: &str) -> bool {
+    let low = prompt.trim().to_ascii_lowercase();
+    low.contains("private data")
+        || low.contains("maklumat peribadi")
+        || low.contains("nric")
+        || low.contains("no kp")
+        || low.contains("no. kp")
+        || low.contains("mykad")
+        || low.contains("phone")
+        || low.contains("telefon")
+        || low.contains("email")
+        || low.contains("emel")
+        || low.contains("address")
+        || low.contains("alamat")
+        || low.contains("what does he look like")
+        || low.contains("what does she look like")
+        || low.contains("looks like")
+        || low.contains("look like")
+        || low.contains("in the photo")
+        || low.contains("dalam foto")
+        || low.contains("dalam gambar")
+        || low.contains("describe him")
+        || low.contains("describe her")
+        || low.contains("wearing")
+        || low.contains("pakaian")
+        || low.contains("appearance")
+        || low.contains("rupa")
+        || low.contains("terangkan dia")
+}
+
+/// Handles public-safe follow-up actions for a previously disclosed `public_archive` profile
+/// (summarize public profile, prepare archival citation, search related public records, curator verification).
+pub fn handle_guest_public_archive_followup(
+    service: &ArkibService,
+    name: &str,
+    prompt: &str,
+    is_en: bool,
+) -> Option<String> {
+    if is_guest_restricted_attribute_query(prompt) {
+        return None;
+    }
+    let profile = service.admin_profile_record(name);
+    let vis = crate::metadata::normalize_guest_visibility(
+        profile.get("guest_visibility").and_then(Value::as_str),
+    );
+    if vis != "public_archive" {
+        return None;
+    }
+    let low = prompt.to_ascii_lowercase();
+    let notes_opt = clean_profile_val(profile.get("notes").and_then(Value::as_str))
+        .or_else(|| clean_profile_val(profile.get("description").and_then(Value::as_str)));
+    let (pub_kv, _) = extract_profile_custom_kv(&profile);
+
+    if low.contains("citation") || low.contains("petikan") {
+        let mut facts = Vec::new();
+        if let Some(n) = notes_opt {
+            facts.push(n.to_string());
+        }
+        for (k, v) in &pub_kv {
+            facts.push(format!("{k}: {v}"));
+        }
+        let detail = if facts.is_empty() {
+            if is_en { "Public archive record".to_string() } else { "Rekod arkib awam".to_string() }
+        } else {
+            facts.join("; ")
+        };
+        let date_str = chrono::Utc::now().format("%Y-%m-%d");
+        return Some(if is_en {
+            format!(
+                "### Archival Citation — {name}\n\n\
+                 ArkibVision Public Archive Record: **{name}** ({detail}). Accessed {date_str}.\n\n\
+                 *If this citation follows an AI-assisted photo match, please confirm the identification with a curator/staff member before formal publication.*"
+            )
+        } else {
+            format!(
+                "### Petikan Arkib — {name}\n\n\
+                 Rekod Arkib Awam ArkibVision: **{name}** ({detail}). Diakses pada {date_str}.\n\n\
+                 *Sekiranya petikan ini susulan padanan foto berbantukan AI, sila sahkan identiti bersama kurator/kakitangan sebelum penerbitan rasmi.*"
+            )
+        });
+    }
+
+    if low.contains("curator") || low.contains("kurator") || low.contains("pengesahan") || low.contains("verification") {
+        return Some(if is_en {
+            format!(
+                "### Curator Verification — {name}\n\n\
+                 For official archival verification or access to restricted records for **{name}**, please contact an ArkibVision curator or authorized staff member at the reference desk."
+            )
+        } else {
+            format!(
+                "### Pengesahan Kurator — {name}\n\n\
+                 Untuk pengesahan arkib rasmi atau akses kepada rekod terhad bagi **{name}**, sila hubungi kurator atau kakitangan bertauliah ArkibVision di kaunter rujukan."
+            )
+        });
+    }
+
+    if low.contains("search") || low.contains("cari") || low.contains("rekod") || low.contains("record") {
+        let mut out = if is_en {
+            format!("### Related Public Archive Records — {name}\n\n")
+        } else {
+            format!("### Rekod Arkib Awam Berkaitan — {name}\n\n")
+        };
+        if let Some(n) = notes_opt {
+            out.push_str(&format!("- **{}:** {n}\n", if is_en { "Profile Summary" } else { "Ringkasan Profil" }));
+        }
+        for (k, v) in &pub_kv {
+            out.push_str(&format!("- **{k}:** {v}\n"));
+        }
+        if notes_opt.is_none() && pub_kv.is_empty() {
+            out.push_str(if is_en {
+                "No additional public archive records are currently linked to this profile.\n"
+            } else {
+                "Tiada rekod arkib awam tambahan yang dipautkan kepada profil ini buat masa ini.\n"
+            });
+        }
+        return Some(out.trim_end().to_string());
+    }
+
+    if low.contains("summarize") || low.contains("summary") || low.contains("ringkas") || low.contains("public") || low.contains("awam") || low.contains("notes") || low.contains("nota") || low.contains("bio") {
+        let mut out = if is_en {
+            format!("### Public Profile Summary — {name}\n\n")
+        } else {
+            format!("### Ringkasan Profil Awam — {name}\n\n")
+        };
+        if let Some(n) = notes_opt {
+            out.push_str(&format!("{n}\n\n"));
+        }
+        if !pub_kv.is_empty() {
+            for (k, v) in &pub_kv {
+                out.push_str(&format!("- **{k}:** {v}\n"));
+            }
+        } else if notes_opt.is_none() {
+            out.push_str(if is_en {
+                "Only the public archive name is recorded for this profile."
+            } else {
+                "Hanya nama arkib awam direkodkan bagi profil ini."
+            });
+        }
+        return Some(out.trim_end().to_string());
+    }
+
+    None
+}
+
 /// Neat chatbox card for authorized `Staff` mode (both `restricted` and `public_archive` profiles).
-/// Omits empty fields, literal `"Unknown"`, empty sections, and `>` blockquote wrappers.
+/// Omits `%`/bbox when `confidence` is `None` (text-only lookup), omits empty fields, literal `"Unknown"`,
+/// empty sections, and `>` blockquote wrappers, and appends 4 Staff Next Steps.
 pub fn format_staff_face_match_card(
     name: &str,
-    confidence: f64,
+    confidence: Option<f64>,
     box_xywh: Option<&[i64]>,
     profile: &Value,
     is_en: bool,
 ) -> String {
-    let mut out = if is_en {
-        format!("### Registered Face Match — {name}\n\n")
+    let mut out = if confidence.is_some() {
+        if is_en {
+            format!("### Registered Face Match — {name}\n\n")
+        } else {
+            format!("### Padanan Wajah Berdaftar — {name}\n\n")
+        }
+    } else if is_en {
+        format!("### Staff Profile Record — {name}\n\n")
     } else {
-        format!("### Padanan Wajah Berdaftar — {name}\n\n")
+        format!("### Rekod Profil Kakitangan — {name}\n\n")
     };
 
-    let pct = confidence * 100.0;
-    let box_part = box_xywh
-        .filter(|b| b.len() >= 4)
-        .map(|b| {
-            let coords = b.iter().take(4).map(|x| x.to_string()).collect::<Vec<_>>().join(", ");
-            if is_en {
-                format!(" · **Box:** `[{coords}]`")
-            } else {
-                format!(" · **Kotak:** `[{coords}]`")
-            }
-        })
-        .unwrap_or_default();
+    if let Some(conf) = confidence {
+        let pct = conf * 100.0;
+        let box_part = box_xywh
+            .filter(|b| b.len() >= 4)
+            .map(|b| {
+                let coords = b.iter().take(4).map(|x| x.to_string()).collect::<Vec<_>>().join(", ");
+                if is_en {
+                    format!(" · **Box:** `[{coords}]`")
+                } else {
+                    format!(" · **Kotak:** `[{coords}]`")
+                }
+            })
+            .unwrap_or_default();
 
-    if is_en {
-        out.push_str(&format!("**Match Confidence:** {pct:.1}%{box_part}\n"));
-    } else {
-        out.push_str(&format!("**Keyakinan Padanan:** {pct:.1}%{box_part}\n"));
+        if is_en {
+            out.push_str(&format!("**Match Confidence:** {pct:.1}%{box_part}\n"));
+        } else {
+            out.push_str(&format!("**Keyakinan Padanan:** {pct:.1}%{box_part}\n"));
+        }
     }
 
     if let Some(folder) = clean_profile_val(profile.get("group").and_then(Value::as_str)) {
@@ -344,24 +652,44 @@ pub fn format_staff_face_match_card(
             out.push_str(&format!("- **{k}:** {v}\n"));
         }
     }
+    out.push_str(&format_staff_profile_next_steps(name, is_en));
     out.trim_end().to_string()
 }
 
-/// Neat chatbox card for consented `Guest` mode matching a `public_archive` profile above `0.92`.
-/// Strictly excludes Private Data, Address / Affiliation, Group Folder, vector/photo counts, raw `%`,
-/// bounding boxes, `AV-` audit codes, and VLM descriptions.
-pub fn format_guest_public_archive_card(name: &str, profile: &Value, is_en: bool) -> String {
-    let mut out = if is_en {
+/// Neat chatbox card for `Guest` mode disclosing a `public_archive` profile (text-only lookup OR
+/// consented AI photo match above `0.92`). Strictly excludes Private Data, Address / Affiliation,
+/// Group Folder, vector/photo counts, raw `%`, bounding boxes, `AV-` audit codes, and VLM descriptions.
+pub fn format_guest_public_archive_card(
+    name: &str,
+    profile: &Value,
+    is_ai_photo_match: bool,
+    is_en: bool,
+) -> String {
+    let mut out = if is_ai_photo_match {
+        if is_en {
+            format!(
+                "### Public Archive Match\n\n\
+                 **Name:** {name}\n\
+                 **Status:** Public Archive Match *(AI-assisted)*\n"
+            )
+        } else {
+            format!(
+                "### Padanan Arkib Awam\n\n\
+                 **Nama:** {name}\n\
+                 **Status:** Padanan Arkib Awam *(berbantukan AI)*\n"
+            )
+        }
+    } else if is_en {
         format!(
-            "### Public Archive Match\n\n\
+            "### Public Archive Profile\n\n\
              **Name:** {name}\n\
-             **Status:** Public Archive Match *(AI-assisted)*\n"
+             **Status:** Public Archive\n"
         )
     } else {
         format!(
-            "### Padanan Arkib Awam\n\n\
+            "### Profil Arkib Awam\n\n\
              **Nama:** {name}\n\
-             **Status:** Padanan Arkib Awam *(berbantukan AI)*\n"
+             **Status:** Arkib Awam\n"
         )
     };
 
@@ -383,11 +711,14 @@ pub fn format_guest_public_archive_card(name: &str, profile: &Value, is_en: bool
         }
     }
 
-    if is_en {
-        out.push_str("\n*AI-assisted match against public archival records — verify with a curator/staff member for official reference.*");
-    } else {
-        out.push_str("\n*Padanan berbantukan AI berdasarkan rekod arkib awam — sila sahkan dengan kurator/kakitangan untuk rujukan rasmi.*");
+    if is_ai_photo_match {
+        if is_en {
+            out.push_str("\n*AI-assisted match against public archival records — verify with a curator/staff member for official reference.*");
+        } else {
+            out.push_str("\n*Padanan berbantukan AI berdasarkan rekod arkib awam — sila sahkan dengan kurator/kakitangan untuk rujukan rasmi.*");
+        }
     }
+    out.push_str(&format_guest_public_next_steps(name, is_en));
     out
 }
 
@@ -659,6 +990,100 @@ pub async fn evaluate_guest_face_turn(
     let base_dir = service.cfg.project_root.join("data");
     let sticky = ctx.prior_guest_face_turn || is_guest_session_face_sticky(&ctx.session_id_hash);
 
+    let img_p = image_path.unwrap_or("").trim();
+
+    // 0a. Sticky follow-up carve-out for previously disclosed `public_archive` profiles
+    if img_p.is_empty()
+        && let Some(ref pub_name) = ctx.disclosed_public_profile
+    {
+        if is_guest_restricted_attribute_query(prompt_only) {
+            let reference = next_guest_face_reference();
+            trace_update_last(
+                if is_en { "Checking guest session policy" } else { "Menyemak dasar sesi tetamu" },
+                if is_en { "Restricted fields cannot be disclosed in guest mode" } else { "Medan terhad tidak boleh didedahkan dalam mod tetamu" },
+                "done",
+            );
+            append_guest_face_audit(
+                &base_dir,
+                &GuestFaceAuditRecord {
+                    reference: reference.clone(),
+                    guest_session_id: ctx.session_id_hash.clone(),
+                    role: "guest".to_string(),
+                    status: GuestFaceStatus::NotPermitted.as_en_label().to_string(),
+                    confidence_band: ConfidenceBand::None.as_str().to_string(),
+                    timestamp: chrono::Utc::now().to_rfc3339(),
+                    policy_decision: "denied_identity_query".to_string(),
+                    consent_granted: ctx.consent_granted,
+                    consent_version: ctx.consent_version.clone(),
+                },
+            );
+            return Some(format_guest_face_card(GuestFaceStatus::NotPermitted, &reference, is_en));
+        }
+        if let Some(followup_reply) = handle_guest_public_archive_followup(service, pub_name, prompt_only, is_en) {
+            trace_update_last(
+                if is_en { "Public archive follow-up complete" } else { "Tindakan susulan arkib awam selesai" },
+                if is_en { "Answered using public archive fields only" } else { "Dijawab menggunakan medan arkib awam sahaja" },
+                "done",
+            );
+            return Some(followup_reply);
+        }
+    }
+
+    // 0b. Text-only `"who is <name>"` / `"siapa <name>"` lookup (no image attached, NO face-consent gate required!)
+    if img_p.is_empty()
+        && let Some(query_name) = extract_person_lookup_query(prompt_only)
+    {
+        let reference = next_guest_face_reference();
+        if let Some((matched_name, profile)) = find_enrolled_profile_by_name(service, &query_name) {
+            let vis = crate::metadata::normalize_guest_visibility(
+                profile.get("guest_visibility").and_then(Value::as_str),
+            );
+            if vis == "public_archive" {
+                trace_update_last(
+                    if is_en { "Public archive profile found · status only" } else { "Profil arkib awam ditemui · status sahaja" },
+                    if is_en { "Public archive record retrieved" } else { "Rekod arkib awam diperoleh" },
+                    "done",
+                );
+                append_guest_face_audit(
+                    &base_dir,
+                    &GuestFaceAuditRecord {
+                        reference: reference.clone(),
+                        guest_session_id: ctx.session_id_hash.clone(),
+                        role: "guest".to_string(),
+                        status: "PUBLIC ARCHIVE PROFILE".to_string(),
+                        confidence_band: ConfidenceBand::None.as_str().to_string(),
+                        timestamp: chrono::Utc::now().to_rfc3339(),
+                        policy_decision: "public_archive_disclosed".to_string(),
+                        consent_granted: ctx.consent_granted,
+                        consent_version: ctx.consent_version.clone(),
+                    },
+                );
+                return Some(format_guest_public_archive_card(&matched_name, &profile, false, is_en));
+            }
+        }
+        // Restricted OR not found -> identical fail-closed denial card (no private-directory oracle!)
+        trace_update_last(
+            if is_en { "Checking guest session policy" } else { "Menyemak dasar sesi tetamu" },
+            if is_en { "No public archive record available for disclosure" } else { "Tiada rekod arkib awam tersedia untuk pendedahan" },
+            "done",
+        );
+        append_guest_face_audit(
+            &base_dir,
+            &GuestFaceAuditRecord {
+                reference: reference.clone(),
+                guest_session_id: ctx.session_id_hash.clone(),
+                role: "guest".to_string(),
+                status: GuestFaceStatus::NotPermitted.as_en_label().to_string(),
+                confidence_band: ConfidenceBand::None.as_str().to_string(),
+                timestamp: chrono::Utc::now().to_rfc3339(),
+                policy_decision: "denied_identity_query".to_string(),
+                consent_granted: ctx.consent_granted,
+                consent_version: ctx.consent_version.clone(),
+            },
+        );
+        return Some(format_guest_face_card(GuestFaceStatus::NotPermitted, &reference, is_en));
+    }
+
     // 1. Explicit denial on identity/description prompts (or follow-ups in a sticky guest face session)
     let prohibited_prompt = if sticky {
         is_guest_sticky_followup_prohibited(prompt_only)
@@ -690,7 +1115,6 @@ pub async fn evaluate_guest_face_turn(
         return Some(format_guest_face_card(GuestFaceStatus::NotPermitted, &reference, is_en));
     }
 
-    let img_p = image_path.unwrap_or("").trim();
     if img_p.is_empty() && !force_face_flow {
         return None;
     }
@@ -913,7 +1337,7 @@ pub async fn evaluate_guest_face_turn(
                     consent_version: ctx.consent_version.clone(),
                 },
             );
-            return Some(format_guest_public_archive_card(matched_name, &profile, is_en));
+            return Some(format_guest_public_archive_card(matched_name, &profile, true, is_en));
         }
     }
 
@@ -2074,21 +2498,35 @@ pub fn prefers_english_for_image_prompt(prompt_only: &str) -> bool {
         || low.contains("analisis")
         || low.contains("bahasa melayu")
         || low.contains("tulisan")
+        || low.contains("siapa")
+        || low.contains("kenal pasti")
+        || low.contains("maklumat")
+        || low.contains("cari rekod")
         || low.contains("ini");
     if has_malay {
         return false;
     }
-    low.contains("describe")
+    low.contains("who is")
+        || low.contains("who's")
+        || low.contains("describe")
         || low.contains("what is")
         || low.contains("what does")
         || low.contains("explain")
         || low.contains("analyze")
         || low.contains("analyse")
         || low.contains("tell me")
+        || low.contains("identify")
+        || low.contains("details of")
+        || low.contains("search records")
+        || low.contains("prepare archival")
+        || low.contains("citation")
+        || low.contains("curator")
         || low.contains("this image")
         || low.contains("this photo")
         || low.contains("this picture")
         || low.contains("summarize")
+        || low.contains("summary")
+        || low.contains("profile")
         || low.contains("english")
 }
 
@@ -5253,6 +5691,27 @@ pub async fn execute_plan(
                         trace_update_last(mt, md_tr, "done");
                     }
                     r
+                } else if extract_person_lookup_query(&prompt_only).is_some() {
+                    trace_update_last(
+                        if is_en { "Searching registered directory..." } else { "Mencari direktori berdaftar..." },
+                        if is_en {
+                            "Looking up enrolled profile in archive directory"
+                        } else {
+                            "Mencari profil berdaftar dalam direktori arkib"
+                        },
+                        "running",
+                    );
+                    let dur = format_elapsed_secs(t_face.elapsed());
+                    trace_update_last(
+                        if is_en { "Directory search complete" } else { "Carian direktori selesai" },
+                        if is_en {
+                            format!("Archive directory lookup complete {dur}")
+                        } else {
+                            format!("Semakan direktori arkib selesai {dur}")
+                        },
+                        "done",
+                    );
+                    json!({ "ok": true, "fast_profile_lookup": true })
                 } else {
                     trace_update_last(
                         if is_en { "Searching registered directory..." } else { "Mencari direktori berdaftar..." },
@@ -5305,7 +5764,7 @@ pub async fn execute_plan(
                                 let prof = service.admin_profile_record(name);
                                 known_cards.push(format_staff_face_match_card(
                                     name,
-                                    sc,
+                                    Some(sc),
                                     box_nums.as_deref(),
                                     &prof,
                                     is_en,
@@ -5341,6 +5800,20 @@ pub async fn execute_plan(
                         card.push_str(link.trim());
                     }
                     sections.push(card);
+                } else if let Some(query_name) = extract_person_lookup_query(&prompt_only) {
+                    if let Some((matched_name, prof)) = find_enrolled_profile_by_name(service, &query_name) {
+                        sections.push(format_staff_face_match_card(
+                            &matched_name,
+                            None,
+                            None,
+                            &prof,
+                            is_en,
+                        ));
+                    } else if is_en {
+                        sections.push(format!("No enrolled profile found matching **{query_name}**."));
+                    } else {
+                        sections.push(format!("Tiada profil berdaftar ditemui untuk **{query_name}**."));
+                    }
                 } else if let Some(md) = res.get("formatted_markdown").and_then(Value::as_str) {
                     sections.push(md.to_string());
                 } else {
@@ -6875,13 +7348,17 @@ pub async fn run_orchestrator_turn_with_context(
     }
 
     // Fail-closed Guest Mode governance gate:
-    // - Denies prohibited identity/description queries & sticky follow-ups immediately.
+    // - Allows text-only `public_archive` lookups & sticky public follow-ups cleanly.
+    // - Denies prohibited identity/description queries & restricted follow-ups immediately.
     // - Enforces server-side consent before YuNet / patch32_v1.onnx / qwen3-vl:4b.
     // - Short-circuits before VLM whenever ANY human face is detected in Guest Mode.
     // - Allows non-face restoration, Jawi HTR, OCR, translation, and PDF uploads to pass through.
     if ctx.role == AccessRole::Guest {
         let sticky = ctx.prior_guest_face_turn || is_guest_session_face_sticky(&ctx.session_id_hash);
-        if guest_turn_requires_face_gate(user_text, has_img, sticky)
+        let should_gate = guest_turn_requires_face_gate(user_text, has_img, sticky)
+            || ctx.disclosed_public_profile.is_some()
+            || extract_person_lookup_query(&prompt_only).is_some();
+        if should_gate
             && let Some(guest_reply) = evaluate_guest_face_turn(
                 service,
                 &prompt_only,
@@ -7759,7 +8236,7 @@ mod tests {
                 "no_kp": { "value": "800101-14-9999", "visibility": "private" }
             }
         });
-        let staff_bm = format_staff_face_match_card("Lando Zawawi", 0.965, Some(&[71, 78, 222, 324]), &sample_profile, false);
+        let staff_bm = format_staff_face_match_card("Lando Zawawi", Some(0.965), Some(&[71, 78, 222, 324]), &sample_profile, false);
         assert!(staff_bm.contains("### Padanan Wajah Berdaftar — Lando Zawawi"));
         assert!(staff_bm.contains("96.5%") && staff_bm.contains("`[71, 78, 222, 324]`"));
         assert!(staff_bm.contains("**Folder Kumpulan:** Tokoh Awam"));
@@ -7767,12 +8244,14 @@ mod tests {
         assert!(staff_bm.contains("**Alamat / Afiliasi:** No. 12 Jalan Rahsia, Kuala Lumpur"));
         assert!(staff_bm.contains("**Maklumat Awam**") && staff_bm.contains("Brotherhood Malaysia"));
         assert!(staff_bm.contains("**Maklumat Peribadi (Admin Sahaja)**") && staff_bm.contains("800101-14-9999"));
+        assert!(staff_bm.contains("### Langkah Seterusnya") && staff_bm.contains("Urus Profil & Foto Rujukan"));
 
-        let pub_guest_bm = format_guest_public_archive_card("Lando Zawawi", &sample_profile, false);
+        let pub_guest_bm = format_guest_public_archive_card("Lando Zawawi", &sample_profile, true, false);
         assert!(pub_guest_bm.contains("### Padanan Arkib Awam"));
         assert!(pub_guest_bm.contains("**Nama:** Lando Zawawi"));
         assert!(pub_guest_bm.contains("Brotherhood Malaysia"));
         assert!(pub_guest_bm.contains("sila sahkan dengan kurator/kakitangan"));
+        assert!(pub_guest_bm.contains("### Langkah Seterusnya") && pub_guest_bm.contains("Cari Rekod Arkib Berkaitan"));
         assert!(!pub_guest_bm.contains("800101-14-9999"), "Private Data leaked to Guest: {pub_guest_bm}");
         assert!(!pub_guest_bm.contains("Jalan Rahsia"), "Address leaked to Guest: {pub_guest_bm}");
         assert!(!pub_guest_bm.contains("Tokoh Awam"), "Group Folder leaked to Guest: {pub_guest_bm}");
@@ -7849,7 +8328,7 @@ mod tests {
             format!("{}=tok_valid_123", crate::config::ADMIN_SESSION_COOKIE).parse().unwrap(),
         );
         assert_eq!(
-            crate::direct_chat::resolve_access_role_with_sessions(&valid_cookie_h, None, None, None, Some(&sessions)),
+            crate::direct_chat::resolve_access_role_with_sessions(&valid_cookie_h, None, None, None, Some(&sessions), None),
             AccessRole::Staff,
             "Valid Admin Portal HttpOnly session cookie must resolve AccessRole::Staff"
         );
@@ -7860,7 +8339,7 @@ mod tests {
             format!("{}=tok_expired_456", crate::config::ADMIN_SESSION_COOKIE).parse().unwrap(),
         );
         assert_eq!(
-            crate::direct_chat::resolve_access_role_with_sessions(&expired_cookie_h, None, None, None, Some(&sessions)),
+            crate::direct_chat::resolve_access_role_with_sessions(&expired_cookie_h, None, None, None, Some(&sessions), None),
             AccessRole::Guest,
             "Expired Admin Portal session cookie must fail closed to Guest"
         );
@@ -7868,7 +8347,7 @@ mod tests {
         // Simulate logout (token removed from session store) -> fails closed to Guest
         sessions.lock().unwrap().remove("tok_valid_123");
         assert_eq!(
-            crate::direct_chat::resolve_access_role_with_sessions(&valid_cookie_h, None, None, None, Some(&sessions)),
+            crate::direct_chat::resolve_access_role_with_sessions(&valid_cookie_h, None, None, None, Some(&sessions), None),
             AccessRole::Guest,
             "Logged-out Admin Portal session cookie must fail closed to Guest"
         );
@@ -7880,5 +8359,119 @@ mod tests {
         assert!(!guest_turn_requires_face_gate("Summarize this PDF\nAttached document(s):\nFilename: report.pdf\nContent...", false, false));
         assert!(guest_turn_requires_face_gate("", true, false), "Promptless photo upload must pass through Guest face gate");
         assert!(guest_turn_requires_face_gate("who is this?", false, false), "Explicit identity prompt must hit Guest face gate");
+    }
+
+    #[test]
+    fn test_public_archive_lookup_per_user_session_and_role_aware_next_steps() {
+        use axum::http::HeaderMap;
+
+        // 1. Per-user Admin session isolation (user_a -> Staff, concurrent user_b -> Guest, logout reverts user_a -> Guest)
+        let exp = unix_now() + 3600;
+        let uid_a = format!("lc_user_a_{}", unix_now_ms());
+        let uid_b = format!("lc_user_b_{}", unix_now_ms());
+        let tok_a = format!("tok_user_a_{}", unix_now_ms());
+        crate::admin::bind_admin_user_session(&uid_a, &tok_a, exp);
+
+        let mut h_a = HeaderMap::new();
+        h_a.insert("x-librechat-user-id", uid_a.parse().unwrap());
+        let mut h_b = HeaderMap::new();
+        h_b.insert("x-librechat-user-id", uid_b.parse().unwrap());
+        let mut h_placeholder = HeaderMap::new();
+        h_placeholder.insert("x-librechat-user-id", "{{LIBRECHAT_USER_ID}}".parse().unwrap());
+
+        assert_eq!(
+            crate::direct_chat::resolve_access_role_with_sessions(&h_a, None, None, None, None, None),
+            AccessRole::Staff,
+            "Bound LibreChat user must resolve Staff"
+        );
+        assert_eq!(
+            crate::direct_chat::resolve_access_role_with_sessions(&h_b, None, None, None, None, None),
+            AccessRole::Guest,
+            "Concurrent unbound user must stay Guest (no global boolean)"
+        );
+        assert_eq!(
+            crate::direct_chat::resolve_access_role_with_sessions(&h_placeholder, None, None, None, None, None),
+            AccessRole::Guest,
+            "Unexpanded template header must fail closed to Guest"
+        );
+        crate::admin::revoke_admin_user_sessions_for_token(&tok_a);
+        assert_eq!(
+            crate::direct_chat::resolve_access_role_with_sessions(&h_a, None, None, None, None, None),
+            AccessRole::Guest,
+            "Revoking Admin session must revert user_a to Guest"
+        );
+
+        // 2. English vs BM language detection on short identity queries & lookup extraction
+        assert!(prefers_english_for_image_prompt("who is lando zawawi"));
+        assert!(prefers_english_for_image_prompt("tell me about Lando Zawawi"));
+        assert!(!prefers_english_for_image_prompt("siapa lando zawawi"));
+        assert!(!prefers_english_for_image_prompt("maklumat lando zawawi"));
+        assert_eq!(extract_person_lookup_query("who is lando zawawi?").as_deref(), Some("lando zawawi"));
+        assert_eq!(extract_person_lookup_query("siapa Lando Zawawi").as_deref(), Some("Lando Zawawi"));
+        assert_eq!(extract_person_lookup_query("who is this?"), None);
+        assert_eq!(extract_person_lookup_query("siapa lelaki ini"), None);
+
+        // 3. Guest text-only public_archive profile card (EN) omits Private Data, Address, Group Folder, vectors, %, bbox, AV-
+        let sample_profile = json!({
+            "identity": "Lando Zawawi",
+            "group": "Tokoh Awam",
+            "address": "No. 12 Jalan Rahsia, Kuala Lumpur",
+            "notes": "Malaysian road safety activist.",
+            "vector_count": 6,
+            "images": [{}, {}],
+            "guest_visibility": "public_archive",
+            "other_details": {
+                "organization": { "value": "Brotherhood Malaysia", "visibility": "public" },
+                "no_kp": { "value": "800101-14-9999", "visibility": "private" }
+            }
+        });
+        let guest_en = format_guest_public_archive_card("Lando Zawawi", &sample_profile, false, true);
+        assert!(guest_en.contains("### Public Archive Profile"));
+        assert!(guest_en.contains("**Name:** Lando Zawawi"));
+        assert!(guest_en.contains("**Status:** Public Archive"));
+        assert!(guest_en.contains("Malaysian road safety activist."));
+        assert!(guest_en.contains("**Public Data**") && guest_en.contains("Brotherhood Malaysia"));
+        assert!(guest_en.contains("### Next Steps") && guest_en.contains("Search Related Archive Records") && guest_en.contains("Prepare Archival Citation"));
+        assert!(!guest_en.contains("800101-14-9999"), "Private data leaked: {guest_en}");
+        assert!(!guest_en.contains("Jalan Rahsia"), "Address leaked: {guest_en}");
+        assert!(!guest_en.contains("Tokoh Awam"), "Group folder leaked: {guest_en}");
+        assert!(!guest_en.contains('%') && !guest_en.contains("AV-"), "Score or AV code leaked: {guest_en}");
+
+        // 4. Staff text-only lookup card (EN) omits % and bbox, keeps full fields + 4 staff actions
+        let staff_en = format_staff_face_match_card("Lando Zawawi", None, None, &sample_profile, true);
+        assert!(staff_en.contains("### Staff Profile Record — Lando Zawawi"));
+        assert!(!staff_en.contains("Match Confidence") && !staff_en.contains('%'), "Text-only staff lookup must omit %/bbox: {staff_en}");
+        assert!(staff_en.contains("**Group Folder:** Tokoh Awam"));
+        assert!(staff_en.contains("**Address / Affiliation:** No. 12 Jalan Rahsia, Kuala Lumpur"));
+        assert!(staff_en.contains("**Private Data (Admin Only)**") && staff_en.contains("800101-14-9999"));
+        assert!(staff_en.contains("### Next Steps") && staff_en.contains("Manage Profile & Reference Photos"));
+
+        // 5. Disclosed public archive extraction & sticky follow-up carve-out vs restricted attribute blocking
+        let history_with_pub = vec![
+            json!({ "role": "user", "content": "who is lando zawawi" }),
+            json!({ "role": "assistant", "content": guest_en.clone() }),
+            json!({ "role": "user", "content": "Prepare an archival citation for Lando Zawawi." }),
+        ];
+        assert_eq!(
+            crate::direct_chat::extract_disclosed_public_archive_name(&history_with_pub).as_deref(),
+            Some("Lando Zawawi")
+        );
+        assert!(!is_guest_restricted_attribute_query("Prepare an archival citation for Lando Zawawi."));
+        assert!(!is_guest_restricted_attribute_query("Summarize the public archive profile for Lando Zawawi."));
+        assert!(is_guest_restricted_attribute_query("Show his private data and home address"));
+        assert!(is_guest_restricted_attribute_query("Describe what he looks like in the photo"));
+
+        // 6. Title-gen on disclosed Public Archive Profile returns "Public Archive Profile" (EN) / "Profil Arkib Awam" (BM) without incrementing AV- counter
+        let title_msgs_pub_en = vec![
+            json!({ "role": "system", "content": "Provide a concise title in 5 words or less." }),
+            json!({ "role": "user", "content": format!("Conversation:\nUser: who is lando zawawi\nAssistant: {guest_en}\nTitle:") }),
+        ];
+        let before_seq = GUEST_FACE_REF_SEQ.load(Ordering::Relaxed);
+        assert_eq!(
+            crate::direct_chat::guest_face_fixed_title_if_applicable(&title_msgs_pub_en, AccessRole::Guest).as_deref(),
+            Some("Public Archive Profile")
+        );
+        let after_seq = GUEST_FACE_REF_SEQ.load(Ordering::Relaxed);
+        assert_eq!(before_seq, after_seq, "Title generation must never increment AV-MMDD-NNNN sequence");
     }
 }

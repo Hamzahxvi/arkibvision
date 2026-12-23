@@ -127,9 +127,22 @@ pub fn resolve_access_role_with_sessions(
     admin_key: Option<&str>,
     proxy_secret: Option<&str>,
     admin_sessions: Option<&std::sync::Mutex<std::collections::HashMap<String, u64>>>,
+    body_user: Option<&str>,
 ) -> crate::orchestrator::AccessRole {
     if let Some(sessions) = admin_sessions
         && crate::admin::is_admin_request(headers, sessions)
+    {
+        return crate::orchestrator::AccessRole::Staff;
+    }
+    // Per-user Admin Portal session bound to LibreChat user ID (never a global boolean!)
+    let lc_uid = headers
+        .get("x-librechat-user-id")
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.contains("{{"))
+        .or_else(|| body_user.map(str::trim).filter(|s| !s.is_empty()));
+    if let Some(uid) = lc_uid
+        && crate::admin::is_valid_admin_user_id(uid)
     {
         return crate::orchestrator::AccessRole::Staff;
     }
@@ -214,10 +227,41 @@ pub fn messages_have_prior_guest_face_card(messages: &[Value]) -> bool {
     })
 }
 
+/// Returns the disclosed `public_archive` person name if a prior assistant turn already showed
+/// a `Public Archive Profile` / `Profil Arkib Awam` / `Public Archive Match` / `Padanan Arkib Awam` card.
+pub fn extract_disclosed_public_archive_name(messages: &[Value]) -> Option<String> {
+    for m in messages.iter().rev() {
+        if m.get("role").and_then(Value::as_str) != Some("assistant") {
+            continue;
+        }
+        let txt = m.get("content").and_then(Value::as_str).unwrap_or("");
+        if txt.contains("Public Archive Profile")
+            || txt.contains("Profil Arkib Awam")
+            || txt.contains("Public Archive Match")
+            || txt.contains("Padanan Arkib Awam")
+        {
+            for line in txt.lines() {
+                let t = line.trim();
+                if let Some(rest) = t
+                    .strip_prefix("**Name:**")
+                    .or_else(|| t.strip_prefix("**Nama:**"))
+                {
+                    let name = rest.trim();
+                    if !name.is_empty() {
+                        return Some(name.to_string());
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
 fn build_guest_request_context(
     headers: &HeaderMap,
     messages: &[Value],
     service: &ArkibService,
+    body_user: Option<&str>,
 ) -> crate::orchestrator::GuestRequestContext {
     let staff_key = std::env::var("ARKIB_STAFF_API_KEY").ok();
     let admin_key = std::env::var("ARKIB_ADMIN_KEY")
@@ -235,6 +279,7 @@ fn build_guest_request_context(
         admin_key.as_deref(),
         proxy_secret.as_deref(),
         shared_sessions,
+        body_user,
     );
     if role == crate::orchestrator::AccessRole::Staff {
         return crate::orchestrator::GuestRequestContext::staff();
@@ -259,19 +304,23 @@ fn build_guest_request_context(
 
     let raw_sess = headers
         .get("x-arkib-guest-session")
+        .or_else(|| headers.get("x-librechat-user-id"))
         .or_else(|| headers.get("x-session-id"))
         .and_then(|v| v.to_str().ok())
         .map(str::trim)
-        .filter(|s| !s.is_empty())
+        .filter(|s| !s.is_empty() && !s.contains("{{"))
         .map(str::to_string)
+        .or_else(|| body_user.map(str::trim).filter(|s| !s.is_empty()).map(str::to_string))
         .unwrap_or_else(|| format!("ephemeral-{}", unix_now()));
     let session_id_hash = hash_guest_session_id(&raw_sess);
     let prior_guest_face_turn = messages_have_prior_guest_face_card(messages);
-    crate::orchestrator::GuestRequestContext::guest(
+    let disclosed_public_name = extract_disclosed_public_archive_name(messages);
+    crate::orchestrator::GuestRequestContext::guest_with_public_profile(
         consent_granted,
         consent_version,
         session_id_hash,
         prior_guest_face_turn,
+        disclosed_public_name,
     )
 }
 
@@ -1965,12 +2014,20 @@ pub fn guest_face_fixed_title_if_applicable(
     let user_is_face_query =
         crate::orchestrator::is_guest_prohibited_identity_or_describe_prompt(&user_text);
     if asst_has_guest_face || user_is_face_query || messages_have_prior_guest_face_card(messages) {
-        let is_en = asst_text.contains("Public Archive Match")
+        let is_en = asst_text.contains("Public Archive Profile")
+            || asst_text.contains("Public Archive Match")
             || asst_text.contains("**Next step:**")
             || asst_text.contains("**Status:** Not permitted")
             || asst_text.contains("**Status:** Possible match")
             || asst_text.contains("This guest session may check")
             || crate::orchestrator::prefers_english_for_image_prompt(&user_text);
+        if asst_text.contains("Public Archive Profile") || asst_text.contains("Profil Arkib Awam") {
+            return Some(if is_en {
+                "Public Archive Profile".to_string()
+            } else {
+                "Profil Arkib Awam".to_string()
+            });
+        }
         return Some(if is_en {
             "Face Check (Guest)".to_string()
         } else {
@@ -2846,11 +2903,22 @@ async fn chat_completions_handler(
         .cloned()
         .unwrap_or_default();
 
-    // Resolve server-side AccessRole (fail-closed to Guest) and Guest consent/session context
-    let guest_ctx = build_guest_request_context(&headers, &messages, &service);
+    let body_user = body.get("user").and_then(Value::as_str);
+    let is_title_req = is_title_generation_request(&messages);
+    let header_names: Vec<&str> = headers.keys().map(|k| k.as_str()).collect();
+    eprintln!(
+        "[ArkibVision][chat_req] model={} title_gen={} has_body_user={} headers={:?}",
+        model,
+        is_title_req,
+        body_user.is_some_and(|s| !s.trim().is_empty()),
+        header_names
+    );
 
-    // Fast path for LibreChat auto-title generation (bypasses image triage, Jawi/NER routing, and heavy tools)
-    if is_title_generation_request(&messages) {
+    // Resolve server-side AccessRole (fail-closed to Guest) and Guest consent/session context
+    let guest_ctx = build_guest_request_context(&headers, &messages, &service, body_user);
+
+    // Fast path for LibreChat auto-title generation (bypasses image triage, Jawi/NER routing, AV- counter & audit)
+    if is_title_req {
         let title = generate_conversation_title(&service, &messages, guest_ctx.role).await;
         let id = format!("chatcmpl-arkib-title-{}", unix_now());
         let created = unix_now();

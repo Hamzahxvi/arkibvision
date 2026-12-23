@@ -49,6 +49,8 @@ endpoints:
     - name: "ArkibDirect"
       apiKey: "arkib-local"
       baseURL: "http://host.docker.internal:8005/v1/"
+      headers:
+        X-LibreChat-User-Id: "{{LIBRECHAT_USER_ID}}"
       models:
         default:
           - "arkib-orchestrator"
