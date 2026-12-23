@@ -273,7 +273,7 @@ fn extract_profile_custom_kv(profile: &Value) -> (Vec<(String, String)>, Vec<(St
     (public_kv, private_kv)
 }
 
-/// Role-aware Next Steps appended to disclosed `public_archive` Guest cards (4 public-safe actions).
+/// Role-aware Next Steps appended to disclosed `public_archive` Guest cards (5 public-safe actions).
 pub fn format_guest_public_next_steps(name: &str, is_en: bool) -> String {
     if is_en {
         format!(
@@ -281,7 +281,8 @@ pub fn format_guest_public_next_steps(name: &str, is_en: bool) -> String {
              1. **Search Related Archive Records** — Search public archive records mentioning {name}\n\
              2. **Summarize Public Profile** — Concise biography and public-field summary for {name}\n\
              3. **Prepare Archival Citation** — Copy-ready reference note using public fields only\n\
-             4. **Request Curator Verification** — Official archival verification guidance"
+             4. **Request Curator Verification** — Official archival verification guidance\n\
+             5. **View All Public Photos** — Show all guest-approved public archive photos for {name}"
         )
     } else {
         format!(
@@ -289,12 +290,13 @@ pub fn format_guest_public_next_steps(name: &str, is_en: bool) -> String {
              1. **Cari Rekod Arkib Berkaitan** — Cari rekod arkib awam yang menyebut {name}\n\
              2. **Ringkaskan Profil Awam** — Ringkasan biografi dan maklumat awam bagi {name}\n\
              3. **Sediakan Petikan Arkib** — Nota rujukan sedia salin berasaskan maklumat awam sahaja\n\
-             4. **Minta Pengesahan Kurator** — Panduan pengesahan rasmi bersama kurator/kakitangan"
+             4. **Minta Pengesahan Kurator** — Panduan pengesahan rasmi bersama kurator/kakitangan\n\
+             5. **Lihat Semua Foto Awam** — Papar semua foto arkib awam yang diluluskan bagi {name}"
         )
     }
 }
 
-/// Role-aware Next Steps appended to authorized `Staff` profile cards (4 staff actions).
+/// Role-aware Next Steps appended to authorized `Staff` profile cards (5 staff actions).
 pub fn format_staff_profile_next_steps(name: &str, is_en: bool) -> String {
     if is_en {
         format!(
@@ -302,7 +304,8 @@ pub fn format_staff_profile_next_steps(name: &str, is_en: bool) -> String {
              1. **Search Linked Documents & Locations** — Find archival documents and locations linked to {name}\n\
              2. **Manage Profile & Reference Photos** — Edit profile fields or photos in Admin Portal → People\n\
              3. **Match Against a New Photo** — Upload another photo to verify against {name}\n\
-             4. **Generate Internal Profile Summary** — Compile a complete staff briefing for {name}"
+             4. **Generate Internal Profile Summary** — Compile a complete staff briefing for {name}\n\
+             5. **View All Stored Photos** — Show all stored reference photos with captions and tags"
         )
     } else {
         format!(
@@ -310,7 +313,8 @@ pub fn format_staff_profile_next_steps(name: &str, is_en: bool) -> String {
              1. **Cari Dokumen & Lokasi Berkaitan** — Cari dokumen arkib dan lokasi berkaitan {name}\n\
              2. **Urus Profil & Foto Rujukan** — Sunting profil atau foto di Portal Admin → People\n\
              3. **Padankan Dengan Foto Baharu** — Muat naik foto lain untuk semakan bersama {name}\n\
-             4. **Jana Ringkasan Profil Kakitangan** — Sediakan ringkasan penuh kakitangan bagi {name}"
+             4. **Jana Ringkasan Profil Kakitangan** — Sediakan ringkasan penuh kakitangan bagi {name}\n\
+             5. **Lihat Semua Foto Tersimpan** — Papar semua foto rujukan tersimpan beserta kapsyen dan tag"
         )
     }
 }
@@ -466,6 +470,177 @@ pub fn extract_photo_tag_query_tokens(prompt: &str) -> Vec<String> {
         }
     }
     out
+}
+
+/// Returns true when the prompt asks to view/list all stored or public photos of a person.
+pub fn is_view_all_photos_prompt(prompt: &str) -> bool {
+    let low = prompt.trim().to_ascii_lowercase();
+    low.contains("show all photos")
+        || low.contains("show all stored photos")
+        || low.contains("view all public photos")
+        || low.contains("view all stored photos")
+        || low.contains("view all photos")
+        || low.contains("all public photos")
+        || low.contains("all stored photos")
+        || low.contains("all photos of")
+        || low.contains("see all photos")
+        || low.contains("tunjuk semua gambar")
+        || low.contains("tunjuk semua foto")
+        || low.contains("lihat semua foto")
+        || low.contains("lihat semua gambar")
+        || low.contains("semua foto awam")
+        || low.contains("semua foto tersimpan")
+}
+
+/// Collects photos for a profile gallery.
+/// - `guest_only == true`: strictly requires `guest_visibility == "public_archive"` and returns ONLY
+///   `primary_photo` and photos explicitly marked `guest_visible == true`.
+/// - `guest_only == false` (Staff): returns all stored photos.
+pub fn collect_profile_photos_for_gallery(
+    profile: &Value,
+    guest_only: bool,
+) -> Vec<(String, Vec<String>, String)> {
+    if guest_only {
+        let vis = crate::metadata::normalize_guest_visibility(
+            profile.get("guest_visibility").and_then(Value::as_str),
+        );
+        if vis != "public_archive" {
+            return Vec::new();
+        }
+    }
+    let primary_name = profile
+        .get("primary_photo")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    let Some(images) = profile.get("images").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for im in images {
+        let Some(fname) = im.get("filename").and_then(Value::as_str) else {
+            continue;
+        };
+        if guest_only {
+            let is_primary = !primary_name.is_empty() && fname == primary_name;
+            let is_gv = im.get("guest_visible").and_then(Value::as_bool).unwrap_or(false);
+            if !is_primary && !is_gv {
+                continue;
+            }
+        }
+        let tags: Vec<String> = im
+            .get("tags")
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(Value::as_str)
+                    .map(String::from)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let cap_en = im.get("caption_en").and_then(Value::as_str).unwrap_or("").trim();
+        let cap_ms = im.get("caption_ms").and_then(Value::as_str).unwrap_or("").trim();
+        let caption = if !cap_en.is_empty() {
+            cap_en.to_string()
+        } else if !cap_ms.is_empty() {
+            cap_ms.to_string()
+        } else {
+            String::new()
+        };
+        out.push((fname.to_string(), tags, caption));
+    }
+    out
+}
+
+/// Formats a "View All Photos" gallery card for Staff (signed `/staff/profile-photo/...`) or Guest
+/// (approved `/public/profile-photo/{slug}/{filename}?v=...` only).
+pub fn format_all_profile_photos_card(
+    cfg: &crate::config::AppConfig,
+    name: &str,
+    profile: &Value,
+    photos: &[(String, Vec<String>, String)],
+    is_staff: bool,
+    is_en: bool,
+) -> String {
+    let slug = profile.get("slug").and_then(Value::as_str).unwrap_or("");
+    let port = cfg.port;
+    let mut out = if is_staff {
+        if is_en {
+            format!("### All Stored Photos — {name} ({})\n\n", photos.len())
+        } else {
+            format!("### Semua Foto Tersimpan — {name} ({})\n\n", photos.len())
+        }
+    } else if is_en {
+        format!("### Public Archive Photos — {name} ({})\n\n", photos.len())
+    } else {
+        format!("### Foto Arkib Awam — {name} ({})\n\n", photos.len())
+    };
+
+    if photos.is_empty() {
+        if is_staff {
+            out.push_str(if is_en {
+                "No stored reference photos were found for this profile."
+            } else {
+                "Tiada foto rujukan tersimpan ditemui bagi profil ini."
+            });
+        } else {
+            out.push_str(if is_en {
+                "No public archive photos are currently approved for guest viewing."
+            } else {
+                "Tiada foto arkib awam diluluskan untuk paparan tetamu setakat ini."
+            });
+        }
+        return out;
+    }
+
+    let exp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+        + 900;
+    for (fname, tags, caption) in photos.iter().take(12) {
+        let url = if is_staff {
+            let sig = crate::admin::sign_staff_profile_photo_token(
+                &cfg.admin_key,
+                slug,
+                fname,
+                exp,
+            );
+            format!("http://localhost:{port}/staff/profile-photo/{slug}/{fname}?exp={exp}&sig={sig}")
+        } else {
+            format!("http://localhost:{port}/public/profile-photo/{slug}/{fname}?v=1")
+        };
+        out.push_str(&format!("![{name}]({url})\n"));
+        if !caption.is_empty() {
+            out.push_str(&format!("{caption}\n"));
+        }
+        if !tags.is_empty() {
+            let tag_str = tags
+                .iter()
+                .take(10)
+                .map(|t| format!("`{t}`"))
+                .collect::<Vec<_>>()
+                .join(" ");
+            out.push_str(&format!("**{}:** {tag_str}\n", if is_en { "Tags" } else { "Tag" }));
+        }
+        out.push('\n');
+    }
+    if !is_staff {
+        if photos.len() == 1 {
+            out.push_str(if is_en {
+                "*Only 1 public photo is currently approved for guest viewing.*"
+            } else {
+                "*Hanya 1 foto awam diluluskan untuk paparan tetamu setakat ini.*"
+            });
+        } else {
+            out.push_str(if is_en {
+                "*Only public-archive photos explicitly approved for guest viewing are shown.*"
+            } else {
+                "*Hanya foto arkib awam yang diluluskan untuk paparan tetamu dipaparkan.*"
+            });
+        }
+    }
+    out.trim_end().to_string()
 }
 
 /// Returns true when the prompt is asking to find/show photos matching visual attributes.
@@ -1434,6 +1609,69 @@ pub async fn evaluate_guest_face_turn(
     let sticky = ctx.prior_guest_face_turn || is_guest_session_face_sticky(&ctx.session_id_hash);
 
     let img_p = image_path.unwrap_or("").trim();
+
+    // 0a-pre0. Guest "View All Public Photos" gallery (ONLY `public_archive` + `primary_photo` / `guest_visible: true`)
+    if img_p.is_empty() && is_view_all_photos_prompt(prompt_only) {
+        if let Some((matched_name, profile)) =
+            resolve_profile_for_photo_tag_search(service, prompt_only, ctx.disclosed_public_profile.as_deref())
+        {
+            let vis = crate::metadata::normalize_guest_visibility(
+                profile.get("guest_visibility").and_then(Value::as_str),
+            );
+            if vis == "public_archive" {
+                let pub_photos = collect_profile_photos_for_gallery(&profile, true);
+                let reference = next_guest_face_reference();
+                trace_update_last(
+                    if is_en { "Public archive gallery ready" } else { "Galeri arkib awam tersedia" },
+                    if is_en { "Showing guest-approved public archive photos only" } else { "Memaparkan foto arkib awam yang diluluskan sahaja" },
+                    "done",
+                );
+                append_guest_face_audit(
+                    &base_dir,
+                    &GuestFaceAuditRecord {
+                        reference,
+                        guest_session_id: ctx.session_id_hash.clone(),
+                        role: "guest".to_string(),
+                        status: "PUBLIC ARCHIVE PHOTOS".to_string(),
+                        confidence_band: ConfidenceBand::None.as_str().to_string(),
+                        timestamp: chrono::Utc::now().to_rfc3339(),
+                        policy_decision: "public_archive_disclosed".to_string(),
+                        consent_granted: ctx.consent_granted,
+                        consent_version: ctx.consent_version.clone(),
+                    },
+                );
+                return Some(format_all_profile_photos_card(
+                    &service.cfg,
+                    &matched_name,
+                    &profile,
+                    &pub_photos,
+                    false,
+                    is_en,
+                ));
+            }
+        }
+        let reference = next_guest_face_reference();
+        trace_update_last(
+            if is_en { "Checking guest session policy" } else { "Menyemak dasar sesi tetamu" },
+            if is_en { "Restricted profile photos cannot be viewed in guest mode" } else { "Foto profil terhad tidak boleh dilihat dalam mod tetamu" },
+            "done",
+        );
+        append_guest_face_audit(
+            &base_dir,
+            &GuestFaceAuditRecord {
+                reference: reference.clone(),
+                guest_session_id: ctx.session_id_hash.clone(),
+                role: "guest".to_string(),
+                status: GuestFaceStatus::NotPermitted.as_en_label().to_string(),
+                confidence_band: ConfidenceBand::None.as_str().to_string(),
+                timestamp: chrono::Utc::now().to_rfc3339(),
+                policy_decision: "denied_identity_query".to_string(),
+                consent_granted: ctx.consent_granted,
+                consent_version: ctx.consent_version.clone(),
+            },
+        );
+        return Some(format_guest_face_card(GuestFaceStatus::NotPermitted, &reference, is_en));
+    }
 
     // 0a-pre. Guest fast tag-based photo search (ONLY when profile is `public_archive` AND matching photo has `guest_visible == true`)
     if img_p.is_empty() && is_photo_attribute_search_prompt(prompt_only) {
@@ -3060,6 +3298,13 @@ pub fn prefers_english_for_image_prompt(prompt_only: &str) -> bool {
         || low.contains("this photo")
         || low.contains("this picture")
         || low.contains("show me")
+        || low.contains("show all photos")
+        || low.contains("view all public photos")
+        || low.contains("view all stored photos")
+        || low.contains("view all photos")
+        || low.contains("all public photos")
+        || low.contains("all stored photos")
+        || low.contains("all photos")
         || low.contains("his photo")
         || low.contains("her photo")
         || low.contains("photo that")
@@ -7899,7 +8144,7 @@ pub async fn run_orchestrator_turn_with_context(
         let should_gate = guest_turn_requires_face_gate(user_text, has_img, sticky)
             || ctx.disclosed_public_profile.is_some()
             || extract_person_lookup_query(&prompt_only).is_some()
-            || (!has_img && is_photo_attribute_search_prompt(&prompt_only));
+            || (!has_img && (is_photo_attribute_search_prompt(&prompt_only) || is_view_all_photos_prompt(&prompt_only)));
         if should_gate
             && let Some(guest_reply) = evaluate_guest_face_turn(
                 service,
@@ -7913,6 +8158,34 @@ pub async fn run_orchestrator_turn_with_context(
             return guest_reply;
         }
     }
+    // Staff "View All Stored Photos" gallery (zero live Ollama vision calls!)
+    if ctx.role == AccessRole::Staff
+        && !has_img
+        && is_view_all_photos_prompt(&prompt_only)
+        && let Some((matched_name, profile)) =
+            resolve_profile_for_photo_tag_search(service, &prompt_only, ctx.disclosed_public_profile.as_deref())
+    {
+        let is_en = prefers_english_for_image_prompt(&prompt_only);
+        let photos = collect_profile_photos_for_gallery(&profile, false);
+        trace_update_last(
+            if is_en { "Profile photo gallery ready" } else { "Galeri foto profil tersedia" },
+            if is_en {
+                format!("Loaded {} stored photo(s) for {matched_name}", photos.len())
+            } else {
+                format!("{} foto tersimpan dimuatkan bagi {matched_name}", photos.len())
+            },
+            "done",
+        );
+        return format_all_profile_photos_card(
+            &service.cfg,
+            &matched_name,
+            &profile,
+            &photos,
+            true,
+            is_en,
+        );
+    }
+
     // Staff fast tag-based photo search (zero live Ollama vision calls!)
     if ctx.role == AccessRole::Staff
         && !has_img
@@ -9253,5 +9526,37 @@ mod tests {
         let guest_card = format_tagged_photo_search_card(&cfg, "Lando Zawawi", &pub_profile, &["songkok".to_string()], &guest_hits, false, true);
         assert!(guest_card.contains("/public/profile-photo/Lando_Zawawi/photo_batik_public.jpg"));
         assert!(!guest_card.contains("/staff/profile-photo/") && !guest_card.contains("photo_songkok.jpg"));
+
+        // 5. "View All Photos" gallery: Guest sees ONLY primary_photo + guest_visible == true; Staff sees all; Restricted fails closed
+        assert!(is_view_all_photos_prompt("show all photos of lando zawawi"));
+        assert!(is_view_all_photos_prompt("view all public photos of lando zawawi"));
+        assert!(is_view_all_photos_prompt("tunjuk semua gambar lando zawawi"));
+        assert!(prefers_english_for_image_prompt("show all photos of lando zawawi"));
+        assert!(!prefers_english_for_image_prompt("tunjuk semua gambar lando zawawi"));
+
+        let mut gallery_profile = pub_profile.clone();
+        gallery_profile["primary_photo"] = json!("photo_primary.jpg");
+        gallery_profile["images"] = json!([
+            { "filename": "photo_primary.jpg", "tags": ["portrait"], "caption_en": "Primary portrait.", "guest_visible": false },
+            { "filename": "photo_private.jpg", "tags": ["songkok"], "caption_en": "Private reference.", "guest_visible": false },
+            { "filename": "photo_public2.jpg", "tags": ["batik"], "caption_en": "Public batik photo.", "guest_visible": true }
+        ]);
+        let guest_gallery = collect_profile_photos_for_gallery(&gallery_profile, true);
+        let guest_names: Vec<&str> = guest_gallery.iter().map(|x| x.0.as_str()).collect();
+        assert_eq!(guest_names, vec!["photo_primary.jpg", "photo_public2.jpg"]);
+        let guest_gal_md = format_all_profile_photos_card(&cfg, "Lando Zawawi", &gallery_profile, &guest_gallery, false, true);
+        assert!(guest_gal_md.contains("/public/profile-photo/Lando_Zawawi/photo_primary.jpg"));
+        assert!(guest_gal_md.contains("/public/profile-photo/Lando_Zawawi/photo_public2.jpg"));
+        assert!(!guest_gal_md.contains("photo_private.jpg") && !guest_gal_md.contains("/staff/profile-photo/"));
+
+        let staff_gallery = collect_profile_photos_for_gallery(&gallery_profile, false);
+        assert_eq!(staff_gallery.len(), 3, "Staff gallery must return all 3 stored photos");
+        let staff_gal_md = format_all_profile_photos_card(&cfg, "Lando Zawawi", &gallery_profile, &staff_gallery, true, true);
+        assert!(staff_gal_md.contains("/staff/profile-photo/Lando_Zawawi/photo_private.jpg?exp=") && staff_gal_md.contains("&sig="));
+
+        // Restricted profile returns empty for Guest gallery
+        let mut restricted_gal = gallery_profile.clone();
+        restricted_gal["guest_visibility"] = json!("restricted");
+        assert!(collect_profile_photos_for_gallery(&restricted_gal, true).is_empty());
     }
 }

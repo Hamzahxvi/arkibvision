@@ -11663,22 +11663,47 @@
       box.appendChild(footer);
     });
 
+    // Clean up any legacy unscoped dismissal keys from sessionStorage once per page load
+    if (!window.__arkibCleanedLegacyQKeys) {
+      window.__arkibCleanedLegacyQKeys = true;
+      try {
+        for (var sk = sessionStorage.length - 1; sk >= 0; sk--) {
+          var kName = sessionStorage.key(sk);
+          if (kName && kName.indexOf('arkib_q_closed:') === 0) {
+            sessionStorage.removeItem(kName);
+          }
+        }
+      } catch (_) {}
+    }
+    if (!window.__arkibClosedQNodes) {
+      window.__arkibClosedQNodes = new WeakSet();
+    }
+
     // Smart Context-Aware shadcn Questionnaire (independent pass so async ROI/Metrics cards always trigger it!)
+    var allTurnNodes = Array.prototype.slice.call(document.querySelectorAll('main .agent-turn, main [data-testid*="message"]'));
+    var curPathNorm = String(window.location.pathname || '').replace(/\/+$/, '');
+    var assignedConvMatch = curPathNorm.match(/^\/c\/(?!new$)([a-zA-Z0-9_-]+)/);
+    var assignedConvId = assignedConvMatch ? assignedConvMatch[1] : '';
     document.querySelectorAll('.arkib-reply-box, .agent-turn .markdown.prose.message-content').forEach(function (box) {
       if (box.closest('#rf-admin-stage') || box.closest('#ac-drawer')) return;
       if (box.classList.contains('result-streaming') || box.classList.contains('submitting')) return;
-      // Avoid duplicate or re-mounting after user dismissed/ran an action
+      // Avoid duplicate or re-mounting after user dismissed/ran an action on THIS specific message
       var msgWrap = box.closest('[data-testid*="message"], .message-render, .agent-turn, article, .group') || box;
-      if (msgWrap.querySelector('.sh-q-inline') || msgWrap.getAttribute('data-arkib-q-closed') === '1') return;
+      if (msgWrap.querySelector('.sh-q-inline') || msgWrap.getAttribute('data-arkib-q-closed') === '1' || window.__arkibClosedQNodes.has(msgWrap)) return;
       var txt = (box.innerText || '').trim();
       if (txt.length < 18) return;
-      var msgDismissKey = 'arkib_q_closed:' + (msgWrap.getAttribute('data-message-id') || msgWrap.id || txt.slice(0, 96));
-      try {
-        if ((window.__arkibClosedQ && window.__arkibClosedQ[msgDismissKey]) || sessionStorage.getItem(msgDismissKey) === '1') {
-          msgWrap.setAttribute('data-arkib-q-closed', '1');
-          return;
-        }
-      } catch (_) {}
+      var turnIdx = allTurnNodes.indexOf(msgWrap);
+      var msgNodeId = msgWrap.getAttribute('data-message-id') || msgWrap.id || ('turn_' + (turnIdx >= 0 ? turnIdx : 'x'));
+      var msgDismissKey = assignedConvId ? ('arkibClosedQ_v2:' + assignedConvId + ':' + msgNodeId) : '';
+      if (msgDismissKey) {
+        try {
+          if ((window.__arkibClosedQ && window.__arkibClosedQ[msgDismissKey]) || sessionStorage.getItem(msgDismissKey) === '1') {
+            msgWrap.setAttribute('data-arkib-q-closed', '1');
+            window.__arkibClosedQNodes.add(msgWrap);
+            return;
+          }
+        } catch (_) {}
+      }
       // Never show image-tool follow-ups on pure text translations, guest face cards, or chats with no images
       var isGuestConsentNotice = /This guest session may check whether a face matches|Sesi tetamu ini boleh menyemak sama ada wajah sepadan/i.test(txt);
       if (isGuestConsentNotice && !msgWrap.querySelector('.arkib-guest-consent-wrap')) {
@@ -11778,14 +11803,16 @@
               { key: '1', label: 'Search Related Archive Records', sub: 'Find public archive items linked to this profile', prompt: 'Search related public archive records for ' + pubName + '.' },
               { key: '2', label: 'Summarize Public Profile', sub: 'Generate a concise summary of the public details', prompt: 'Summarize the public archive profile for ' + pubName + '.' },
               { key: '3', label: 'Prepare Archival Citation', sub: 'Format a ready-to-use citation for this public record', prompt: 'Prepare an archival citation for ' + pubName + '.' },
-              { key: '4', label: 'Request Curator Verification', sub: 'View steps to verify official records with archive staff', prompt: 'How can I request curator verification for ' + pubName + '?' }
+              { key: '4', label: 'Request Curator Verification', sub: 'View steps to verify official records with archive staff', prompt: 'How can I request curator verification for ' + pubName + '?' },
+              { key: '5', label: 'View All Public Photos', sub: 'Show all guest-approved public archive photos for this profile', prompt: 'View all public photos of ' + pubName + '.' }
             ];
           } else {
             qChoices = [
               { key: '1', label: 'Cari Rekod Arkib Berkaitan', sub: 'Cari bahan arkib awam yang berkaitan dengan profil ini', prompt: 'Cari rekod arkib awam berkaitan ' + pubName + '.' },
               { key: '2', label: 'Ringkaskan Profil Awam', sub: 'Jana ringkasan padat berdasarkan maklumat awam', prompt: 'Ringkaskan profil arkib awam bagi ' + pubName + '.' },
               { key: '3', label: 'Sediakan Petikan Arkib', sub: 'Formatkan petikan rujukan untuk rekod arkib awam ini', prompt: 'Sediakan petikan arkib bagi ' + pubName + '.' },
-              { key: '4', label: 'Mohon Pengesahan Kurator', sub: 'Dapatkan langkah pengesahan rasmi bersama kakitangan arkib', prompt: 'Bagaimanakah saya boleh memohon pengesahan kurator bagi ' + pubName + '?' }
+              { key: '4', label: 'Mohon Pengesahan Kurator', sub: 'Dapatkan langkah pengesahan rasmi bersama kakitangan arkib', prompt: 'Bagaimanakah saya boleh memohon pengesahan kurator bagi ' + pubName + '?' },
+              { key: '5', label: 'Lihat Semua Foto Awam', sub: 'Papar semua foto arkib awam yang diluluskan untuk tetamu', prompt: 'Lihat semua foto awam bagi ' + pubName + '.' }
             ];
           }
         } else if (isStaffProfileCard) {
@@ -11798,14 +11825,16 @@
               { key: '1', label: 'Search Linked Documents & Locations', sub: 'Find archival documents and locations associated with this profile', prompt: 'Search linked archival documents and locations for ' + staffName + '.' },
               { key: '2', label: 'Manage Profile & Reference Photos', sub: 'Open Admin Portal (People) to edit fields, visibility, or photos', action: 'open_admin_people', prompt: '' },
               { key: '3', label: 'Match Against a New Photo', sub: 'Verify another uploaded photo against this profile record', prompt: 'I want to match a new photo against ' + staffName + '.' },
-              { key: '4', label: 'Generate Internal Profile Summary', sub: 'Draft a concise staff summary of this profile record', prompt: 'Generate an internal staff profile summary for ' + staffName + '.' }
+              { key: '4', label: 'Generate Internal Profile Summary', sub: 'Draft a concise staff summary of this profile record', prompt: 'Generate an internal staff profile summary for ' + staffName + '.' },
+              { key: '5', label: 'View All Stored Photos', sub: 'Show all stored reference photos with captions and tags', prompt: 'Show all stored photos of ' + staffName + '.' }
             ];
           } else {
             qChoices = [
               { key: '1', label: 'Cari Dokumen & Lokasi Berkaitan', sub: 'Cari dokumen arkib dan lokasi yang berkait dengan profil ini', prompt: 'Cari dokumen arkib dan lokasi berkaitan ' + staffName + '.' },
               { key: '2', label: 'Urus Profil & Foto Rujukan', sub: 'Buka Portal Admin (Individu) untuk sunting butiran, keterlihatan, atau foto', action: 'open_admin_people', prompt: '' },
               { key: '3', label: 'Padankan Dengan Foto Baharu', sub: 'Muat naik foto lain untuk semakan terhadap rekod profil ini', prompt: 'Saya ingin memadankan foto baharu dengan profil ' + staffName + '.' },
-              { key: '4', label: 'Jana Ringkasan Profil Dalaman', sub: 'Sediakan ringkasan kakitangan bagi rekod profil ini', prompt: 'Jana ringkasan profil kakitangan bagi ' + staffName + '.' }
+              { key: '4', label: 'Jana Ringkasan Profil Dalaman', sub: 'Sediakan ringkasan kakitangan bagi rekod profil ini', prompt: 'Jana ringkasan profil kakitangan bagi ' + staffName + '.' },
+              { key: '5', label: 'Lihat Semua Foto Tersimpan', sub: 'Papar semua foto rujukan tersimpan beserta kapsyen dan tag', prompt: 'Lihat semua foto tersimpan bagi ' + staffName + '.' }
             ];
           }
         } else if (isSceneSignEnhanced) {
@@ -11902,12 +11931,27 @@
         function closeQBoxSmoothly(targetBox, targetWrap, dismissKey) {
           if (!targetBox || targetBox.dataset.arkibClosing === '1') return;
           targetBox.dataset.arkibClosing = '1';
-          if (targetWrap) targetWrap.setAttribute('data-arkib-q-closed', '1');
-          if (dismissKey) {
+          if (targetWrap) {
+            targetWrap.setAttribute('data-arkib-q-closed', '1');
+            try { if (window.__arkibClosedQNodes) window.__arkibClosedQNodes.add(targetWrap); } catch (_) {}
+          }
+          // Re-check current assigned conversation ID (LibreChat may have transitioned /c/new -> /c/<id>)
+          var effKey = dismissKey;
+          if (!effKey && targetWrap) {
+            var pNow = String(window.location.pathname || '').replace(/\/+$/, '');
+            var cm = pNow.match(/^\/c\/(?!new$)([a-zA-Z0-9_-]+)/);
+            if (cm) {
+              var allT = Array.prototype.slice.call(document.querySelectorAll('main .agent-turn, main [data-testid*="message"]'));
+              var ti = allT.indexOf(targetWrap);
+              var nid = targetWrap.getAttribute('data-message-id') || targetWrap.id || ('turn_' + (ti >= 0 ? ti : 'x'));
+              effKey = 'arkibClosedQ_v2:' + cm[1] + ':' + nid;
+            }
+          }
+          if (effKey) {
             try {
               window.__arkibClosedQ = window.__arkibClosedQ || {};
-              window.__arkibClosedQ[dismissKey] = true;
-              sessionStorage.setItem(dismissKey, '1');
+              window.__arkibClosedQ[effKey] = true;
+              sessionStorage.setItem(effKey, '1');
             } catch (_) {}
           }
           try {
