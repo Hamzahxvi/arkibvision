@@ -1769,6 +1769,11 @@ body.ac-canvas-open #rf-admin-stage {
   right: var(--ac-width, 46vw) !important;
   transition: right 0.16s ease;
 }
+/* Split-pane chat bottom clearance so scroll-down chevron never overlaps the last sentence */
+body.ac-canvas-open main [role="log"],
+body.ac-canvas-open main .overflow-y-auto > div:first-child {
+  padding-bottom: 76px !important;
+}
 body.ac-canvas-resizing #root,
 body.ac-canvas-resizing #ac-drawer,
 body.ac-canvas-resizing .arkib-canvas {
@@ -2374,6 +2379,10 @@ html:not(.dark) #ac-drawer .ac-select {
   font-family: var(--ac-font-mono);
   font-size: 0.69rem;
   font-weight: 600;
+}
+#ac-drawer .ac-badge-cov.ac-badge-muted {
+  background: rgba(128, 128, 128, 0.14) !important;
+  color: var(--ac-muted, #6b7280) !important;
 }
 #ac-drawer .ac-hijri-bar {
   display: flex;

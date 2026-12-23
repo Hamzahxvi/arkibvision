@@ -4545,7 +4545,7 @@
           '<span style="margin-top:6px">' + esc(state.testFileName) + esc(sizeKb) + ' · Click preview to enlarge or drop a new image</span>'
         : RF_ICONS.uploadLg +
           '<strong>Drop an image here, paste with Ctrl+V, or browse</strong>' +
-          '<span>Supports JPG, PNG, WEBP, BMP · YuNet detection + MobileFaceNet 512-D cosine match</span>') +
+          '<span data-ac-face-model-sub="1">Supports JPG, PNG, WEBP, BMP · YuNet detection + CLIP ViT-B/32 · 768-D (patch32_v1.onnx) cosine match</span>') +
       '</div>' +
       '<div class="rf-action-bar">' +
       '<div class="rf-action-bar-group">' +
@@ -4894,8 +4894,37 @@
     cropStart: null,
     // Mode 3 (Compare) state
     cmpBeforeFile: null,
-    cmpAfterFile: null
+    cmpAfterFile: null,
+    // Dynamic face embedding model label fetched from /health
+    faceModelLabel: 'CLIP ViT-B/32 · 768-D (patch32_v1.onnx)'
   };
+
+  var acHealthFetched = false;
+  function refreshFaceModelLabelFromHealth() {
+    if (acHealthFetched) return;
+    acHealthFetched = true;
+    fetch(API_ORIGIN + '/health', { cache: 'no-store' })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (h) {
+        if (!h || !h.face_embedding_model) return;
+        var m = String(h.face_embedding_model);
+        var dim = Number(h.face_embedding_dim || 0);
+        var lbl = m.indexOf('clip_vit_b32') !== -1
+          ? ('CLIP ViT-B/32 · ' + (dim || 768) + '-D (patch32_v1.onnx)')
+          : m.indexOf('mobilefacenet') !== -1
+            ? ('MobileFaceNet · ' + (dim || 512) + '-D (w600k_mbf.onnx)')
+            : (m + (dim ? (' · ' + dim + '-D') : ''));
+        ac.faceModelLabel = lbl;
+        document.querySelectorAll('[data-ac-face-model-sub="1"]').forEach(function (el) {
+          if (el.textContent.indexOf('Supports JPG') !== -1) {
+            el.textContent = 'Supports JPG, PNG, WEBP, BMP · YuNet detection + ' + lbl + ' cosine match';
+          } else {
+            el.textContent = 'JPEG, PNG, WEBP · YuNet 5-point aligned for ' + lbl;
+          }
+        });
+      })
+      .catch(function () {});
+  }
 
   function esc(s) {
     return String(s == null ? '' : s)
@@ -5101,7 +5130,22 @@
         pill.className = 'ac-role-pill' + (ac.isAdmin ? ' ac-admin' : '');
       }
       if (pillLbl) {
-        pillLbl.textContent = ac.isAdmin ? 'Admin · Direct Commit' : 'Guest · Staged Approval';
+        pillLbl.textContent = ac.isAdmin ? 'Staff · Direct Commit' : 'Guest · Staged Approval';
+      }
+      // Role consistency: hide Enrollment tab for Guest sessions
+      var enrollTab = document.querySelector('#ac-mode-tabs [data-ac-mode="enroll"]');
+      if (enrollTab) enrollTab.style.display = ac.isAdmin ? '' : 'none';
+      refreshFaceModelLabelFromHealth();
+      if (mode === 'enroll' && !ac.isAdmin) {
+        body.innerHTML =
+          '<section class="ac-section">' +
+          '  <div class="ac-section-head"><span class="ac-section-label">' + AC_ICONS.lock + '<span>Identity Enrollment (Staff Only)</span></span></div>' +
+          '  <p class="ac-helper-copy">Identity enrollment and archive profile browsing are restricted to authorized Staff sessions.</p>' +
+          '</section>';
+        footer.innerHTML =
+          '<span class="ac-footer-note">Guest session · enrollment restricted</span>' +
+          '<button type="button" class="ac-btn ac-btn-primary" disabled>Submit Enrollment for Approval</button>';
+        return;
       }
       if (mode === 'ocr') {
         ac.ocrZoom = 1;
@@ -5179,7 +5223,9 @@
         '</div>'
       : '';
 
-    var cov = typeof d.coverage_pct === 'number' ? d.coverage_pct.toFixed(1) + '%' : '—';
+    var hasOcrText = !!(String(ac.jawiText || '').trim() || String(ac.rumiText || '').trim());
+    var cov = (hasOcrText && typeof d.coverage_pct === 'number') ? d.coverage_pct.toFixed(1) + '%' : '—';
+    var covCls = (hasOcrText && typeof d.coverage_pct === 'number') ? 'ac-badge-cov' : 'ac-badge-cov ac-badge-muted';
     var styleLbl = d.script_style === 'old_classical_jawi_or_mixed' ? 'Old Classical Jawi' : 'Modern Jawi';
     var hijri = Array.isArray(d.hijri_colophon_dates) ? d.hijri_colophon_dates : [];
     var hijriHtml = hijri.length
@@ -5220,7 +5266,7 @@
       '    <span class="ac-section-label">' + AC_ICONS.languages + '<span>Live Standard Bahasa Malaysia (Rumi)</span></span>' +
       '    <div class="ac-muted-meta">' +
       '      <span id="ac-style-lbl">' + esc(styleLbl) + '</span>' +
-      '      <span class="ac-badge-cov" id="ac-cov-badge">FST Coverage: ' + esc(cov) + '</span>' +
+      '      <span class="' + covCls + '" id="ac-cov-badge">FST Coverage: ' + esc(cov) + '</span>' +
       '    </div>' +
       '  </div>' +
       hijriHtml +
@@ -5280,7 +5326,7 @@
       '  <button type="button" class="ac-ghost-btn" id="ac-dl-docx" title="Download Jawi + Rumi as Word (.docx)">' + AC_ICONS.fileText + '<span>DOCX</span></button>' +
       '  <button type="button" class="ac-ghost-btn" id="ac-dl-pdf" title="Download Rumi + Metadata as PDF (.pdf)">' + AC_ICONS.fileText + '<span>PDF</span></button>' +
       '</div>' +
-      '<button type="button" class="ac-btn ac-btn-primary" id="ac-ocr-submit">' +
+      '<button type="button" class="ac-btn ac-btn-primary" id="ac-ocr-submit"' + (hasOcrText ? '' : ' disabled') + '>' +
       (ac.isAdmin ? 'Save Verified Transcription' : 'Submit Correction for Approval') +
       '</button>';
 
@@ -5359,12 +5405,26 @@
       }).join(' ');
     }
 
+    function syncOcrSubmitState() {
+      var subBtn = document.getElementById('ac-ocr-submit');
+      var hasTxt = !!(String(ac.jawiText || '').trim() || String(ac.rumiText || '').trim());
+      if (subBtn) subBtn.disabled = !hasTxt;
+      var covEl = document.getElementById('ac-cov-badge');
+      if (covEl && !hasTxt) {
+        covEl.textContent = 'FST Coverage: —';
+        covEl.className = 'ac-badge-cov ac-badge-muted';
+      }
+    }
+
     function renderOcrLiveDiff() {
       var viewEl = document.getElementById('ac-ocr-diff-view');
       var pillsEl = document.getElementById('ac-ocr-diff-pills');
       if (!viewEl) return;
+      var hasAnyTxt = !!(String(ac.jawiText || '').trim() || String(ac.rumiText || '').trim());
       var pillsHtml = '';
-      if (typeof ac.initialCoveragePct === 'number' && typeof ac.latestCoveragePct === 'number') {
+      if (!hasAnyTxt) {
+        pillsHtml += '<span class="ac-st-pill ac-pill-muted">DBP Coverage: —</span>';
+      } else if (typeof ac.initialCoveragePct === 'number' && typeof ac.latestCoveragePct === 'number') {
         pillsHtml += '<span class="ac-st-pill ac-pill-ok">DBP Coverage: ' + ac.initialCoveragePct.toFixed(1) + '% → ' + ac.latestCoveragePct.toFixed(1) + '%</span>';
       } else if (typeof ac.latestCoveragePct === 'number') {
         pillsHtml += '<span class="ac-st-pill ac-pill-ok">DBP Coverage: ' + ac.latestCoveragePct.toFixed(1) + '%</span>';
@@ -5435,7 +5495,10 @@
           if (typeof r.data.coverage_pct === 'number') {
             ac.latestCoveragePct = r.data.coverage_pct;
             if (ac.initialCoveragePct === null) ac.initialCoveragePct = r.data.coverage_pct;
-            if (covEl) covEl.textContent = 'FST Coverage: ' + r.data.coverage_pct.toFixed(1) + '%';
+            if (covEl) {
+              covEl.textContent = 'FST Coverage: ' + r.data.coverage_pct.toFixed(1) + '%';
+              covEl.className = 'ac-badge-cov';
+            }
           }
           var stEl = document.getElementById('ac-style-lbl');
           if (stEl) stEl.textContent = r.data.script_style === 'old_classical_jawi_or_mixed' ? 'Old Classical Jawi' : 'Modern Jawi';
@@ -5455,7 +5518,9 @@
       } catch (_) {}
     };
     var schedulePreview = function () {
+      ac.jawiText = jawiTa.value;
       ac.rumiManualOverride = false;
+      syncOcrSubmitState();
       renderOcrLiveDiff();
       clearTimeout(ac.previewTimer);
       ac.previewTimer = setTimeout(runPreview, 250);
@@ -5463,6 +5528,7 @@
     jawiTa.addEventListener('input', schedulePreview);
     rumiTa.addEventListener('input', function () {
       ac.rumiText = rumiTa.value;
+      syncOcrSubmitState();
       ac.rumiManualOverride = true;
       renderOcrLiveDiff();
     });
@@ -5623,7 +5689,7 @@
       '    <div class="ac-dropzone-empty" id="ac-no-img-hint">' +
       AC_ICONS.imageLg +
       '      <strong>Upload, drop, or press Ctrl+V to paste a photo</strong>' +
-      '      <span>JPEG, PNG, WEBP · YuNet 5-point aligned for MobileFaceNet 512-D</span>' +
+      '      <span data-ac-face-model-sub="1">JPEG, PNG, WEBP · YuNet 5-point aligned for ' + esc(ac.faceModelLabel) + '</span>' +
       '    </div>' +
       '  </div>' +
       '  <div class="ac-slider-row">' +
@@ -5700,7 +5766,7 @@
       '<span class="ac-footer-note">' +
       (ac.isAdmin ? 'Admin session · enrolls face vector &amp; profile directly' : 'Guest mode · submits REQ-* for Admin approval') +
       '</span>' +
-      '<button type="button" class="ac-btn ac-btn-primary" id="ac-enr-submit">' +
+      '<button type="button" class="ac-btn ac-btn-primary" id="ac-enr-submit" disabled>' +
       (ac.isAdmin ? 'Enroll Now' : 'Submit Enrollment for Approval') +
       '</button>';
 
@@ -5715,6 +5781,18 @@
         }
       }
       return '';
+    }
+
+    function syncEnrollSubmitState() {
+      var subBtn = document.getElementById('ac-enr-submit');
+      if (!subBtn) return;
+      var hasPhoto = !!(ac.enrollImg || ac.enrollImgSrc || ac.croppedDataUrl);
+      var nameIn = document.getElementById('ac-enr-name');
+      var exSel = document.getElementById('ac-enr-existing');
+      var hasIdentity = ac.enrollMode === 'existing'
+        ? !!(exSel && String(exSel.value || '').trim())
+        : !!(nameIn && String(nameIn.value || '').trim());
+      subBtn.disabled = !(hasPhoto && hasIdentity);
     }
 
     function syncEnrollModeUi() {
@@ -5740,6 +5818,7 @@
       if (existNote) existNote.style.display = skipDetails ? 'flex' : 'none';
       if (ln) ln.classList.toggle('ac-selected', ac.enrollMode === 'new');
       if (le) le.classList.toggle('ac-selected', ac.enrollMode === 'existing');
+      syncEnrollSubmitState();
     }
 
     // Toggle New vs Existing Person
@@ -5752,6 +5831,10 @@
     var enrNameField = document.getElementById('ac-enr-name');
     if (enrNameField) {
       enrNameField.addEventListener('input', syncEnrollModeUi);
+    }
+    var enrExistSel = document.getElementById('ac-enr-existing');
+    if (enrExistSel) {
+      enrExistSel.addEventListener('change', syncEnrollSubmitState);
     }
     syncEnrollModeUi();
 
@@ -5766,9 +5849,11 @@
       if (!img) {
         ctx.clearRect(0, 0, canvas.width, canvas.height);
         if (stage) stage.classList.remove('ac-has-image');
+        syncEnrollSubmitState();
         return;
       }
       if (stage) stage.classList.add('ac-has-image');
+      syncEnrollSubmitState();
       var rot = ((ac.rotateDeg % 360) + 360) % 360;
       var swapped = (rot === 90 || rot === 270);
       var srcW = swapped ? img.naturalHeight : img.naturalWidth;
@@ -6147,15 +6232,11 @@
     return btn;
   }
 
+  // Contextual-only Canvas: remove global persistent chat rail toggle so Canvas never appears as an
+  // empty 3-tab drawer on unrelated chats. Staff can still launch Canvas from contextual links or Admin Portal.
   function mountCanvasButton() {
-    var anchorBtn = document.getElementById('rf-admin-rail-btn');
-    if (!anchorBtn || !anchorBtn.parentElement) return;
     var existing = document.getElementById(RAIL_BTN_ID);
-    if (existing) {
-      if (existing.previousElementSibling !== anchorBtn) anchorBtn.insertAdjacentElement('afterend', existing);
-      return;
-    }
-    anchorBtn.insertAdjacentElement('afterend', createCanvasRailButton());
+    if (existing) existing.remove();
   }
 
   // Intercept any chat link matching `#arkib-canvas:<mode>:<id>` -> opens ONLY that specific workbench!
@@ -6294,7 +6375,7 @@
         return '<option value="' + esc(doc.slug) + '"' + sel + '>' + esc(doc.title || doc.slug) + ' (' + Number(doc.revision_count || 0) + ' rev)</option>';
       }).join('');
 
-    var docSectionHtml = docs.length
+    var docSectionHtml = (ac.isAdmin && docs.length)
       ? '<section class="ac-section">' +
         '  <div class="ac-section-head">' +
         '    <span class="ac-section-label">' + AC_ICONS.fileText + '<span>Select Archived Document</span></span>' +
@@ -6469,7 +6550,16 @@
     body.innerHTML = docSectionHtml + uploadSectionHtml + imageStageHtml + consHtml + pagesHtml + metaHtml + fidelityHtml;
     footer.innerHTML =
       '<span class="ac-footer-note">Local archival analysis · 0 LLM tokens</span>' +
-      '<button type="button" class="ac-btn ac-btn-primary" id="ac-cmp-run-btn">Compare Uploaded Files</button>';
+      '<button type="button" class="ac-btn ac-btn-primary" id="ac-cmp-run-btn" disabled>Compare Uploaded Files</button>';
+
+    function syncCompareSubmitState() {
+      var btn = document.getElementById('ac-cmp-run-btn');
+      if (!btn) return;
+      var sel = document.getElementById('ac-cmp-doc-sel');
+      var hasFiles = !!(ac.cmpBeforeFile && ac.cmpAfterFile);
+      var hasDoc = !!(ac.isAdmin && sel && String(sel.value || '').trim());
+      btn.disabled = !(hasFiles || hasDoc);
+    }
 
     // Bind custom dropzones (click + drag-and-drop)
     function bindDropCard(cardId, inputId, lblId, slotKey) {
@@ -6482,6 +6572,7 @@
         ac[slotKey] = f;
         card.classList.add('ac-selected');
         if (lbl) lbl.textContent = f.name;
+        syncCompareSubmitState();
       }
       input.addEventListener('change', function () {
         if (input.files && input.files[0]) applyFile(input.files[0]);
@@ -6524,6 +6615,11 @@
     if (docBtn) {
       docBtn.onclick = function () { runDocumentComparison(docBtn, 'Compare Original vs Latest'); };
     }
+    var docSelEl = document.getElementById('ac-cmp-doc-sel');
+    if (docSelEl) {
+      docSelEl.addEventListener('change', syncCompareSubmitState);
+    }
+    syncCompareSubmitState();
 
     // Bind Sticky Footer Primary CTA (Compare Two Uploaded Files; falls back to selected document if no files chosen)
     var runBtn = document.getElementById('ac-cmp-run-btn');
