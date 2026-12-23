@@ -4130,21 +4130,9 @@ pub fn plan_deterministic(user_text: &str, has_image: bool) -> ExecutionPlan {
         reasons.push("translate via DBP gate");
     }
 
-    // 4. Biometric Face ID / Identity Search (strictly higher precedence than holistic_image_analysis)
-    let wants_face = low.contains("who is")
-        || low.contains("siapa")
-        || low.contains("cam individu")
-        || low.contains("cam wajah")
-        || low.contains("kenal pasti wajah")
-        || low.contains("padankan wajah")
-        || low.contains("wajah berdaftar")
-        || low.contains("face recognition")
-        || low.contains("identify face")
-        || low.contains("identify this person")
-        || low.contains("identify person")
-        || low.contains("face id")
-        || low.contains("recognise")
-        || low.contains("recognize");
+    // 4. Biometric Face ID / Identity Search (strictly higher precedence than holistic_image_analysis
+    // and Layer 1 Ollama reasoning — unified with Guest face-identification phrasings)
+    let wants_face = is_guest_face_identify_prompt(&prompt_only);
     if wants_face {
         steps.push(SkillStep {
             agent: "face_biometrics".into(),
@@ -9938,5 +9926,66 @@ mod tests {
         assert!(!guest_turn_requires_face_gate("Pulihkan gambar ini", true, false));
         assert!(!guest_turn_requires_face_gate("Enhance this photo using 4x super-resolution", true, false));
         assert!(!guest_turn_requires_face_gate("Baca tulisan Jawi dalam gambar ini", true, false));
+    }
+
+    #[test]
+    fn test_who_is_this_with_image_routes_to_fast_face_path_staff_and_guest_no_ollama() {
+        // Common EN/BM person-identification phrases with an attached image must hit the fast
+        // deterministic face-match path in Staff mode (YuNet + MobileFaceNet, zero Ollama call)
+        // AND the immediate Guest consent gate in Guest mode (zero Ollama call).
+        let phrases = [
+            ("who is this", true),
+            ("who is this person", true),
+            ("identify this person", true),
+            ("Identify the person in this photo", true),
+            ("identify him", true),
+            ("identify her", true),
+            ("siapa ini", false),
+            ("siapa orang ini", false),
+            ("kenal pasti orang ini", false),
+        ];
+        for (phrase, expected_en) in phrases {
+            // 1. Staff mode: Layer 0 deterministic plan -> single `face_biometrics` / `identify_faces` step
+            //    (NEVER `holistic_image_analysis` and NEVER empty Layer 1 Ollama fallback)
+            let plan = plan_deterministic(phrase, true);
+            assert_eq!(plan.router_layer, "layer0_deterministic", "Must stay Layer 0 for '{phrase}'");
+            assert_eq!(
+                plan.steps.len(),
+                1,
+                "Expected single fast face step for '{phrase}', got {:?}",
+                plan.steps
+            );
+            assert_eq!(
+                plan.steps[0].agent, "face_biometrics",
+                "Expected face_biometrics (no Ollama) for '{phrase}', got {:?}",
+                plan.steps
+            );
+            assert_eq!(
+                plan.steps[0].action, "identify_faces",
+                "Expected identify_faces action for '{phrase}', got {:?}",
+                plan.steps
+            );
+
+            // 2. Guest mode: immediate consent prompt before any YuNet/Ollama inference
+            assert!(
+                guest_turn_requires_face_gate(phrase, true, false),
+                "Guest face gate must intercept '{phrase}' with image"
+            );
+            assert_eq!(
+                evaluate_guest_face_pre_consent_status(phrase, true, false, false, false),
+                Some(GuestFaceStatus::ConsentRequired),
+                "Unconsented Guest '{phrase}' with image must return ConsentRequired immediately"
+            );
+            assert_eq!(
+                evaluate_guest_face_pre_consent_status(phrase, true, false, true, false),
+                None,
+                "Consented Guest '{phrase}' with image must proceed directly to fast face check"
+            );
+            assert_eq!(
+                prefers_english_for_image_prompt(phrase),
+                expected_en,
+                "Unexpected EN/BM detection for '{phrase}'"
+            );
+        }
     }
 }

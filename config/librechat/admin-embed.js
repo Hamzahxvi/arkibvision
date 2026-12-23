@@ -9352,12 +9352,18 @@
         meta.finalSec = Math.max(0.2, (Date.now() - meta.startedAt) / 1000);
       }
 
+      var isEnCancel = isCancelled && (
+        turnEl.getAttribute('data-arkib-cancelled-lang') === 'en' ||
+        prefersEnglishCancelPrompt(findPrecedingUserPrompt(turnEl))
+      );
       var pair = TURN_TITLES[meta.toolKey] || ['Preparing archival response…', 'Prepared archival response'];
-      var label = isCancelled ? 'Proses dibatalkan' : (isRunning ? pair[0] : pair[1]);
+      var label = isCancelled
+        ? (isEnCancel ? 'Process cancelled' : 'Proses dibatalkan')
+        : (isRunning ? pair[0] : pair[1]);
       var rightLabel = '';
 
       if (isCancelled) {
-        rightLabel = 'Dihentikan oleh anda';
+        rightLabel = isEnCancel ? 'Stopped by you' : 'Dihentikan oleh anda';
       } else if (isRunning) {
         var elSec = Math.max(0, (Date.now() - meta.startedAt) / 1000);
         var eta = getEstimatedInfo(meta.toolKey);
@@ -9380,7 +9386,7 @@
         return;
       }
       meta.el.style.display = '';
-      var statusPillHtml = '<span class="a2ui-status-pill is-cancelled">Dibatalkan</span>';
+      var statusPillHtml = '<span class="a2ui-status-pill is-cancelled">' + (isEnCancel ? 'Cancelled' : 'Dibatalkan') + '</span>';
       var sig = label + '|' + rightLabel + '|' + isRunning + '|' + isCancelled + '|' + isCollapsed + '|' + (!!tInfo.flowState);
       if (meta.lastSig !== sig) {
         meta.lastSig = sig;
@@ -9579,26 +9585,69 @@
     __chat_text__: 'penjanaan jawapan arkib'
   };
 
+  var CANCEL_TASK_EN = {
+    arkib_identify_faces: 'face recognition',
+    arkib_detect_faces: 'face detection',
+    arkib_enhance_image: 'image restoration and enhancement',
+    arkib_decode_jawi: 'Jawi transcription',
+    arkib_ocr_document: 'document text scanning (OCR)',
+    arkib_assess_conservation: 'image conservation assessment',
+    arkib_detect_authenticity: 'image authenticity check',
+    arkib_analyze_image: 'archival image analysis',
+    arkib_compare_before_after: 'before-and-after comparison',
+    arkib_search_identity: 'identity profile search',
+    arkib_list_identities: 'identity directory listing',
+    arkib_search_documents: 'archive document search',
+    arkib_summarize_document: 'archive document summary',
+    arkib_search_locations: 'heritage location search',
+    arkib_verify_integrity: 'archive integrity check',
+    __chat_image__: 'image analysis',
+    __chat_text__: 'archival response generation'
+  };
+
+  function prefersEnglishCancelPrompt(prompt) {
+    var t = String(prompt || '').trim();
+    if (!t) return false;
+    var low = t.toLowerCase();
+    if (/\b(siapa|terangkan|jelaskan|huraikan|imej|gambar|foto|apakah|apa ini|ringkaskan|analisis|bahasa melayu|tulisan|kenal pasti|maklumat|cari rekod|pulihkan|tajamkan|baca|wajah|orang ini|lelaki ini|wanita ini|ini)\b/.test(low)) {
+      return false;
+    }
+    return /\b(who is|who's|identify|describe|what is|what does|explain|analyze|analyse|tell me|details|search|summarize|translate|restore|enhance|upscale|this person|this photo|this image|this picture|him|her|check|read|show me)\b/.test(low)
+      || /^[a-z0-9\s.,?!'"-]+$/i.test(t);
+  }
+
   var CANCEL_ICO_SVG = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/></svg>';
   var RETRY_SM_SVG = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg>';
 
   function buildCancelledCard(taskKey, retryPrompt) {
-    var taskLabel = CANCEL_TASK_BM[taskKey] || 'pemprosesan arkib';
+    var isEn = prefersEnglishCancelPrompt(retryPrompt);
+    var taskLabel = isEn
+      ? (CANCEL_TASK_EN[taskKey] || 'archival processing')
+      : (CANCEL_TASK_BM[taskKey] || 'pemprosesan arkib');
+    var titleText = isEn
+      ? ('You cancelled the ' + taskLabel + ' process')
+      : ('Anda telah membatalkan proses ' + taskLabel);
+    var descText = isEn
+      ? 'This process was stopped before completion. No records, profiles, or images were modified in the archive database. You can retry or choose another action below.'
+      : 'Proses ini telah dihentikan sebelum selesai. Tiada rekod, profil, atau gambar yang diubah dalam pangkalan data arkib. Anda boleh cuba semula atau pilih tindakan lain di bawah.';
+    var retryLabel = isEn ? 'Retry' : 'Cuba Semula';
+    var pickLabel = isEn ? 'Choose Another Action' : 'Pilih Tindakan Lain';
     var card = document.createElement('div');
     card.className = 'a2ui-cancel-card';
     card.setAttribute('data-a2ui-cancel-card', '1');
+    card.setAttribute('data-a2ui-cancel-lang', isEn ? 'en' : 'bm');
     card.innerHTML =
       '<div class="a2ui-cancel-head">' +
       '<span class="a2ui-cancel-ico">' + CANCEL_ICO_SVG + '</span>' +
       '<div>' +
-      '<h4 class="a2ui-cancel-title">Anda telah membatalkan proses ' + escHtml(taskLabel) + '</h4>' +
-      '<p class="a2ui-cancel-desc">Proses ini telah dihentikan sebelum selesai. Tiada rekod, profil, atau gambar yang diubah dalam pangkalan data arkib. Anda boleh cuba semula atau pilih tindakan lain di bawah.</p>' +
+      '<h4 class="a2ui-cancel-title">' + escHtml(titleText) + '</h4>' +
+      '<p class="a2ui-cancel-desc">' + escHtml(descText) + '</p>' +
       '</div></div>' +
       '<div class="a2ui-cancel-actions">' +
       (retryPrompt
-        ? '<button type="button" class="a2ui-cancel-btn is-primary" data-cancel-retry="1">' + RETRY_SM_SVG + '<span>Cuba Semula</span></button>'
+        ? '<button type="button" class="a2ui-cancel-btn is-primary" data-cancel-retry="1">' + RETRY_SM_SVG + '<span>' + escHtml(retryLabel) + '</span></button>'
         : '') +
-      '<button type="button" class="a2ui-cancel-btn" data-cancel-pick="1"><span>Pilih Tindakan Lain</span></button>' +
+      '<button type="button" class="a2ui-cancel-btn" data-cancel-pick="1"><span>' + escHtml(pickLabel) + '</span></button>' +
       '</div>';
 
     var retryBtn = card.querySelector('[data-cancel-retry]');
@@ -9780,6 +9829,21 @@
         !!turnEl.querySelector('.arkib-flow-card.is-running') ||
         (turnEl === lastTurn && (stopBtnVisible || etaState.generating || (etaState.lastSendAt > 0 && (Date.now() - etaState.lastSendAt) < 10000)));
 
+      var turnFullText = (turnEl.textContent || '').trim();
+      var hasProviderError = /The model provider could not complete this request|Connection error\.?|Something went wrong|An error occurred while processing|Request timed out|ECONNREFUSED|Failed to fetch|NetworkError|502 Bad Gateway|503 Service Unavailable|504 Gateway Timeout/i.test(turnFullText)
+        || !!turnEl.querySelector('.border-red-500, .text-red-500, [role="alert"]');
+
+      if (hasProviderError) {
+        if (turnEl.getAttribute('data-arkib-cancelled') === '1') {
+          turnEl.removeAttribute('data-arkib-cancelled');
+          turnEl.removeAttribute('data-arkib-cancelled-lang');
+        }
+        turnEl.removeAttribute('data-arkib-blank-since');
+        var errStaleCard = turnEl.querySelector('[data-a2ui-cancel-card="1"]');
+        if (errStaleCard) errStaleCard.remove();
+        return;
+      }
+
       if (isActivelyRunning || (hasNonCancelledFlow && !cancelledNodes.length) || mdText.length >= 24 || hasMedia) {
         if (turnEl.getAttribute('data-arkib-cancelled') === '1') {
           turnEl.removeAttribute('data-arkib-cancelled');
@@ -9816,24 +9880,18 @@
         !hasMedia
       );
 
-      // 4. Settled blank / interrupted assistant turn rescue (only if empty & idle > 2s, never on brand-new turns)
-      var isBlankInterruptedTurn = false;
-      if (!stopBtnVisible && !etaState.generating && mdText.length === 0 && !hasMedia && !hasNonCancelledFlow) {
-        var firstSeenBlank = Number(turnEl.getAttribute('data-arkib-blank-since') || '0');
-        if (!firstSeenBlank) {
-          turnEl.setAttribute('data-arkib-blank-since', String(Date.now()));
-        } else if ((Date.now() - firstSeenBlank) >= 2200) {
-          isBlankInterruptedTurn = true;
-        }
-      } else {
-        turnEl.removeAttribute('data-arkib-blank-since');
-      }
-
-      if (!cancelledNodes.length && !userStoppedThisTurn && !savedCancelledTurn && !isBlankInterruptedTurn) {
+      // Only show the user-cancelled card when the user actually aborted/stopped the request,
+      // when LibreChat rendered an explicit Cancelled tool node, or when reopening a persisted user-cancelled turn.
+      if (!cancelledNodes.length && !userStoppedThisTurn && !savedCancelledTurn) {
         return;
       }
 
+      var retryPrompt = (savedConv && savedConv.prompt) ||
+        ((turnEl === lastTurn) ? (etaState.lastCancelledPrompt || etaState.lastPrompt) : '') ||
+        findPrecedingUserPrompt(turnEl);
+      var isEnCancel = prefersEnglishCancelPrompt(retryPrompt);
       turnEl.setAttribute('data-arkib-cancelled', '1');
+      turnEl.setAttribute('data-arkib-cancelled-lang', isEnCancel ? 'en' : 'bm');
 
       // Hide raw "Cancelled in arkib-tools" nodes (React-safe!)
       cancelledNodes.forEach(function (el) {
@@ -9856,9 +9914,6 @@
       var taskKey = (tInfo && tInfo.key && tInfo.key !== '__chat_text__')
         ? tInfo.key
         : ((savedConv && savedConv.taskKey) || etaState.lastCancelledKey || etaState.etaKey || '__chat_text__');
-      var retryPrompt = (savedConv && savedConv.prompt) ||
-        ((turnEl === lastTurn) ? (etaState.lastCancelledPrompt || etaState.lastPrompt) : '') ||
-        findPrecedingUserPrompt(turnEl);
       var cancelCard = buildCancelledCard(taskKey, retryPrompt);
 
       // Persist cancelled state for this conversation so revisiting it later is NEVER blank!
@@ -10166,10 +10221,13 @@
           });
         }
         renderEtaBar('cancelled', totalSec);
+        var isEnToast = prefersEnglishCancelPrompt(etaState.lastCancelledPrompt || etaState.lastPrompt);
         showProcessNotification(
           'cancelled',
-          'Dibatalkan · ' + chatTitle,
-          'Anda telah membatalkan proses ini. Tiada rekod arkib diubah.',
+          (isEnToast ? 'Cancelled · ' : 'Dibatalkan · ') + chatTitle,
+          isEnToast
+            ? 'You cancelled this process. No archive records were modified.'
+            : 'Anda telah membatalkan proses ini. Tiada rekod arkib diubah.',
           ''
         );
         etaState.hideTimer = setTimeout(function () {
