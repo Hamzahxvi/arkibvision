@@ -11774,13 +11774,14 @@
         cWrap.appendChild(cRes);
         box.appendChild(cWrap);
       }
-      // Compact 2-column / horizontal-row photo gallery layout for profile photo galleries
+      // Compact 2-column / horizontal-row photo gallery layout with stacked caption & collapsible Tags (N) toggle
       if (!box.getAttribute('data-arkib-gallery-enhanced') && /^(Public Archive Photos|All Stored Photos|Matching Profile Photos|Foto Arkib Awam|Semua Foto Tersimpan|Foto Profil Sepadan)\s*[—-]/im.test(txt)) {
         var galParas = Array.prototype.slice.call(box.querySelectorAll('p')).filter(function (p) {
           return !!p.querySelector('img[src*="/public/profile-photo/"], img[src*="/staff/profile-photo/"]');
         });
-        if (galParas.length >= 2) {
+        if (galParas.length >= 1) {
           box.setAttribute('data-arkib-gallery-enhanced', '1');
+          var isBmGal = /^(Foto Arkib Awam|Semua Foto Tersimpan|Foto Profil Sepadan)\s*[—-]/im.test(txt);
           var grid = document.createElement('div');
           grid.className = 'arkib-photo-grid';
           galParas[0].parentNode.insertBefore(grid, galParas[0]);
@@ -11792,22 +11793,73 @@
             var thumbWrap = document.createElement('div');
             thumbWrap.className = 'arkib-photo-thumb';
             thumbWrap.appendChild(img);
+
+            // Extract tag pills (<code>) and clean caption text separately so Tags never sit inline with caption
+            var tagTexts = [];
+            Array.prototype.slice.call(p.querySelectorAll('code')).forEach(function (cEl) {
+              var tv = (cEl.textContent || '').trim();
+              if (tv) tagTexts.push(tv);
+              cEl.remove();
+            });
+            Array.prototype.slice.call(p.querySelectorAll('strong, b')).forEach(function (sEl) {
+              var st = (sEl.textContent || '').trim();
+              if (/^Tags?:?$/i.test(st)) sEl.remove();
+            });
+            var captionText = (p.textContent || '').replace(/\s+/g, ' ').trim();
+
             var bodyWrap = document.createElement('div');
             bodyWrap.className = 'arkib-photo-body';
-            while (p.firstChild) {
-              var ch = p.firstChild;
-              if (ch.nodeType === 1 && ch.tagName === 'BR' && !bodyWrap.childNodes.length) {
-                p.removeChild(ch);
-              } else {
-                bodyWrap.appendChild(ch);
-              }
+
+            var capEl = document.createElement('div');
+            if (captionText) {
+              capEl.className = 'arkib-photo-caption';
+              capEl.textContent = captionText;
+            } else {
+              capEl.className = 'arkib-photo-caption arkib-photo-muted';
+              capEl.textContent = tagTexts.length
+                ? (isBmGal ? 'Tiada kapsyen lagi' : 'No caption yet')
+                : (isBmGal ? 'Foto arkib tersimpan' : 'Stored archive photo');
             }
-            if (!(bodyWrap.textContent || '').trim()) {
-              var emptyNote = document.createElement('span');
-              emptyNote.className = 'arkib-photo-muted';
-              emptyNote.textContent = /Foto/i.test(txt) ? 'Foto arkib tersimpan' : 'Stored archive photo';
-              bodyWrap.appendChild(emptyNote);
+            bodyWrap.appendChild(capEl);
+
+            if (tagTexts.length) {
+              var tagsWrap = document.createElement('div');
+              tagsWrap.className = 'arkib-photo-tags-wrap';
+
+              var toggleBtn = document.createElement('button');
+              toggleBtn.type = 'button';
+              toggleBtn.className = 'arkib-photo-tags-toggle';
+              toggleBtn.setAttribute('aria-expanded', 'false');
+              toggleBtn.innerHTML =
+                '<span>' + (isBmGal ? 'Tag' : 'Tags') + ' (' + tagTexts.length + ')</span>' +
+                '<span class="arkib-photo-chevron" aria-hidden="true">▾</span>';
+
+              var drawer = document.createElement('div');
+              drawer.className = 'arkib-photo-tags-drawer';
+              tagTexts.forEach(function (tStr) {
+                var pill = document.createElement('span');
+                pill.className = 'arkib-photo-tag-pill';
+                pill.textContent = tStr;
+                drawer.appendChild(pill);
+              });
+
+              toggleBtn.onclick = function () {
+                var open = !drawer.classList.contains('is-open');
+                drawer.classList.toggle('is-open', open);
+                toggleBtn.classList.toggle('is-open', open);
+                toggleBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+              };
+
+              tagsWrap.appendChild(toggleBtn);
+              tagsWrap.appendChild(drawer);
+              bodyWrap.appendChild(tagsWrap);
+            } else {
+              var noTagEl = document.createElement('div');
+              noTagEl.className = 'arkib-photo-no-tags';
+              noTagEl.textContent = isBmGal ? 'Tiada tag lagi' : 'No tags yet';
+              bodyWrap.appendChild(noTagEl);
             }
+
             card.appendChild(thumbWrap);
             card.appendChild(bodyWrap);
             grid.appendChild(card);
