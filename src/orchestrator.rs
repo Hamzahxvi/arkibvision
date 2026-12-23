@@ -429,6 +429,20 @@ pub fn is_guest_restricted_attribute_query(prompt: &str) -> bool {
         || low.contains("in the photo")
         || low.contains("dalam foto")
         || low.contains("dalam gambar")
+        || low.contains("show me his photo")
+        || low.contains("show me her photo")
+        || low.contains("his photo")
+        || low.contains("her photo")
+        || low.contains("photo that")
+        || low.contains("photos of")
+        || low.contains("other photo")
+        || low.contains("all photo")
+        || low.contains("wear ")
+        || low.contains("songkok")
+        || low.contains("gambar dia")
+        || low.contains("foto dia")
+        || low.contains("gambar lain")
+        || low.contains("foto lain")
         || low.contains("describe him")
         || low.contains("describe her")
         || low.contains("wearing")
@@ -1162,6 +1176,29 @@ pub async fn evaluate_guest_face_turn(
             );
             return Some(followup_reply);
         }
+        // Fail closed on any unrecognized/visual follow-up against a disclosed profile in Guest Mode
+        // so it can NEVER fall through to Staff `face_biometrics` or reuse a cached upload image!
+        let reference = next_guest_face_reference();
+        trace_update_last(
+            if is_en { "Checking guest session policy" } else { "Menyemak dasar sesi tetamu" },
+            if is_en { "Only public archive follow-up actions are permitted in guest mode" } else { "Hanya tindakan susulan arkib awam dibenarkan dalam mod tetamu" },
+            "done",
+        );
+        append_guest_face_audit(
+            &base_dir,
+            &GuestFaceAuditRecord {
+                reference: reference.clone(),
+                guest_session_id: ctx.session_id_hash.clone(),
+                role: "guest".to_string(),
+                status: GuestFaceStatus::NotPermitted.as_en_label().to_string(),
+                confidence_band: ConfidenceBand::None.as_str().to_string(),
+                timestamp: chrono::Utc::now().to_rfc3339(),
+                policy_decision: "denied_identity_query".to_string(),
+                consent_granted: ctx.consent_granted,
+                consent_version: ctx.consent_version.clone(),
+            },
+        );
+        return Some(format_guest_face_card(GuestFaceStatus::NotPermitted, &reference, is_en));
     }
 
     // 0b. Text-only `"who is <name>"` / `"siapa <name>"` lookup (no image attached, NO face-consent gate required!)
@@ -2666,6 +2703,12 @@ pub fn prefers_english_for_image_prompt(prompt_only: &str) -> bool {
         || low.contains("this image")
         || low.contains("this photo")
         || low.contains("this picture")
+        || low.contains("show me")
+        || low.contains("his photo")
+        || low.contains("her photo")
+        || low.contains("photo that")
+        || low.contains("wear ")
+        || low.contains("wearing")
         || low.contains("summarize")
         || low.contains("summary")
         || low.contains("profile")
@@ -7541,6 +7584,34 @@ pub async fn run_orchestrator_turn_with_context(
         }
     }
 
+    // Defense-in-depth: Guest Mode can NEVER execute Staff `face_biometrics` steps
+    if ctx.role == AccessRole::Guest
+        && plan.steps.iter().any(|s| s.agent == "face_biometrics")
+    {
+        let is_en = prefers_english_for_image_prompt(&prompt_only);
+        let reference = next_guest_face_reference();
+        trace_update_last(
+            if is_en { "Checking guest session policy" } else { "Menyemak dasar sesi tetamu" },
+            if is_en { "Biometric staff directory access is restricted in guest mode" } else { "Akses direktori biometrik kakitangan terhad dalam mod tetamu" },
+            "done",
+        );
+        append_guest_face_audit(
+            &service.cfg.project_root.join("data"),
+            &GuestFaceAuditRecord {
+                reference: reference.clone(),
+                guest_session_id: ctx.session_id_hash.clone(),
+                role: "guest".to_string(),
+                status: GuestFaceStatus::NotPermitted.as_en_label().to_string(),
+                confidence_band: ConfidenceBand::None.as_str().to_string(),
+                timestamp: chrono::Utc::now().to_rfc3339(),
+                policy_decision: "denied_identity_query".to_string(),
+                consent_granted: ctx.consent_granted,
+                consent_version: ctx.consent_version.clone(),
+            },
+        );
+        return format_guest_face_card(GuestFaceStatus::NotPermitted, &reference, is_en);
+    }
+
     execute_plan(service, plan, user_text, image_path).await
 }
 
@@ -8653,11 +8724,20 @@ mod tests {
         let denial_en = format_guest_face_card(GuestFaceStatus::NotPermitted, "AV-1223-0009", true);
         assert!(!denial_en.contains("![") && !denial_en.contains("/public/profile-photo/"));
 
-        // 2. Bug A: "Search related public archive records for Lando Zawawi." stays in English
+        // 2. Bug A: "Search related public archive records for Lando Zawawi." & "show me his photo that wear songkok" stay in English
         let q_related = "Search related public archive records for Lando Zawawi.";
         assert!(
             prefers_english_for_image_prompt(q_related),
             "Option 1 related-records English query must detect English"
+        );
+        let q_songkok = "show me his photo that wear songkok";
+        assert!(
+            prefers_english_for_image_prompt(q_songkok),
+            "English visual follow-up must detect English: {q_songkok}"
+        );
+        assert!(
+            is_guest_restricted_attribute_query(q_songkok),
+            "Guest visual photo follow-up must be blocked as restricted attribute query"
         );
 
         // 3. Bug B: search_related_archive_records filters out restricted records & returns real public matches

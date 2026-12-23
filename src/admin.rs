@@ -387,12 +387,13 @@ fn rewrite_admin_urls_for_guest(val: &mut Value) {
 async fn auth_middleware(State(state): State<AdminState>, req: Request, next: Next) -> Response {
     let path = req.uri().path();
     let method = req.method();
-    // Public read-only archival media, standalone Web UI, & fail-closed public portrait route
+    // Public read-only archival media, standalone Web UI, fail-closed public portrait, & signed Staff portrait
     if method == Method::GET
         && (path.starts_with("/media/")
             || path == "/ui"
             || path.starts_with("/ui/")
-            || path.starts_with("/public/profile-photo/"))
+            || path.starts_with("/public/profile-photo/")
+            || path.starts_with("/staff/profile-photo/"))
     {
         return next.run(req).await;
     }
@@ -475,6 +476,10 @@ pub fn admin_router(state: AdminState) -> Result<Router, String> {
         .route(
             "/public/profile-photo/{profile_slug}",
             get(public_profile_photo),
+        )
+        .route(
+            "/staff/profile-photo/{profile_slug}/{*filename}",
+            get(staff_profile_photo),
         )
         .route("/admin/api/approve/{request_id}", post(admin_approve))
         .route("/admin/api/reject/{request_id}", post(admin_reject))
@@ -1064,6 +1069,132 @@ async fn public_profile_photo(
         [
             (header::CONTENT_TYPE, "image/jpeg"),
             (header::CACHE_CONTROL, "public, max-age=300"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        ],
+        bytes,
+    )
+        .into_response()
+}
+
+/// Computes a hex SHA-256 keyed signature for a short-lived Staff portrait URL.
+pub fn sign_staff_profile_photo_token(
+    secret: &str,
+    slug: &str,
+    filename: &str,
+    exp: u64,
+) -> String {
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    h.update(b"arkib_staff_photo_v1|");
+    h.update(secret.as_bytes());
+    h.update(b"|");
+    h.update(slug.as_bytes());
+    h.update(b"|");
+    h.update(filename.as_bytes());
+    h.update(b"|");
+    h.update(exp.to_string().as_bytes());
+    let digest = h.finalize();
+    digest.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Constant-time verification of a short-lived signed Staff portrait URL token.
+pub fn verify_staff_profile_photo_token(
+    secret: &str,
+    slug: &str,
+    filename: &str,
+    exp: u64,
+    sig: &str,
+) -> bool {
+    if secret.trim().is_empty() || sig.trim().is_empty() {
+        return false;
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    if exp <= now {
+        return false;
+    }
+    let expected = sign_staff_profile_photo_token(secret, slug, filename, exp);
+    let a = expected.as_bytes();
+    let b = sig.trim().as_bytes();
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+#[derive(Deserialize)]
+struct StaffPhotoQuery {
+    exp: Option<u64>,
+    sig: Option<String>,
+}
+
+async fn staff_profile_photo(
+    State(state): State<AdminState>,
+    AxumPath((slug, filename)): AxumPath<(String, String)>,
+    Query(q): Query<StaffPhotoQuery>,
+) -> Response {
+    let Some(clean_name) = safe_filename(&filename) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let Some(exp) = q.exp else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let Some(sig) = q.sig.as_deref() else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    if !verify_staff_profile_photo_token(
+        &state.service.cfg.admin_key,
+        slug.trim(),
+        clean_name,
+        exp,
+        sig,
+    ) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    if state.service.admin_profile_identity(&slug).is_none() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let path = state
+        .service
+        .cfg
+        .profile_dir
+        .join(slug.trim())
+        .join("images")
+        .join(clean_name);
+    if !path.is_file() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let bytes_opt = tokio::task::spawn_blocking(move || {
+        let img = image::open(&path).ok()?;
+        let (w, h) = (img.width(), img.height());
+        let resized = if w.max(h) > 600 {
+            img.resize(600, 600, image::imageops::FilterType::Lanczos3)
+        } else {
+            img
+        };
+        let rgb = resized.to_rgb8();
+        let mut out = std::io::Cursor::new(Vec::new());
+        let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 85);
+        enc.encode_image(&rgb).ok()?;
+        Some(out.into_inner())
+    })
+    .await
+    .ok()
+    .flatten();
+    let Some(bytes) = bytes_opt else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    (
+        StatusCode::OK,
+        [
+            (header::CONTENT_TYPE, "image/jpeg"),
+            (header::CACHE_CONTROL, "private, max-age=300"),
             (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
         ],
         bytes,
@@ -4193,6 +4324,20 @@ mod tests {
         // 3. unknown slug & path traversal return None (-> 404 Not Found)
         assert!(load_public_profile_photo_bytes_in_dir(&tmp, "nonexistent_slug").is_none());
         assert!(load_public_profile_photo_bytes_in_dir(&tmp, "../public_person").is_none());
+
+        // 4. Signed Staff portrait URL token verification (fail-closed on tampered/expired/missing)
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let future_exp = now + 600;
+        let past_exp = now.saturating_sub(10);
+        let sig = sign_staff_profile_photo_token("secret-key", "restricted_person", "secret_01.png", future_exp);
+        assert!(verify_staff_profile_photo_token("secret-key", "restricted_person", "secret_01.png", future_exp, &sig));
+        assert!(!verify_staff_profile_photo_token("secret-key", "restricted_person", "secret_01.png", past_exp, &sig));
+        assert!(!verify_staff_profile_photo_token("secret-key", "other_person", "secret_01.png", future_exp, &sig));
+        assert!(!verify_staff_profile_photo_token("wrong-key", "restricted_person", "secret_01.png", future_exp, &sig));
+        assert!(!verify_staff_profile_photo_token("secret-key", "restricted_person", "secret_01.png", future_exp, ""));
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

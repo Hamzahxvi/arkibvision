@@ -1769,19 +1769,33 @@ body.ac-canvas-open #rf-admin-stage {
   right: var(--ac-width, 46vw) !important;
   transition: right 0.16s ease;
 }
-/* Split-pane chat bottom clearance so scroll-down chevron & Langkah Seterusnya never overlap the composer */
+/* Split-pane chat bottom clearance so scroll-down chevron clears last card without a large dark gap */
 body.ac-canvas-open main [role="log"],
 body.ac-canvas-open main .overflow-y-auto > div:first-child {
-  padding-bottom: 92px !important;
+  padding-bottom: 28px !important;
 }
 .sh-q-root.sh-q-inline {
-  margin-bottom: 34px !important;
+  margin-bottom: 28px !important;
   padding-right: 20px !important;
+  transition: max-height 200ms cubic-bezier(0.4, 0, 0.2, 1), opacity 180ms cubic-bezier(0.4, 0, 0.2, 1), margin 200ms cubic-bezier(0.4, 0, 0.2, 1), padding 200ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+.sh-q-root.sh-q-inline.sh-q-closing {
+  max-height: 0 !important;
+  opacity: 0 !important;
+  margin-top: 0 !important;
+  margin-bottom: 0 !important;
+  padding-top: 0 !important;
+  padding-bottom: 0 !important;
+  border-width: 0 !important;
+  overflow: hidden !important;
+  pointer-events: none !important;
 }
 /* Compact portrait thumbnail in ArkibVision profile cards */
 .agent-turn img[src*="/public/profile-photo/"],
+.agent-turn img[src*="/staff/profile-photo/"],
 .agent-turn img[src*="/admin/profile-images/"],
 .arkib-reply-box img[src*="/public/profile-photo/"],
+.arkib-reply-box img[src*="/staff/profile-photo/"],
 .arkib-reply-box img[src*="/admin/profile-images/"] {
   width: 140px !important;
   max-width: 140px !important;

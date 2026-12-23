@@ -5163,6 +5163,14 @@
       }
       ac.data = r.data;
       ac.isAdmin = !!r.data.is_admin;
+      if (!ac.isAdmin) {
+        try {
+          var sChk = await acApi('/admin/api/session');
+          if (sChk && sChk.ok && sChk.data && sChk.data.authenticated) {
+            ac.isAdmin = true;
+          }
+        } catch (_) {}
+      }
       ac.sessionId = r.data.session_id || id || 'new';
       var pill = document.getElementById('ac-role-pill');
       var pillLbl = document.getElementById('ac-role-label');
@@ -5183,8 +5191,7 @@
           '  <p class="ac-helper-copy">Identity enrollment and archive profile browsing are restricted to authorized Staff sessions.</p>' +
           '</section>';
         footer.innerHTML =
-          '<span class="ac-footer-note">Guest session · enrollment restricted</span>' +
-          '<button type="button" class="ac-btn ac-btn-primary" disabled>Submit Enrollment for Approval</button>';
+          '<span class="ac-footer-note">Guest session · enrollment restricted</span>';
         return;
       }
       if (mode === 'ocr') {
@@ -9345,6 +9352,8 @@
       md.querySelectorAll('img[src]').forEach(function (img) {
         var src = img.getAttribute('src') || '';
         if (!src || seenUrls[src]) return;
+        // Never turn inline profile portrait thumbnails into download file chips
+        if (/\/(?:public|staff)\/profile-photo\/|\/admin\/profile-images\//i.test(src)) return;
         if (!/(enhanced|conservation|profile-images|location-images|document-files|8005)/i.test(src)) return;
         seenUrls[src] = true;
         var cleanName = '';
@@ -11591,11 +11600,18 @@
     document.querySelectorAll('.arkib-reply-box, .agent-turn .markdown.prose.message-content').forEach(function (box) {
       if (box.closest('#rf-admin-stage') || box.closest('#ac-drawer')) return;
       if (box.classList.contains('result-streaming') || box.classList.contains('submitting')) return;
-      // Avoid duplicate if parent or child already has a questionnaire
+      // Avoid duplicate or re-mounting after user dismissed/ran an action
       var msgWrap = box.closest('[data-testid*="message"], .message-render, .agent-turn, article, .group') || box;
-      if (msgWrap.querySelector('.sh-q-inline')) return;
+      if (msgWrap.querySelector('.sh-q-inline') || msgWrap.getAttribute('data-arkib-q-closed') === '1') return;
       var txt = (box.innerText || '').trim();
       if (txt.length < 18) return;
+      var msgDismissKey = 'arkib_q_closed:' + (msgWrap.getAttribute('data-message-id') || msgWrap.id || txt.slice(0, 96));
+      try {
+        if ((window.__arkibClosedQ && window.__arkibClosedQ[msgDismissKey]) || sessionStorage.getItem(msgDismissKey) === '1') {
+          msgWrap.setAttribute('data-arkib-q-closed', '1');
+          return;
+        }
+      } catch (_) {}
       // Never show image-tool follow-ups on pure text translations, guest face cards, or chats with no images
       var isGuestConsentNotice = /This guest session may check whether a face matches|Sesi tetamu ini boleh menyemak sama ada wajah sepadan/i.test(txt);
       if (isGuestConsentNotice && !msgWrap.querySelector('.arkib-guest-consent-wrap')) {
@@ -11816,8 +11832,50 @@
           '<div class="sh-q-footer">' +
           '<button type="button" class="sh-q-btn-submit" data-iq-submit="1">' + qSubmitTxt + '</button>' +
           '</div>';
+        function closeQBoxSmoothly(targetBox, targetWrap, dismissKey) {
+          if (!targetBox || targetBox.dataset.arkibClosing === '1') return;
+          targetBox.dataset.arkibClosing = '1';
+          if (targetWrap) targetWrap.setAttribute('data-arkib-q-closed', '1');
+          if (dismissKey) {
+            try {
+              window.__arkibClosedQ = window.__arkibClosedQ || {};
+              window.__arkibClosedQ[dismissKey] = true;
+              sessionStorage.setItem(dismissKey, '1');
+            } catch (_) {}
+          }
+          try {
+            targetBox.style.maxHeight = targetBox.scrollHeight + 'px';
+            void targetBox.offsetHeight;
+            targetBox.classList.add('sh-q-closing');
+          } catch (_) {}
+          setTimeout(function () {
+            try { targetBox.style.display = 'none'; targetBox.remove(); } catch (_) {}
+          }, 210);
+        }
+        qBox.setAttribute('data-arkib-dismiss-key', msgDismissKey);
+        if (!window.__arkibComposerCloseHooked) {
+          window.__arkibComposerCloseHooked = true;
+          var collapseAllOpenQ = function () {
+            document.querySelectorAll('.sh-q-root.sh-q-inline:not(.sh-q-closing)').forEach(function (qb) {
+              var mw = qb.closest('[data-testid*="message"], .message-render, .agent-turn, article, .group');
+              var dk = qb.getAttribute('data-arkib-dismiss-key') || '';
+              closeQBoxSmoothly(qb, mw, dk);
+            });
+          };
+          document.addEventListener('submit', function (ev) {
+            if (ev.target && ev.target.closest && ev.target.closest('main form')) collapseAllOpenQ();
+          }, true);
+          document.addEventListener('keydown', function (ev) {
+            if (ev.key === 'Enter' && !ev.shiftKey && ev.target && ev.target.closest && ev.target.closest('main form')) {
+              collapseAllOpenQ();
+            }
+          }, true);
+        }
         function runQChoice(choice) {
-          if (!choice) return;
+          if (!choice || qBox.dataset.arkibClosing === '1') return;
+          var submitBtn = qBox.querySelector('[data-iq-submit]');
+          if (submitBtn) submitBtn.disabled = true;
+          closeQBoxSmoothly(qBox, msgWrap, msgDismissKey);
           if (choice.action === 'open_admin_people') {
             state.tab = 'people';
             openAdmin();
@@ -11838,6 +11896,19 @@
             sel = parseInt(b.getAttribute('data-iq-idx'), 10);
             runQChoice(qChoices[sel]);
           };
+        });
+        qBox.addEventListener('keydown', function (ev) {
+          if (ev.key === 'Enter') {
+            ev.preventDefault();
+            runQChoice(qChoices[sel]);
+          } else if (/^[1-9]$/.test(ev.key)) {
+            var idx = parseInt(ev.key, 10) - 1;
+            if (qChoices[idx]) {
+              ev.preventDefault();
+              sel = idx;
+              runQChoice(qChoices[sel]);
+            }
+          }
         });
         qBox.querySelector('[data-iq-submit]').onclick = function () {
           runQChoice(qChoices[sel]);

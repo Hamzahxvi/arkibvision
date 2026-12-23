@@ -3651,7 +3651,20 @@ impl ArkibService {
             } else {
                 String::new()
             };
-            let stf_url = format!("http://localhost:{port}/admin/profile-images/{slug}/{fname}?v={ver}");
+            let exp = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0)
+                + 900;
+            let sig = crate::admin::sign_staff_profile_photo_token(
+                &self.cfg.admin_key,
+                &slug,
+                fname,
+                exp,
+            );
+            let stf_url = format!(
+                "http://localhost:{port}/staff/profile-photo/{slug}/{fname}?exp={exp}&sig={sig}&v={ver}"
+            );
             (pub_url, stf_url)
         } else {
             (String::new(), String::new())
