@@ -11782,6 +11782,26 @@
         cWrap.appendChild(cRes);
         box.appendChild(cWrap);
       }
+      // Render clickable quick-action chips for zero-face non-human image descriptions in standard chat replies
+      if (!box.getAttribute('data-arkib-zero-face-enhanced') && /(?:No Human Face Detected|Tiada Wajah Manusia Dikesan)/i.test(txt) && /(?:What would you like to do with this image\?|Apa yang anda ingin lakukan dengan gambar ini\?)/i.test(txt)) {
+        box.setAttribute('data-arkib-zero-face-enhanced', '1');
+        var zfIsEn = /No Human Face Detected|What would you like to do with this image\?/i.test(txt);
+        box.querySelectorAll('h3, h4, p').forEach(function (hEl) {
+          var ht = (hEl.textContent || '').trim();
+          if (/^(?:What would you like to do with this image\?|Apa yang anda ingin lakukan dengan gambar ini\?)$/i.test(ht)) {
+            hEl.style.display = 'none';
+            var n1 = hEl.nextElementSibling;
+            if (n1 && (n1.tagName === 'OL' || n1.tagName === 'UL')) {
+              n1.style.display = 'none';
+              var n2 = n1.nextElementSibling;
+              if (n2 && n2.tagName === 'P' && /custom question|soalan tersuai/i.test(n2.textContent || '')) {
+                n2.style.display = 'none';
+              }
+            }
+          }
+        });
+        box.appendChild(buildZeroFaceActionChips(zfIsEn));
+      }
       // Compact 2-column / horizontal-row photo gallery layout with stacked caption & collapsible Tags (N) toggle
       if (!box.getAttribute('data-arkib-gallery-enhanced') && /^(Public Archive Photos|All Stored Photos|Matching Profile Photos|Foto Arkib Awam|Semua Foto Tersimpan|Foto Profil Sepadan)\s*[—-]/im.test(txt)) {
         var galParas = Array.prototype.slice.call(box.querySelectorAll('p')).filter(function (p) {
@@ -12909,6 +12929,75 @@
     }
   }
 
+  // ─── Zero-Face Non-Human Image Quick Actions (shared by inline consent box & chat replies) ───
+  function buildZeroFaceActionChips(isEn) {
+    var actions = isEn ? [
+      {
+        label: 'Relate to Malaysian history / context',
+        prompt: 'Relate the last uploaded image to Malaysian history or cultural context, noting any verifiable historical significance.'
+      },
+      {
+        label: 'Extract text / Jawi OCR',
+        prompt: 'Extract any visible printed text or Jawi script from the last uploaded image.'
+      },
+      {
+        label: 'Restore or enhance image',
+        prompt: 'Restore and enhance the last uploaded image to improve clarity and resolution.'
+      },
+      {
+        label: 'Generate archival tags & caption',
+        prompt: 'Generate archival category, keywords/tags, and a concise archival caption for the last uploaded image.'
+      }
+    ] : [
+      {
+        label: 'Kaitkan dengan sejarah / konteks Malaysia',
+        prompt: 'Kaitkan gambar terakhir yang dimuat naik dengan sejarah atau konteks budaya Malaysia serta nyatakan nilai sejarah yang boleh disahkan.'
+      },
+      {
+        label: 'Ekstrak teks / OCR Jawi',
+        prompt: 'Ekstrak sebarang teks bercetak atau tulisan Jawi daripada gambar terakhir yang dimuat naik.'
+      },
+      {
+        label: 'Pulih atau tingkatkan kualiti gambar',
+        prompt: 'Pulihkan dan tingkatkan kejelasan serta resolusi gambar terakhir yang dimuat naik.'
+      },
+      {
+        label: 'Jana tag & kapsyen arkib',
+        prompt: 'Jana kategori arkib, kata kunci/tag, dan kapsyen arkib ringkas bagi gambar terakhir yang dimuat naik.'
+      }
+    ];
+    var wrap = document.createElement('div');
+    wrap.className = 'arkib-zerof-actions';
+    wrap.style.cssText = 'margin-top:10px;padding-top:8px;border-top:1px solid rgba(128,128,128,0.2);';
+    var heading = document.createElement('div');
+    heading.style.cssText = 'font-weight:600;font-size:13px;margin-bottom:8px;';
+    heading.textContent = isEn ? 'What would you like to do with this image?' : 'Apa yang anda ingin lakukan dengan gambar ini?';
+    wrap.appendChild(heading);
+
+    var row = document.createElement('div');
+    row.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;';
+    actions.forEach(function (act) {
+      var chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'a2ui-cancel-btn';
+      chip.style.cssText = 'font-size:12px;padding:5px 10px;border-radius:999px;cursor:pointer;';
+      chip.textContent = act.label;
+      chip.onclick = function () {
+        dispatchPromptToLibreChat(act.prompt);
+      };
+      row.appendChild(chip);
+    });
+    wrap.appendChild(row);
+
+    var hint = document.createElement('div');
+    hint.style.cssText = 'margin-top:6px;font-size:12px;opacity:0.75;font-style:italic;';
+    hint.textContent = isEn
+      ? 'Or type any custom question about this image in the chat.'
+      : 'Atau taip sebarang soalan tersuai tentang gambar ini dalam ruangan sembang.';
+    wrap.appendChild(hint);
+    return wrap;
+  }
+
   // ─── Single Delegated Click Listener for Guest Face-Match Consent Button ───
   if (!window.__arkibGuestConsentDelegated) {
     window.__arkibGuestConsentDelegated = true;
@@ -12959,7 +13048,7 @@
       var abortCtrl = (typeof AbortController === 'function') ? new AbortController() : null;
       var timeoutId = setTimeout(function () {
         if (abortCtrl) abortCtrl.abort();
-      }, 20000);
+      }, 45000);
 
       try {
         var imgs = Array.prototype.slice.call(document.querySelectorAll('main img[src]')).filter(function (im) {
@@ -13043,8 +13132,12 @@
               .replace(/"/g, '&quot;')
               .replace(/'/g, '&#39;');
           };
-          // Omit trailing Next Steps list inside the compact inline consent result box
-          var trimmedReply = replyTxt.replace(/\n+(?:###\s*)?(?:Next Steps|Langkah Seterusnya)[\s\S]*$/i, '').trim();
+          // Omit trailing Next Steps list inside the compact inline consent result box;
+          // for zero-face non-human images, replace the plain list with clickable quick-action chips.
+          var trimmedReply = replyTxt
+            .replace(/\n+(?:###\s*)?(?:Next Steps|Langkah Seterusnya)[\s\S]*$/i, '')
+            .replace(/\n+(?:###\s*)?(?:What would you like to do with this image\?|Apa yang anda ingin lakukan dengan gambar ini\?)[\s\S]*$/i, '')
+            .trim();
           var htmlLines = trimmedReply.split(/\r?\n/).map(function (rawLine) {
             var line = rawLine.trim();
             if (!line) return '<div style="height:6px"></div>';
@@ -13065,6 +13158,9 @@
             return '<div>' + safe + '</div>';
           });
           cRes.innerHTML = htmlLines.join('');
+          if (isZeroFace) {
+            cRes.appendChild(buildZeroFaceActionChips(isEnConsent));
+          }
         }
         completedOk = true;
         if (isZeroFace) {

@@ -1644,28 +1644,142 @@ pub fn assess_face_crop_quality(img_path: &str, box_xywh: [i32; 4]) -> Result<()
     Ok(())
 }
 
-/// Formats an immediate bilingual zero-face response card for Guest consented face checks
-/// (never falls through to slow Ollama VLM on non-face images).
-pub fn format_guest_zero_face_card(is_en: bool) -> String {
+/// Builds concise, grounded `qwen3-vl:4b` prompts for describing non-human / zero-face images
+/// (animals, events, places/scenery, artifacts, food, or documents) in EN or DBP ms-MY.
+pub fn build_zero_face_nonhuman_vlm_prompts(is_en: bool) -> (String, String) {
     if is_en {
-        "**Status:** No face detected\n\
-         **Detail:** No human face detected in this image.\n\
-         **Next step:** Upload a clear photo containing a visible human face to run a face check."
-            .to_string()
+        let sys = "You are ArkibVision Visual Analyst. No human face was detected in this image.\n\
+            Describe ONLY what is visibly present in 1–2 concise, natural paragraphs in English:\n\
+            - Identify the main subject and category (e.g., animal, event, place/scenery, artifact, food, or document).\n\
+            - Describe the setting and notable visual details.\n\
+            - Never invent names, dates, or historical claims not visibly present.\n\
+            - Do NOT output markdown headings, numbered lists, or HTML tags."
+            .to_string();
+        let usr = "No human face was detected in this image. Briefly describe what is visible (subject, category such as animal, event, scenery, artifact, food, or document, setting, and notable visual details) in 1–2 concise paragraphs in English."
+            .to_string();
+        (sys, usr)
     } else {
-        "**Status:** Tiada wajah dikesan\n\
-         **Butiran:** Tiada wajah manusia dikesan dalam gambar ini.\n\
-         **Langkah seterusnya:** Muat naik gambar yang jelas dengan wajah manusia yang kelihatan untuk semakan wajah."
-            .to_string()
+        let sys = "Anda ialah Penganalisis Visual ArkibVision. Tiada wajah manusia dikesan dalam gambar ini.\n\
+            Terangkan HANYA apa yang kelihatan secara visual dalam 1–2 perenggan ringkas dan semula jadi dalam Bahasa Melayu Malaysia (piawaian DBP):\n\
+            - Nyatakan subjek utama dan kategori (cth. haiwan, acara, tempat/pemandangan, artifak, makanan, atau dokumen).\n\
+            - Huraikan latar dan butiran visual penting.\n\
+            - Jangan reka nama, tarikh, atau fakta sejarah yang tidak kelihatan.\n\
+            - Jangan gunakan istilah Indonesia; jangan keluarkan tajuk markdown, senarai bernombor, atau tag HTML."
+            .to_string();
+        let usr = "Tiada wajah manusia dikesan dalam gambar ini. Terangkan secara ringkas apa yang kelihatan (subjek, kategori seperti haiwan, acara, pemandangan, artifak, makanan, atau dokumen, latar, dan butiran visual penting) dalam 1–2 perenggan ringkas dalam Bahasa Melayu (DBP)."
+            .to_string();
+        (sys, usr)
     }
 }
 
+/// Formats a clean structured zero-face (non-human image) response with the grounded visual
+/// description (or safe fallback if VLM was unavailable) plus actionable archival next steps.
+pub fn format_zero_face_nonhuman_card(description: Option<&str>, is_en: bool) -> String {
+    let clean_desc = description
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    if is_en {
+        let body = clean_desc.unwrap_or(
+            "No human face was detected in this image. Automatic visual description is temporarily unavailable, but you can still choose an action below or ask a question about this image.",
+        );
+        format!(
+            "### No Human Face Detected\n\n\
+             {body}\n\n\
+             *Note: AI-assisted visual description — please verify any historical or archival context against official records.*\n\n\
+             ### What would you like to do with this image?\n\
+             1. **Relate to Malaysian history / context** — Explore general background or possible historical significance\n\
+             2. **Extract text / Jawi OCR** — Transcribe printed text or Jawi script if present\n\
+             3. **Restore or enhance image** — Improve visual clarity and resolution\n\
+             4. **Generate archival tags & caption** — Suggest category, keywords, and archival summary\n\n\
+             *Or type any custom question about this image in the chat.*"
+        )
+    } else {
+        let body = clean_desc.unwrap_or(
+            "Tiada wajah manusia dikesan dalam gambar ini. Penerangan visual automatik tidak tersedia buat masa ini, namun anda masih boleh memilih tindakan di bawah atau menaip soalan mengenai gambar ini.",
+        );
+        format!(
+            "### Tiada Wajah Manusia Dikesan\n\n\
+             {body}\n\n\
+             *Nota: Penerangan visual berbantukan AI — sila sahkan sebarang konteks sejarah atau arkib dengan rekod rasmi.*\n\n\
+             ### Apa yang anda ingin lakukan dengan gambar ini?\n\
+             1. **Kaitkan dengan sejarah / konteks Malaysia** — Teroka latar belakang umum atau kemungkinan nilai sejarah\n\
+             2. **Ekstrak teks / OCR Jawi** — Transkripsikan teks bercetak atau tulisan Jawi jika ada\n\
+             3. **Pulih atau tingkatkan kualiti gambar** — Tingkatkan kejelasan dan resolusi visual\n\
+             4. **Jana tag & kapsyen arkib** — Cadangkan kategori, kata kunci, dan ringkasan arkib\n\n\
+             *Atau taip sebarang soalan tersuai tentang gambar ini dalam ruangan sembang.*"
+        )
+    }
+}
+
+/// Calls `qwen3-vl:4b` on a downscaled JPEG copy (max side 1024px, original file untouched)
+/// to describe a non-human / zero-face image with a bounded timeout so it never hangs.
+async fn describe_zero_face_image_with_vlm(
+    service: &Arc<ArkibService>,
+    img_path: &str,
+    is_en: bool,
+) -> Option<String> {
+    if img_path.trim().is_empty() {
+        return None;
+    }
+    let bytes = std::fs::read(img_path).ok()?;
+    let b64_img = crate::vision_ops::encode_image_bytes_b64(&bytes, 1024, 82)
+        .unwrap_or_else(|_| base64::engine::general_purpose::STANDARD.encode(&bytes));
+    let (sys_prompt, usr_prompt) = build_zero_face_nonhuman_vlm_prompts(is_en);
+    let _guard = acquire_ollama_guard().await;
+    let body = json!({
+        "model": service.cfg.vision_model,
+        "stream": false,
+        "think": false,
+        "keep_alive": "30m",
+        "options": {
+            "temperature": 0.2,
+            "num_predict": 384,
+            "num_ctx": 4096
+        },
+        "messages": [
+            { "role": "system", "content": sys_prompt },
+            {
+                "role": "user",
+                "content": usr_prompt,
+                "images": [b64_img]
+            }
+        ]
+    });
+    let resp = service
+        .http
+        .post(&service.cfg.ollama_url)
+        .timeout(std::time::Duration::from_secs(38))
+        .json(&body)
+        .send()
+        .await
+        .ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let v = resp.json::<Value>().await.ok()?;
+    let raw = v
+        .pointer("/message/content")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?;
+    let polished = polish_holistic_vlm_reply_with_mode(raw, is_en, false);
+    let clean = polished.trim();
+    if clean.is_empty() {
+        None
+    } else {
+        Some(clean.to_string())
+    }
+}
+
+/// Formats an immediate bilingual zero-face response card for Guest consented face checks.
+pub fn format_guest_zero_face_card(is_en: bool) -> String {
+    format_zero_face_nonhuman_card(None, is_en)
+}
+
 /// Evaluates the zero-face short-circuit for a consented Guest face-match turn.
-/// Always returns `Some(card)` immediately when `faces_detected == 0` so non-face images
-/// never hang or fall through to Ollama.
 pub fn evaluate_guest_zero_face_response(faces_detected: u64, is_en: bool) -> Option<String> {
     if faces_detected == 0 {
-        Some(format_guest_zero_face_card(is_en))
+        Some(format_zero_face_nonhuman_card(None, is_en))
     } else {
         None
     }
@@ -2155,11 +2269,30 @@ pub async fn evaluate_guest_face_turn(
     }
 
     let face_cnt = face_res.get("faces_detected").and_then(Value::as_u64).unwrap_or(0);
-    if let Some(zero_face_card) = evaluate_guest_zero_face_response(face_cnt, is_en) {
+    if face_cnt == 0 {
         let reference = next_guest_face_reference();
         trace_update_last(
-            if is_en { "Face check complete · status only" } else { "Semakan wajah selesai · status sahaja" },
-            if is_en { format!("No human face detected {q_dur}") } else { format!("Tiada wajah manusia dikesan {q_dur}") },
+            if is_en { "No human face detected" } else { "Tiada wajah manusia dikesan" },
+            if is_en { format!("Describing non-human image content {q_dur}") } else { format!("Menerangkan kandungan gambar bukan manusia {q_dur}") },
+            "done",
+        );
+        let t_desc = Instant::now();
+        trace_push(
+            if is_en { "Describing image content..." } else { "Menerangkan kandungan gambar..." },
+            if is_en { "Analyzing visible subject and preparing archival options" } else { "Menganalisis subjek visual dan menyediakan pilihan arkib" },
+            "tool",
+        );
+        let vlm_desc = describe_zero_face_image_with_vlm(service, img_p, is_en).await;
+        let desc_dur = format_elapsed_secs(t_desc.elapsed());
+        trace_update_last(
+            if is_en { "Image description ready" } else { "Penerangan gambar sedia" },
+            if vlm_desc.is_some() {
+                if is_en { format!("Described non-human image {desc_dur}") } else { format!("Gambar bukan manusia diterangkan {desc_dur}") }
+            } else if is_en {
+                format!("Returned archival options without VLM {desc_dur}")
+            } else {
+                format!("Pilihan arkib disediakan tanpa VLM {desc_dur}")
+            },
             "done",
         );
         append_guest_face_audit(
@@ -2171,12 +2304,12 @@ pub async fn evaluate_guest_face_turn(
                 status: "NO FACE DETECTED".to_string(),
                 confidence_band: ConfidenceBand::None.as_str().to_string(),
                 timestamp: chrono::Utc::now().to_rfc3339(),
-                policy_decision: "no_face_detected".to_string(),
+                policy_decision: "no_face_described".to_string(),
                 consent_granted: true,
                 consent_version: ctx.consent_version.clone(),
             },
         );
-        return Some(zero_face_card);
+        return Some(format_zero_face_nonhuman_card(vlm_desc.as_deref(), is_en));
     }
 
     // Face detected -> mark session sticky & ALWAYS short-circuit before VLM (closes description oracle!)
@@ -6723,10 +6856,29 @@ pub async fn execute_plan(
                         } else {
                             format!("### Keputusan Pengecaman Wajah ({cnt} wajah dikesan)\n\nTiada padanan wajah berdaftar dalam direktori arkib melepasi ambang keyakinan.\n\n*Anda boleh mendaftarkan individu ini dalam Direktori Wajah ArkibVision (Portal Admin) untuk padanan automatik pada masa hadapan.*")
                         }
-                    } else if is_en {
-                        "### Face Recognition Result\n\nNo human face detected in this image.".to_string()
                     } else {
-                        "### Keputusan Pengecaman Wajah\n\nTiada wajah manusia dikesan dalam gambar ini.".to_string()
+                        let t_desc = Instant::now();
+                        trace_push(
+                            if is_en { "Describing image content..." } else { "Menerangkan kandungan gambar..." },
+                            if is_en {
+                                "No human face detected — analyzing visible subject and archival options"
+                            } else {
+                                "Tiada wajah manusia dikesan — menganalisis subjek visual dan pilihan arkib"
+                            },
+                            "tool",
+                        );
+                        let vlm_desc = describe_zero_face_image_with_vlm(service, &current_image, is_en).await;
+                        let desc_dur = format_elapsed_secs(t_desc.elapsed());
+                        trace_update_last(
+                            if is_en { "Image description ready" } else { "Penerangan gambar sedia" },
+                            if is_en {
+                                format!("Non-human image analyzed {desc_dur}")
+                            } else {
+                                format!("Gambar bukan manusia dianalisis {desc_dur}")
+                            },
+                            "done",
+                        );
+                        format_zero_face_nonhuman_card(vlm_desc.as_deref(), is_en)
                     };
                     if let Some(link) = res.get("canvas_markdown_link").and_then(Value::as_str)
                         && !link.trim().is_empty()
@@ -10003,23 +10155,46 @@ mod tests {
 
     #[test]
     fn test_zero_face_consented_response_and_english_default_language() {
-        // 1. Consented Guest face-match on a non-face / zero-face image returns immediately
-        //    with clean bilingual status (never falls through to Ollama)
-        let en_zero = evaluate_guest_zero_face_response(0, true)
-            .expect("Zero-face consented check must return immediately in EN");
-        assert!(
-            en_zero.contains("No human face detected in this image."),
-            "Expected EN zero-face message, got: {en_zero}"
+        // 1. Consented Guest face-match on a non-face / zero-face image returns a structured
+        //    description prompt & card with actionable archival next steps (EN & BM)
+        let (sys_en, usr_en) = build_zero_face_nonhuman_vlm_prompts(true);
+        assert!(sys_en.contains("No human face was detected") && usr_en.contains("animal"));
+        let (sys_bm, usr_bm) = build_zero_face_nonhuman_vlm_prompts(false);
+        assert!(sys_bm.contains("Tiada wajah manusia dikesan") && usr_bm.contains("DBP"));
+
+        let en_zero = format_zero_face_nonhuman_card(
+            Some("This photo shows a traditional wooden Malay house surrounded by palm trees (category: place/scenery)."),
+            true,
         );
+        assert!(
+            en_zero.contains("### No Human Face Detected"),
+            "Expected EN zero-face heading, got: {en_zero}"
+        );
+        assert!(en_zero.contains("traditional wooden Malay house"));
+        assert!(en_zero.contains("verify any historical or archival context against official records"));
+        assert!(en_zero.contains("### What would you like to do with this image?"));
+        assert!(en_zero.contains("Relate to Malaysian history / context"));
+        assert!(en_zero.contains("Extract text / Jawi OCR"));
+        assert!(en_zero.contains("Restore or enhance image"));
+        assert!(en_zero.contains("Generate archival tags & caption"));
         assert!(!en_zero.contains("AV-"), "Zero-face card must omit AV- escalation code");
 
         let bm_zero = evaluate_guest_zero_face_response(0, false)
-            .expect("Zero-face consented check must return immediately in BM");
+            .expect("Zero-face fallback must return clean BM card with archival next steps");
         assert!(
             bm_zero.contains("Tiada wajah manusia dikesan dalam gambar ini."),
             "Expected BM zero-face message, got: {bm_zero}"
         );
+        assert!(bm_zero.contains("### Apa yang anda ingin lakukan dengan gambar ini?"));
+        assert!(bm_zero.contains("Kaitkan dengan sejarah / konteks Malaysia"));
+        assert!(bm_zero.contains("Ekstrak teks / OCR Jawi"));
+        assert!(bm_zero.contains("Pulih atau tingkatkan kualiti gambar"));
+        assert!(bm_zero.contains("Jana tag & kapsyen arkib"));
+
+        // >= 1 face privacy rules remain completely unchanged
         assert!(evaluate_guest_zero_face_response(1, true).is_none());
+        let (st_rest, _) = classify_guest_match_status(0.90, 0.88, None);
+        assert_eq!(st_rest, GuestFaceStatus::PossibleMatch);
 
         // 2. Image-only uploads and English prompts (including words containing 'ini' like 'ministry')
         //    default to English in Guest Mode; BM prompts use BM.
