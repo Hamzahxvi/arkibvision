@@ -656,7 +656,13 @@ pub fn format_all_profile_photos_card(
             let tag_str = tags
                 .iter()
                 .take(10)
-                .map(|t| format!("`{t}`"))
+                .map(|t| {
+                    if is_staff {
+                        format!("`{t}`")
+                    } else {
+                        format!("`{}`", t.replace('_', " "))
+                    }
+                })
                 .collect::<Vec<_>>()
                 .join(" ");
             out.push_str(&format!("**{}:** {tag_str}\n", if is_en { "Tags" } else { "Tag" }));
@@ -896,7 +902,13 @@ pub fn format_tagged_photo_search_card(
             let tag_str = tags
                 .iter()
                 .take(10)
-                .map(|t| format!("`{t}`"))
+                .map(|t| {
+                    if is_staff {
+                        format!("`{t}`")
+                    } else {
+                        format!("`{}`", t.replace('_', " "))
+                    }
+                })
                 .collect::<Vec<_>>()
                 .join(" ");
             out.push_str(&format!("**{}:** {tag_str}\n", if is_en { "Tags" } else { "Tag" }));
@@ -9600,6 +9612,18 @@ mod tests {
         let guest_card = format_tagged_photo_search_card(&cfg, "Lando Zawawi", &pub_profile, &["songkok".to_string()], &guest_hits, false, true);
         assert!(guest_card.contains("/public/profile-photo/Lando_Zawawi/photo_batik_public.jpg"));
         assert!(!guest_card.contains("/staff/profile-photo/") && !guest_card.contains("photo_songkok.jpg"));
+
+        // Guest tag pills replace underscores with spaces while Staff keeps snake_case
+        let guest_pill_sample = vec![(
+            "photo_batik_public.jpg".to_string(),
+            vec!["green_shirt".to_string(), "white_background".to_string()],
+            "Sample".to_string(),
+        )];
+        let guest_pill_md = format_tagged_photo_search_card(&cfg, "Lando Zawawi", &pub_profile, &["green".to_string()], &guest_pill_sample, false, true);
+        assert!(guest_pill_md.contains("`green shirt`") && guest_pill_md.contains("`white background`"));
+        assert!(!guest_pill_md.contains("`green_shirt`"));
+        let staff_pill_md = format_tagged_photo_search_card(&cfg, "Lando Zawawi", &pub_profile, &["green".to_string()], &guest_pill_sample, true, true);
+        assert!(staff_pill_md.contains("`green_shirt`"));
 
         // 5. "View All Photos" gallery: Guest sees ONLY primary_photo + guest_visible == true; Staff sees all; Restricted fails closed
         assert!(is_view_all_photos_prompt("show all photos of lando zawawi"));

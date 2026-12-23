@@ -1886,6 +1886,63 @@ body.ac-canvas-open main .overflow-y-auto > div:first-child {
   color: #6ee7b7;
   border: 1px solid rgba(16, 163, 127, 0.35);
 }
+/* Compact 2-column / horizontal-row photo gallery for Public Archive & Staff photo lists */
+.arkib-photo-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+  gap: 10px;
+  margin: 10px 0 12px;
+}
+body.ac-canvas-open .arkib-photo-grid {
+  grid-template-columns: 1fr;
+}
+.arkib-photo-row {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 10px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+.arkib-photo-thumb {
+  flex: 0 0 88px;
+  width: 88px;
+}
+.arkib-photo-thumb img {
+  width: 88px !important;
+  max-width: 88px !important;
+  height: 104px !important;
+  max-height: 104px !important;
+  object-fit: cover !important;
+  object-position: top center !important;
+  border-radius: 8px !important;
+  margin: 0 !important;
+  display: block;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+.arkib-photo-body {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 0.83rem;
+  line-height: 1.42;
+}
+.arkib-photo-body code {
+  display: inline-block;
+  font-size: 0.72rem;
+  padding: 1px 6px;
+  margin: 2px 3px 2px 0;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+  color: rgba(236, 236, 236, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+.arkib-photo-muted {
+  font-size: 0.78rem;
+  color: rgba(236, 236, 236, 0.52);
+  font-style: italic;
+}
 body.ac-canvas-resizing #root,
 body.ac-canvas-resizing #ac-drawer,
 body.ac-canvas-resizing .arkib-canvas {

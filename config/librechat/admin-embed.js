@@ -11774,12 +11774,55 @@
         cWrap.appendChild(cRes);
         box.appendChild(cWrap);
       }
+      // Compact 2-column / horizontal-row photo gallery layout for profile photo galleries
+      if (!box.getAttribute('data-arkib-gallery-enhanced') && /^(Public Archive Photos|All Stored Photos|Matching Profile Photos|Foto Arkib Awam|Semua Foto Tersimpan|Foto Profil Sepadan)\s*[—-]/im.test(txt)) {
+        var galParas = Array.prototype.slice.call(box.querySelectorAll('p')).filter(function (p) {
+          return !!p.querySelector('img[src*="/public/profile-photo/"], img[src*="/staff/profile-photo/"]');
+        });
+        if (galParas.length >= 2) {
+          box.setAttribute('data-arkib-gallery-enhanced', '1');
+          var grid = document.createElement('div');
+          grid.className = 'arkib-photo-grid';
+          galParas[0].parentNode.insertBefore(grid, galParas[0]);
+          galParas.forEach(function (p) {
+            var img = p.querySelector('img[src*="/public/profile-photo/"], img[src*="/staff/profile-photo/"]');
+            if (!img) return;
+            var card = document.createElement('div');
+            card.className = 'arkib-photo-row';
+            var thumbWrap = document.createElement('div');
+            thumbWrap.className = 'arkib-photo-thumb';
+            thumbWrap.appendChild(img);
+            var bodyWrap = document.createElement('div');
+            bodyWrap.className = 'arkib-photo-body';
+            while (p.firstChild) {
+              var ch = p.firstChild;
+              if (ch.nodeType === 1 && ch.tagName === 'BR' && !bodyWrap.childNodes.length) {
+                p.removeChild(ch);
+              } else {
+                bodyWrap.appendChild(ch);
+              }
+            }
+            if (!(bodyWrap.textContent || '').trim()) {
+              var emptyNote = document.createElement('span');
+              emptyNote.className = 'arkib-photo-muted';
+              emptyNote.textContent = /Foto/i.test(txt) ? 'Foto arkib tersimpan' : 'Stored archive photo';
+              bodyWrap.appendChild(emptyNote);
+            }
+            card.appendChild(thumbWrap);
+            card.appendChild(bodyWrap);
+            grid.appendChild(card);
+            p.remove();
+          });
+        }
+      }
+
       var isGuestRestrictedCard = isGuestConsentNotice || /AV-\d{4}-\d{4}|GST-FR-[A-Z0-9]+|Identiti:\s*Terhad|Identity:\s*Restricted|Status:\s*(Tidak dibenarkan|Not permitted|Padanan mungkin|Possible match|Tiada padanan|No match|Kualiti rendah|Low quality|Tidak tersedia|Not available)/i.test(txt);
-      var isDisclosedPublicArchiveCard = !isGuestRestrictedCard && /Public Archive Profile|Profil Arkib Awam|Public Archive Match|Padanan Arkib Awam/i.test(txt);
-      var isStaffProfileCard = !isGuestRestrictedCard && !isDisclosedPublicArchiveCard && /Registered Face Match\s*[—-]|Padanan Wajah Berdaftar\s*[—-]|Staff Profile Record\s*[—-]|Rekod Profil Kakitangan\s*[—-]/i.test(txt);
+      var isProfileDisambig = !isGuestRestrictedCard && /Multiple (?:public archive|enrolled) profiles matched|Beberapa profil (?:arkib awam|berdaftar) sepadan/i.test(txt);
+      var isDisclosedPublicArchiveCard = !isGuestRestrictedCard && !isProfileDisambig && /Public Archive Profile|Profil Arkib Awam|Public Archive Match|Padanan Arkib Awam/i.test(txt);
+      var isStaffProfileCard = !isGuestRestrictedCard && !isProfileDisambig && !isDisclosedPublicArchiveCard && /Registered Face Match\s*[—-]|Padanan Wajah Berdaftar\s*[—-]|Staff Profile Record\s*[—-]|Rekod Profil Kakitangan\s*[—-]/i.test(txt);
       var isPureTranslate = /Glossary Locks|Indonesian leakage|kebocoran Indonesia|terjemahan rasmi/i.test(txt);
       var chatHasImage = !!document.querySelector('main img[src*="/images/"], main img[src*="/uploads/"], main img[src*="/media/"], main img[src*="/api/files/"], main img[src^="blob:"], main img[src^="data:image/"]');
-      if (isGuestRestrictedCard || isPureTranslate || (!chatHasImage && !isDisclosedPublicArchiveCard && !isStaffProfileCard)) return;
+      if (isGuestRestrictedCard || isPureTranslate || (!chatHasImage && !isProfileDisambig && !isDisclosedPublicArchiveCard && !isStaffProfileCard)) return;
       var isSceneSignEnhanced = /Isolated Signboard ROI|Scene Photo Preserved|Original Quality Preserved|Cropped Signboard ROI|papan tanda/i.test(txt) || !!box.querySelector('[data-a2ui-signboard-card="1"]');
       var isGeneralEnhanced = /Before\s*·\s*Original|After\s*·\s*Enhanced|Sebelum\s*·\s*Asal|Selepas\s*·\s*Dipertingkat|Pemulihan imej selesai|Conservation & Integrity/i.test(txt) || !!box.querySelector('[data-a2ui-ba-grid="1"]');
       var isForensicReply = /fraud_risk|Forensic Verdict|Verdict:\s*(LOW|MEDIUM|HIGH)|Error Level Analysis|\bELA\b|Copy-Move|Double JPEG|Skor Ketulenan|C2PA Manifest/i.test(txt);
@@ -11789,11 +11832,30 @@
       var isObjectScene = /\b(car|motorcycle|building|house|tree|flower|food|object|toy|kereta|motosikal|bangunan|objek)\b/i.test(txtNoUnknownTag);
       var isHuman = /\b(person|people|man|woman|boy|girl|child|human|face|faces|selfie|group photo|portrait|potret|individu|orang|lelaki|wanita|kanak-kanak|wajah|muka|Padanan Wajah Berdaftar)\b/i.test(txtNoUnknownTag) && !isAnimal && !hasOcrText;
       var hasHumanOrObj = isHuman || isAnimal || isObjectScene || (!hasOcrText && /\b(photo|foto|image|gambar|blurry|kabur)\b/i.test(txtNoUnknownTag));
-      if (!isForensicReply && (isDisclosedPublicArchiveCard || isStaffProfileCard || isSceneSignEnhanced || isGeneralEnhanced || hasOcrText || hasHumanOrObj)) {
+      if (!isForensicReply && (isProfileDisambig || isDisclosedPublicArchiveCard || isStaffProfileCard || isSceneSignEnhanced || isGeneralEnhanced || hasOcrText || hasHumanOrObj)) {
         var qChoices = [];
         var qIsEn = false;
+        var qTitleOverride = '';
         var qDescOverride = '';
-        if (isDisclosedPublicArchiveCard) {
+        if (isProfileDisambig) {
+          qIsEn = /Multiple (?:public archive|enrolled) profiles matched/i.test(txt);
+          var matchedNames = [];
+          box.querySelectorAll('li').forEach(function (li) {
+            var nm = (li.textContent || '').trim();
+            if (nm && matchedNames.indexOf(nm) === -1) matchedNames.push(nm);
+          });
+          if (matchedNames.length < 2) return;
+          qTitleOverride = qIsEn ? 'Select a Profile' : 'Pilih Profil';
+          qDescOverride = qIsEn ? 'Choose which profile you want to view:' : 'Pilih profil yang ingin anda lihat:';
+          qChoices = matchedNames.slice(0, 9).map(function (nm, idx) {
+            return {
+              key: String(idx + 1),
+              label: nm,
+              sub: qIsEn ? ('View profile for ' + nm) : ('Lihat profil bagi ' + nm),
+              prompt: (qIsEn ? 'who is ' : 'siapa ') + nm
+            };
+          });
+        } else if (isDisclosedPublicArchiveCard) {
           qIsEn = /Public Archive (Profile|Match)/i.test(txt);
           var pubNameMatch = txt.match(/(?:Name|Nama):\s*([^\n]+)/i);
           var pubName = (pubNameMatch && pubNameMatch[1] ? pubNameMatch[1].trim() : (qIsEn ? 'this public archive profile' : 'profil arkib awam ini'));
@@ -11898,7 +11960,7 @@
         qBox.className = 'sh-q-root sh-q-inline';
         qBox.style.cssText = 'margin:10px 0 0 0;padding:12px 14px;box-shadow:none;';
         var sel = 0;
-        var qTitleTxt = qIsEn ? 'Next Steps' : 'Langkah Seterusnya';
+        var qTitleTxt = qTitleOverride || (qIsEn ? 'Next Steps' : 'Langkah Seterusnya');
         var qDescTxt = qDescOverride || (qIsEn ? 'Choose a follow-up action for this image:' : 'Pilih tindakan susulan yang sesuai untuk gambar ini:');
         var qSubmitTxt = qIsEn ? 'Run Action' : 'Jalankan Tindakan';
         // Avoid double-rendering the backend's plain-text Next Steps list when the interactive card mounts
