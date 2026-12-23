@@ -1644,85 +1644,245 @@ pub fn assess_face_crop_quality(img_path: &str, box_xywh: [i32; 4]) -> Result<()
     Ok(())
 }
 
-/// Builds concise, grounded `qwen3-vl:4b` prompts for describing non-human / zero-face images
-/// (animals, events, places/scenery, artifacts, food, or documents) in EN or DBP ms-MY.
+/// Structured visual analysis returned by `qwen3-vl` for zero-face / non-human images so
+/// ArkibVision can render a grounded description AND strictly context-aware follow-up actions.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ZeroFaceVisionAnalysis {
+    pub description: String,
+    #[serde(default)]
+    pub has_text: bool,
+    #[serde(default)]
+    pub is_blurry_or_low_res: bool,
+    #[serde(default)]
+    pub historical_relevance: bool,
+    #[serde(default)]
+    pub category: String,
+}
+
+/// Builds concise, grounded `qwen3-vl:4b` prompts requesting a compact JSON analysis of a
+/// non-human / zero-face image (description + visual flags for context-aware action chips).
 pub fn build_zero_face_nonhuman_vlm_prompts(is_en: bool) -> (String, String) {
     if is_en {
         let sys = "You are ArkibVision Visual Analyst. No human face was detected in this image.\n\
-            Describe ONLY what is visibly present in 1–2 concise, natural paragraphs in English:\n\
-            - Identify the main subject and category (e.g., animal, event, place/scenery, artifact, food, or document).\n\
-            - Describe the setting and notable visual details.\n\
-            - Never invent names, dates, or historical claims not visibly present.\n\
-            - Do NOT output markdown headings, numbered lists, or HTML tags."
+            Return ONLY a compact valid JSON object with these exact keys:\n\
+            {\"description\":\"...\",\"category\":\"animal|event|scenery|artifact|food|document|other\",\"has_text\":false,\"is_blurry_or_low_res\":false,\"historical_relevance\":false}\n\
+            RULES:\n\
+            - description: 1-2 concise, grounded sentences in English describing ONLY what is visibly present (subject, setting, notable visual details). Never invent names, dates, or claims.\n\
+            - has_text: true ONLY if readable text, signage, printed words, handwriting, or Jawi script is visibly present.\n\
+            - is_blurry_or_low_res: true ONLY if the image is visibly blurry, noisy, damaged, faded, or low-resolution.\n\
+            - historical_relevance: true ONLY if the image shows a heritage landmark, historical event, archival document, traditional artifact, or Malaysian cultural subject.\n\
+            - Output raw JSON only (no markdown fences, no extra prose)."
             .to_string();
-        let usr = "No human face was detected in this image. Briefly describe what is visible (subject, category such as animal, event, scenery, artifact, food, or document, setting, and notable visual details) in 1–2 concise paragraphs in English."
+        let usr = "Analyze this non-human image and return the JSON object with description, category, has_text, is_blurry_or_low_res, and historical_relevance in English."
             .to_string();
         (sys, usr)
     } else {
         let sys = "Anda ialah Penganalisis Visual ArkibVision. Tiada wajah manusia dikesan dalam gambar ini.\n\
-            Terangkan HANYA apa yang kelihatan secara visual dalam 1–2 perenggan ringkas dan semula jadi dalam Bahasa Melayu Malaysia (piawaian DBP):\n\
-            - Nyatakan subjek utama dan kategori (cth. haiwan, acara, tempat/pemandangan, artifak, makanan, atau dokumen).\n\
-            - Huraikan latar dan butiran visual penting.\n\
-            - Jangan reka nama, tarikh, atau fakta sejarah yang tidak kelihatan.\n\
-            - Jangan gunakan istilah Indonesia; jangan keluarkan tajuk markdown, senarai bernombor, atau tag HTML."
+            Kembalikan HANYA objek JSON sah yang ringkas dengan kekunci tepat ini:\n\
+            {\"description\":\"...\",\"category\":\"animal|event|scenery|artifact|food|document|other\",\"has_text\":false,\"is_blurry_or_low_res\":false,\"historical_relevance\":false}\n\
+            PERATURAN:\n\
+            - description: 1-2 ayat ringkas dan tepat dalam Bahasa Melayu Malaysia (DBP, tiada istilah Indonesia) menerangkan HANYA apa yang kelihatan secara visual (subjek, latar, butiran penting). Jangan reka nama, tarikh, atau fakta.\n\
+            - has_text: true HANYA jika teks bercetak, papan tanda, tulisan tangan, atau tulisan Jawi kelihatan jelas.\n\
+            - is_blurry_or_low_res: true HANYA jika gambar kelihatan kabur, berbintik, rosak, pudar, atau beresolusi rendah.\n\
+            - historical_relevance: true HANYA jika gambar memaparkan bangunan warisan, acara sejarah, dokumen arkib, artifak tradisional, atau subjek budaya Malaysia.\n\
+            - Keluarkan JSON mentah sahaja (tanpa pagar markdown atau teks tambahan)."
             .to_string();
-        let usr = "Tiada wajah manusia dikesan dalam gambar ini. Terangkan secara ringkas apa yang kelihatan (subjek, kategori seperti haiwan, acara, pemandangan, artifak, makanan, atau dokumen, latar, dan butiran visual penting) dalam 1–2 perenggan ringkas dalam Bahasa Melayu (DBP)."
+        let usr = "Analisis gambar bukan manusia ini dan kembalikan objek JSON dengan description, category, has_text, is_blurry_or_low_res, dan historical_relevance dalam Bahasa Melayu (DBP)."
             .to_string();
         (sys, usr)
     }
 }
 
-/// Formats a clean structured zero-face (non-human image) response with the grounded visual
-/// description (or safe fallback if VLM was unavailable) plus actionable archival next steps.
-pub fn format_zero_face_nonhuman_card(description: Option<&str>, is_en: bool) -> String {
-    let clean_desc = description
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
-    if is_en {
-        let body = clean_desc.unwrap_or(
-            "No human face was detected in this image. Automatic visual description is temporarily unavailable, but you can still choose an action below or ask a question about this image.",
-        );
-        format!(
-            "### No Human Face Detected\n\n\
-             {body}\n\n\
-             *Note: AI-assisted visual description — please verify any historical or archival context against official records.*\n\n\
-             ### What would you like to do with this image?\n\
-             1. **Relate to Malaysian history / context** — Explore general background or possible historical significance\n\
-             2. **Extract text / Jawi OCR** — Transcribe printed text or Jawi script if present\n\
-             3. **Restore or enhance image** — Improve visual clarity and resolution\n\
-             4. **Generate archival tags & caption** — Suggest category, keywords, and archival summary\n\n\
-             *Or type any custom question about this image in the chat.*"
+/// Parses `ZeroFaceVisionAnalysis` from a `qwen3-vl` response (handles raw JSON, fenced JSON,
+/// `<think>` tags, or graceful plain-prose fallback).
+pub fn parse_zero_face_vision_analysis(raw: &str, is_en: bool) -> Option<ZeroFaceVisionAnalysis> {
+    let mut cleaned = raw.trim().to_string();
+    if let Some(end_think) = cleaned.rfind("</think>") {
+        cleaned = cleaned[end_think + "</think>".len()..].trim().to_string();
+    }
+    let unfenced = cleaned
+        .trim_start_matches("```json")
+        .trim_start_matches("```JSON")
+        .trim_start_matches("```")
+        .trim_end_matches("```")
+        .trim();
+    if let (Some(s), Some(e)) = (unfenced.find('{'), unfenced.rfind('}'))
+        && e > s
+        && let Ok(mut parsed) = serde_json::from_str::<ZeroFaceVisionAnalysis>(&unfenced[s..=e])
+    {
+        let desc = polish_holistic_vlm_reply_with_mode(&parsed.description, is_en, false);
+        let trimmed = desc.trim();
+        if !trimmed.is_empty() {
+            parsed.description = trimmed.to_string();
+            return Some(parsed);
+        }
+    }
+    let prose = polish_holistic_vlm_reply_with_mode(unfenced, is_en, false);
+    let trimmed = prose.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    Some(ZeroFaceVisionAnalysis {
+        description: trimmed.to_string(),
+        has_text: false,
+        is_blurry_or_low_res: false,
+        historical_relevance: false,
+        category: String::new(),
+    })
+}
+
+/// Builds strictly context-aware follow-up actions based on what was actually seen in the image.
+/// - `Extract text / Jawi OCR` is included ONLY when `has_text == true`.
+/// - `Restore or enhance image` is included ONLY when `is_blurry_or_low_res == true`.
+/// - `Relate to Malaysian history / context` is included ONLY when `historical_relevance == true`.
+pub fn build_zero_face_suggested_actions(
+    analysis: &ZeroFaceVisionAnalysis,
+    is_en: bool,
+) -> Vec<(&'static str, &'static str)> {
+    let mut actions: Vec<(&'static str, &'static str)> = Vec::new();
+    if analysis.historical_relevance {
+        actions.push(if is_en {
+            (
+                "Relate to Malaysian history / context",
+                "Explore general background or possible historical significance",
+            )
+        } else {
+            (
+                "Kaitkan dengan sejarah / konteks Malaysia",
+                "Teroka latar belakang umum atau kemungkinan nilai sejarah",
+            )
+        });
+    }
+    if analysis.has_text {
+        actions.push(if is_en {
+            (
+                "Extract text / Jawi OCR",
+                "Transcribe printed text or Jawi script visible in this image",
+            )
+        } else {
+            (
+                "Ekstrak teks / OCR Jawi",
+                "Transkripsikan teks bercetak atau tulisan Jawi yang kelihatan",
+            )
+        });
+    }
+    if analysis.is_blurry_or_low_res {
+        actions.push(if is_en {
+            (
+                "Restore or enhance image",
+                "Improve visual clarity, sharpness, and resolution",
+            )
+        } else {
+            (
+                "Pulih atau tingkatkan kualiti gambar",
+                "Tingkatkan kejelasan, ketajaman, dan resolusi visual",
+            )
+        });
+    }
+    actions.push(if is_en {
+        (
+            "Generate archival tags & caption",
+            "Suggest category, keywords, and archival summary",
         )
     } else {
-        let body = clean_desc.unwrap_or(
-            "Tiada wajah manusia dikesan dalam gambar ini. Penerangan visual automatik tidak tersedia buat masa ini, namun anda masih boleh memilih tindakan di bawah atau menaip soalan mengenai gambar ini.",
-        );
+        (
+            "Jana tag & kapsyen arkib",
+            "Cadangkan kategori, kata kunci, dan ringkasan arkib",
+        )
+    });
+    if actions.len() < 2 {
+        actions.push(if is_en {
+            (
+                "Describe visual details & setting",
+                "Highlight finer visual details, colors, and composition",
+            )
+        } else {
+            (
+                "Huraikan perincian visual & latar",
+                "Terangkan perincian visual, warna, dan komposisi dengan lebih mendalam",
+            )
+        });
+    }
+    actions
+}
+
+/// Formats a clean structured zero-face (non-human image) response with the grounded visual
+/// description and strictly context-aware next steps (or a clean minimal retry fallback if VLM failed).
+pub fn format_zero_face_nonhuman_card(
+    analysis: Option<&ZeroFaceVisionAnalysis>,
+    is_en: bool,
+) -> String {
+    let Some(a) = analysis.filter(|x| !x.description.trim().is_empty()) else {
+        return if is_en {
+            "### No Human Face Detected\n\n\
+             No human face was detected in this image. Automatic visual description is temporarily unavailable — please click **I Consent — Check Face Match** to retry or type any custom question about this image in the chat."
+                .to_string()
+        } else {
+            "### Tiada Wajah Manusia Dikesan\n\n\
+             Tiada wajah manusia dikesan dalam gambar ini. Penerangan visual automatik tidak tersedia buat masa ini — sila klik **Saya Bersetuju — Semak Padanan Wajah** untuk cuba semula atau taip sebarang soalan tentang gambar ini dalam ruangan sembang."
+                .to_string()
+        };
+    };
+
+    let actions = build_zero_face_suggested_actions(a, is_en);
+    let actions_md = actions
+        .iter()
+        .enumerate()
+        .map(|(i, (title, desc))| format!("{}. **{title}** — {desc}", i + 1))
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    if is_en {
+        let hist_note = if a.historical_relevance {
+            "\n\n*Note: AI-assisted visual description — please verify any historical or archival context against official records.*"
+        } else {
+            "\n\n*Note: AI-assisted visual description based on visible image content.*"
+        };
+        format!(
+            "### No Human Face Detected\n\n\
+             {}{hist_note}\n\n\
+             ### What would you like to do with this image?\n\
+             {actions_md}\n\n\
+             *Or type any custom question about this image in the chat.*",
+            a.description.trim()
+        )
+    } else {
+        let hist_note = if a.historical_relevance {
+            "\n\n*Nota: Penerangan visual berbantukan AI — sila sahkan sebarang konteks sejarah atau arkib dengan rekod rasmi.*"
+        } else {
+            "\n\n*Nota: Penerangan visual berbantukan AI berdasarkan kandungan visual gambar.*"
+        };
         format!(
             "### Tiada Wajah Manusia Dikesan\n\n\
-             {body}\n\n\
-             *Nota: Penerangan visual berbantukan AI — sila sahkan sebarang konteks sejarah atau arkib dengan rekod rasmi.*\n\n\
+             {}{hist_note}\n\n\
              ### Apa yang anda ingin lakukan dengan gambar ini?\n\
-             1. **Kaitkan dengan sejarah / konteks Malaysia** — Teroka latar belakang umum atau kemungkinan nilai sejarah\n\
-             2. **Ekstrak teks / OCR Jawi** — Transkripsikan teks bercetak atau tulisan Jawi jika ada\n\
-             3. **Pulih atau tingkatkan kualiti gambar** — Tingkatkan kejelasan dan resolusi visual\n\
-             4. **Jana tag & kapsyen arkib** — Cadangkan kategori, kata kunci, dan ringkasan arkib\n\n\
-             *Atau taip sebarang soalan tersuai tentang gambar ini dalam ruangan sembang.*"
+             {actions_md}\n\n\
+             *Atau taip sebarang soalan tersuai tentang gambar ini dalam ruangan sembang.*",
+            a.description.trim()
         )
     }
 }
 
-/// Calls `qwen3-vl:4b` on a downscaled JPEG copy (max side 1024px, original file untouched)
-/// to describe a non-human / zero-face image with a bounded timeout so it never hangs.
+/// Calls `qwen3-vl:4b` on a fast downscaled JPEG copy (max side 512px, quality 80, original file
+/// untouched) to describe a non-human / zero-face image with a realistic 60s CPU timeout.
+/// Logs any underlying error explicitly via `eprintln!` so failures are never silent.
 async fn describe_zero_face_image_with_vlm(
     service: &Arc<ArkibService>,
     img_path: &str,
     is_en: bool,
-) -> Option<String> {
+) -> Option<ZeroFaceVisionAnalysis> {
     if img_path.trim().is_empty() {
+        eprintln!("[ArkibVision][zero_face_vlm] empty image_path");
         return None;
     }
-    let bytes = std::fs::read(img_path).ok()?;
-    let b64_img = crate::vision_ops::encode_image_bytes_b64(&bytes, 1024, 82)
+    let bytes = match std::fs::read(img_path) {
+        Ok(b) => b,
+        Err(e) => {
+            eprintln!("[ArkibVision][zero_face_vlm] failed reading '{img_path}': {e}");
+            return None;
+        }
+    };
+    let b64_img = crate::vision_ops::encode_image_bytes_b64(&bytes, 384, 80)
         .unwrap_or_else(|_| base64::engine::general_purpose::STANDARD.encode(&bytes));
     let (sys_prompt, usr_prompt) = build_zero_face_nonhuman_vlm_prompts(is_en);
     let _guard = acquire_ollama_guard().await;
@@ -1730,11 +1890,12 @@ async fn describe_zero_face_image_with_vlm(
         "model": service.cfg.vision_model,
         "stream": false,
         "think": false,
+        "format": "json",
         "keep_alive": "30m",
         "options": {
-            "temperature": 0.2,
-            "num_predict": 384,
-            "num_ctx": 4096
+            "temperature": 0.1,
+            "num_predict": 180,
+            "num_ctx": 1024
         },
         "messages": [
             { "role": "system", "content": sys_prompt },
@@ -1745,35 +1906,60 @@ async fn describe_zero_face_image_with_vlm(
             }
         ]
     });
-    let resp = service
+    let t0 = Instant::now();
+    let resp = match service
         .http
         .post(&service.cfg.ollama_url)
-        .timeout(std::time::Duration::from_secs(38))
+        .timeout(std::time::Duration::from_secs(60))
         .json(&body)
         .send()
         .await
-        .ok()?;
-    if !resp.status().is_success() {
+    {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!(
+                "[ArkibVision][zero_face_vlm] Ollama request failed ({} @ {}, {:.1}s): {e}",
+                service.cfg.vision_model,
+                service.cfg.ollama_url,
+                t0.elapsed().as_secs_f64()
+            );
+            return None;
+        }
+    };
+    let status = resp.status();
+    if !status.is_success() {
+        let err_body = resp.text().await.unwrap_or_default();
+        let snippet: String = err_body.chars().take(240).collect();
+        eprintln!(
+            "[ArkibVision][zero_face_vlm] Ollama HTTP {status} ({}, {:.1}s): {snippet}",
+            service.cfg.vision_model,
+            t0.elapsed().as_secs_f64()
+        );
         return None;
     }
-    let v = resp.json::<Value>().await.ok()?;
-    let raw = v
+    let v = match resp.json::<Value>().await {
+        Ok(val) => val,
+        Err(e) => {
+            eprintln!("[ArkibVision][zero_face_vlm] failed parsing Ollama JSON: {e}");
+            return None;
+        }
+    };
+    let Some(raw) = v
         .pointer("/message/content")
         .and_then(Value::as_str)
         .map(str::trim)
-        .filter(|s| !s.is_empty())?;
-    let polished = polish_holistic_vlm_reply_with_mode(raw, is_en, false);
-    let clean = polished.trim();
-    if clean.is_empty() {
-        None
-    } else {
-        Some(clean.to_string())
+        .filter(|s| !s.is_empty())
+    else {
+        eprintln!("[ArkibVision][zero_face_vlm] Ollama returned empty message.content");
+        return None;
+    };
+    match parse_zero_face_vision_analysis(raw, is_en) {
+        Some(parsed) => Some(parsed),
+        None => {
+            eprintln!("[ArkibVision][zero_face_vlm] could not parse non-empty description from raw VLM output");
+            None
+        }
     }
-}
-
-/// Formats an immediate bilingual zero-face response card for Guest consented face checks.
-pub fn format_guest_zero_face_card(is_en: bool) -> String {
-    format_zero_face_nonhuman_card(None, is_en)
 }
 
 /// Evaluates the zero-face short-circuit for a consented Guest face-match turn.
@@ -2309,7 +2495,7 @@ pub async fn evaluate_guest_face_turn(
                 consent_version: ctx.consent_version.clone(),
             },
         );
-        return Some(format_zero_face_nonhuman_card(vlm_desc.as_deref(), is_en));
+        return Some(format_zero_face_nonhuman_card(vlm_desc.as_ref(), is_en));
     }
 
     // Face detected -> mark session sticky & ALWAYS short-circuit before VLM (closes description oracle!)
@@ -6878,7 +7064,7 @@ pub async fn execute_plan(
                             },
                             "done",
                         );
-                        format_zero_face_nonhuman_card(vlm_desc.as_deref(), is_en)
+                        format_zero_face_nonhuman_card(vlm_desc.as_ref(), is_en)
                     };
                     if let Some(link) = res.get("canvas_markdown_link").and_then(Value::as_str)
                         && !link.trim().is_empty()
@@ -10156,40 +10342,44 @@ mod tests {
     #[test]
     fn test_zero_face_consented_response_and_english_default_language() {
         // 1. Consented Guest face-match on a non-face / zero-face image returns a structured
-        //    description prompt & card with actionable archival next steps (EN & BM)
+        //    JSON description & strictly context-aware archival next steps (EN & BM)
         let (sys_en, usr_en) = build_zero_face_nonhuman_vlm_prompts(true);
-        assert!(sys_en.contains("No human face was detected") && usr_en.contains("animal"));
+        assert!(sys_en.contains("has_text") && sys_en.contains("is_blurry_or_low_res") && usr_en.contains("JSON"));
         let (sys_bm, usr_bm) = build_zero_face_nonhuman_vlm_prompts(false);
         assert!(sys_bm.contains("Tiada wajah manusia dikesan") && usr_bm.contains("DBP"));
 
-        let en_zero = format_zero_face_nonhuman_card(
-            Some("This photo shows a traditional wooden Malay house surrounded by palm trees (category: place/scenery)."),
-            true,
-        );
-        assert!(
-            en_zero.contains("### No Human Face Detected"),
-            "Expected EN zero-face heading, got: {en_zero}"
-        );
-        assert!(en_zero.contains("traditional wooden Malay house"));
-        assert!(en_zero.contains("verify any historical or archival context against official records"));
-        assert!(en_zero.contains("### What would you like to do with this image?"));
-        assert!(en_zero.contains("Relate to Malaysian history / context"));
-        assert!(en_zero.contains("Extract text / Jawi OCR"));
-        assert!(en_zero.contains("Restore or enhance image"));
-        assert!(en_zero.contains("Generate archival tags & caption"));
-        assert!(!en_zero.contains("AV-"), "Zero-face card must omit AV- escalation code");
+        // Non-text cat photo: has_text=false, is_blurry_or_low_res=false, historical_relevance=false
+        // -> MUST omit "Extract text / Jawi OCR" and "Restore or enhance image"
+        let cat_json = r#"{"description":"A fluffy ginger cat resting on a wooden chair indoors.","category":"animal","has_text":false,"is_blurry_or_low_res":false,"historical_relevance":false}"#;
+        let cat_analysis = parse_zero_face_vision_analysis(cat_json, true).expect("parse cat JSON");
+        assert!(!cat_analysis.has_text && !cat_analysis.is_blurry_or_low_res && !cat_analysis.historical_relevance);
+        let cat_card = format_zero_face_nonhuman_card(Some(&cat_analysis), true);
+        assert!(cat_card.contains("### No Human Face Detected"));
+        assert!(cat_card.contains("fluffy ginger cat"));
+        assert!(cat_card.contains("### What would you like to do with this image?"));
+        assert!(cat_card.contains("Generate archival tags & caption"));
+        assert!(!cat_card.contains("Extract text / Jawi OCR"), "Cat photo must NOT suggest OCR: {cat_card}");
+        assert!(!cat_card.contains("Restore or enhance image"), "Sharp photo must NOT suggest restore: {cat_card}");
+        assert!(!cat_card.contains("AV-"), "Zero-face card must omit AV- escalation code");
 
-        let bm_zero = evaluate_guest_zero_face_response(0, false)
-            .expect("Zero-face fallback must return clean BM card with archival next steps");
-        assert!(
-            bm_zero.contains("Tiada wajah manusia dikesan dalam gambar ini."),
-            "Expected BM zero-face message, got: {bm_zero}"
-        );
-        assert!(bm_zero.contains("### Apa yang anda ingin lakukan dengan gambar ini?"));
-        assert!(bm_zero.contains("Kaitkan dengan sejarah / konteks Malaysia"));
-        assert!(bm_zero.contains("Ekstrak teks / OCR Jawi"));
-        assert!(bm_zero.contains("Pulih atau tingkatkan kualiti gambar"));
-        assert!(bm_zero.contains("Jana tag & kapsyen arkib"));
+        // Aged historical document with text: has_text=true, is_blurry_or_low_res=true, historical_relevance=true
+        // -> includes historical context, OCR, restore, and archival tags
+        let doc_json = r#"```json
+{"description":"An aged handwritten Jawi letter on yellowed paper.","category":"document","has_text":true,"is_blurry_or_low_res":true,"historical_relevance":true}
+```"#;
+        let doc_analysis = parse_zero_face_vision_analysis(doc_json, true).expect("parse doc JSON");
+        let doc_card = format_zero_face_nonhuman_card(Some(&doc_analysis), true);
+        assert!(doc_card.contains("Relate to Malaysian history / context"));
+        assert!(doc_card.contains("Extract text / Jawi OCR"));
+        assert!(doc_card.contains("Restore or enhance image"));
+        assert!(doc_card.contains("Generate archival tags & caption"));
+        assert!(doc_card.contains("verify any historical or archival context against official records"));
+
+        // Fallback when VLM fails: clean minimal retry note with NO blind OCR suggestion
+        let bm_fallback = evaluate_guest_zero_face_response(0, false)
+            .expect("Zero-face fallback must return clean BM retry card");
+        assert!(bm_fallback.contains("Tiada wajah manusia dikesan dalam gambar ini."));
+        assert!(!bm_fallback.contains("OCR"), "Fallback must not blindly suggest OCR: {bm_fallback}");
 
         // >= 1 face privacy rules remain completely unchanged
         assert!(evaluate_guest_zero_face_response(1, true).is_none());
