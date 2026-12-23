@@ -177,11 +177,218 @@ pub fn is_guest_session_face_sticky(session_id_hash: &str) -> bool {
     set.read().map(|g| g.contains(session_id_hash)).unwrap_or(false)
 }
 
-/// Generates a unique, opaque 6-character guest face reference (`GST-FR-XXXXXX`) containing no PII.
+/// Generates a short human-readable staff escalation code (`AV-MMDD-NNNN`) containing no PII.
 pub fn next_guest_face_reference() -> String {
     let seq = GUEST_FACE_REF_SEQ.fetch_add(1, Ordering::Relaxed);
-    let mix = (unix_now_ms() ^ (seq.wrapping_mul(0x9E37_79B9))) & 0x00FF_FFFF;
-    format!("GST-FR-{mix:06X}")
+    let num = ((seq - 1) % 9999) + 1;
+    let mmdd = chrono::Utc::now().format("%m%d");
+    format!("AV-{mmdd}-{num:04}")
+}
+
+/// Threshold required before disclosing a `public_archive` profile to a consented Guest
+/// (`ARKIB_FACE_PUBLIC_GUEST_THRESHOLD`, default `0.92`, stricter than `0.88`).
+pub fn guest_public_archive_threshold() -> f64 {
+    std::env::var("ARKIB_FACE_PUBLIC_GUEST_THRESHOLD")
+        .ok()
+        .and_then(|s| s.trim().parse::<f64>().ok())
+        .filter(|v| v.is_finite() && *v >= 0.50 && *v <= 1.0)
+        .unwrap_or(0.92)
+}
+
+fn clean_profile_val(raw: Option<&str>) -> Option<&str> {
+    let s = raw?.trim();
+    if s.is_empty()
+        || s.eq_ignore_ascii_case("unknown")
+        || s.eq_ignore_ascii_case("n/a")
+        || s.eq_ignore_ascii_case("none")
+        || s.starts_with("Only database-backed fields are listed.")
+    {
+        None
+    } else {
+        Some(s)
+    }
+}
+
+fn title_case_custom_key(key: &str) -> String {
+    key.replace('_', " ")
+        .split_whitespace()
+        .map(|w| {
+            let mut chs = w.chars();
+            match chs.next() {
+                Some(first) => first.to_uppercase().collect::<String>() + chs.as_str(),
+                None => String::new(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn extract_profile_custom_kv(profile: &Value) -> (Vec<(String, String)>, Vec<(String, String)>) {
+    let mut public_kv = Vec::new();
+    let mut private_kv = Vec::new();
+    if let Some(obj) = profile.get("other_details").and_then(Value::as_object) {
+        let mut keys: Vec<&String> = obj.keys().collect();
+        keys.sort();
+        for k in keys {
+            let v = &obj[k];
+            let (val_str, is_priv) = if let Some(m) = v.as_object() {
+                let s = m.get("value").and_then(Value::as_str).unwrap_or("");
+                let vis = m.get("visibility").and_then(Value::as_str).unwrap_or("public");
+                (s, vis.eq_ignore_ascii_case("private"))
+            } else if let Some(s) = v.as_str() {
+                (s, false)
+            } else {
+                ("", false)
+            };
+            if let Some(clean_v) = clean_profile_val(Some(val_str)) {
+                let pair = (title_case_custom_key(k), clean_v.to_string());
+                if is_priv {
+                    private_kv.push(pair);
+                } else {
+                    public_kv.push(pair);
+                }
+            }
+        }
+    }
+    (public_kv, private_kv)
+}
+
+/// Neat chatbox card for authorized `Staff` mode (both `restricted` and `public_archive` profiles).
+/// Omits empty fields, literal `"Unknown"`, empty sections, and `>` blockquote wrappers.
+pub fn format_staff_face_match_card(
+    name: &str,
+    confidence: f64,
+    box_xywh: Option<&[i64]>,
+    profile: &Value,
+    is_en: bool,
+) -> String {
+    let mut out = if is_en {
+        format!("### Registered Face Match — {name}\n\n")
+    } else {
+        format!("### Padanan Wajah Berdaftar — {name}\n\n")
+    };
+
+    let pct = confidence * 100.0;
+    let box_part = box_xywh
+        .filter(|b| b.len() >= 4)
+        .map(|b| {
+            let coords = b.iter().take(4).map(|x| x.to_string()).collect::<Vec<_>>().join(", ");
+            if is_en {
+                format!(" · **Box:** `[{coords}]`")
+            } else {
+                format!(" · **Kotak:** `[{coords}]`")
+            }
+        })
+        .unwrap_or_default();
+
+    if is_en {
+        out.push_str(&format!("**Match Confidence:** {pct:.1}%{box_part}\n"));
+    } else {
+        out.push_str(&format!("**Keyakinan Padanan:** {pct:.1}%{box_part}\n"));
+    }
+
+    if let Some(folder) = clean_profile_val(profile.get("group").and_then(Value::as_str)) {
+        if is_en {
+            out.push_str(&format!("**Group Folder:** {folder}\n"));
+        } else {
+            out.push_str(&format!("**Folder Kumpulan:** {folder}\n"));
+        }
+    }
+
+    let v_cnt = profile.get("vector_count").and_then(Value::as_u64).unwrap_or(0);
+    let p_cnt = profile
+        .get("images")
+        .and_then(Value::as_array)
+        .map(|a| a.len() as u64)
+        .unwrap_or(0);
+    if v_cnt > 0 || p_cnt > 0 {
+        if is_en {
+            out.push_str(&format!("**Biometric Vectors:** {v_cnt} vector(s) · {p_cnt} photo(s)\n"));
+        } else {
+            out.push_str(&format!("**Vektor Biometrik:** {v_cnt} vektor · {p_cnt} foto\n"));
+        }
+    }
+
+    if let Some(addr) = clean_profile_val(profile.get("address").and_then(Value::as_str)) {
+        if is_en {
+            out.push_str(&format!("**Address / Affiliation:** {addr}\n"));
+        } else {
+            out.push_str(&format!("**Alamat / Afiliasi:** {addr}\n"));
+        }
+    }
+
+    let notes_opt = clean_profile_val(profile.get("notes").and_then(Value::as_str))
+        .or_else(|| clean_profile_val(profile.get("description").and_then(Value::as_str)));
+    if let Some(notes) = notes_opt {
+        if is_en {
+            out.push_str(&format!("**Notes / Biography:** {notes}\n"));
+        } else {
+            out.push_str(&format!("**Nota / Biografi:** {notes}\n"));
+        }
+    }
+
+    let (pub_kv, priv_kv) = extract_profile_custom_kv(profile);
+    if !pub_kv.is_empty() {
+        out.push_str(if is_en { "\n**Public Data**\n" } else { "\n**Maklumat Awam**\n" });
+        for (k, v) in pub_kv {
+            out.push_str(&format!("- **{k}:** {v}\n"));
+        }
+    }
+    if !priv_kv.is_empty() {
+        out.push_str(if is_en {
+            "\n**Private Data (Admin Only)**\n"
+        } else {
+            "\n**Maklumat Peribadi (Admin Sahaja)**\n"
+        });
+        for (k, v) in priv_kv {
+            out.push_str(&format!("- **{k}:** {v}\n"));
+        }
+    }
+    out.trim_end().to_string()
+}
+
+/// Neat chatbox card for consented `Guest` mode matching a `public_archive` profile above `0.92`.
+/// Strictly excludes Private Data, Address / Affiliation, Group Folder, vector/photo counts, raw `%`,
+/// bounding boxes, `AV-` audit codes, and VLM descriptions.
+pub fn format_guest_public_archive_card(name: &str, profile: &Value, is_en: bool) -> String {
+    let mut out = if is_en {
+        format!(
+            "### Public Archive Match\n\n\
+             **Name:** {name}\n\
+             **Status:** Public Archive Match *(AI-assisted)*\n"
+        )
+    } else {
+        format!(
+            "### Padanan Arkib Awam\n\n\
+             **Nama:** {name}\n\
+             **Status:** Padanan Arkib Awam *(berbantukan AI)*\n"
+        )
+    };
+
+    let notes_opt = clean_profile_val(profile.get("notes").and_then(Value::as_str))
+        .or_else(|| clean_profile_val(profile.get("description").and_then(Value::as_str)));
+    if let Some(notes) = notes_opt {
+        if is_en {
+            out.push_str(&format!("**Notes / Biography:** {notes}\n"));
+        } else {
+            out.push_str(&format!("**Nota / Biografi:** {notes}\n"));
+        }
+    }
+
+    let (pub_kv, _priv_kv) = extract_profile_custom_kv(profile);
+    if !pub_kv.is_empty() {
+        out.push_str(if is_en { "\n**Public Data**\n" } else { "\n**Maklumat Awam**\n" });
+        for (k, v) in pub_kv {
+            out.push_str(&format!("- **{k}:** {v}\n"));
+        }
+    }
+
+    if is_en {
+        out.push_str("\n*AI-assisted match against public archival records — verify with a curator/staff member for official reference.*");
+    } else {
+        out.push_str("\n*Padanan berbantukan AI berdasarkan rekod arkib awam — sila sahkan dengan kurator/kakitangan untuk rujukan rasmi.*");
+    }
+    out
 }
 
 /// Bilingual consent notice returned in Guest Mode before any biometric/VLM processing.
@@ -359,119 +566,63 @@ pub fn assess_face_crop_quality(img_path: &str, box_xywh: [i32; 4]) -> Result<()
     Ok(())
 }
 
-/// Centralized structured Guest Mode response card (strictly ONE next step, DBP ms-MY / EN,
-/// zero names, zero raw percentages, `Source` always included).
+/// Centralized neat Guest Mode response card (strictly ONE next step, DBP ms-MY / EN,
+/// zero verbose compliance boilerplate, zero names, zero raw percentages).
+/// Escalation states (`NOT PERMITTED`, `POSSIBLE MATCH`, `NOT AVAILABLE`, `MATCHED`) include a muted
+/// `AV-MMDD-NNNN` staff-review code footer; non-escalation states (`NO MATCH`, `LOW QUALITY`) omit it.
 pub fn format_guest_face_card(status: GuestFaceStatus, reference: &str, is_en: bool) -> String {
     if is_en {
-        let status_lbl = status.as_en_label();
-        let (identity, profile_details, next_step, reason_line) = match status {
-            GuestFaceStatus::Matched => (
-                "Restricted",
-                "Hidden in guest mode",
-                "Ask staff for assisted verification.",
-                None,
+        match status {
+            GuestFaceStatus::ConsentRequired => guest_consent_notice(true),
+            GuestFaceStatus::NotPermitted => format!(
+                "**Status:** Not permitted\n\
+                 **Reason:** Guest sessions cannot disclose identity or describe individuals.\n\
+                 **Next step:** Ask staff for assisted verification.\n\n\
+                 *If you need staff review, share code: `{reference}`.*"
             ),
-            GuestFaceStatus::PossibleMatch => (
-                "Restricted",
-                "Hidden in guest mode (requires staff confirmation)",
-                "Ask staff for assisted verification.",
-                None,
+            GuestFaceStatus::PossibleMatch | GuestFaceStatus::Matched => format!(
+                "**Status:** Possible match\n\
+                 **Next step:** Ask staff for assisted verification.\n\n\
+                 *If you need staff review, share code: `{reference}`.*"
             ),
-            GuestFaceStatus::NoMatch => (
-                "Restricted",
-                "Hidden in guest mode",
-                "Continue as guest without identity recognition.",
-                None,
+            GuestFaceStatus::NotAvailable => format!(
+                "**Status:** Not available\n\
+                 **Next step:** Ask staff for assisted verification.\n\n\
+                 *If you need staff review, share code: `{reference}`.*"
             ),
-            GuestFaceStatus::LowQuality => (
-                "Restricted",
-                "Hidden in guest mode",
-                "Capture a clearer, well-lit, unobstructed face image and retry.",
-                None,
-            ),
-            GuestFaceStatus::NotAvailable => (
-                "Restricted",
-                "Hidden in guest mode",
-                "Ask staff for assisted verification.",
-                None,
-            ),
-            GuestFaceStatus::NotPermitted => (
-                "Restricted",
-                "Hidden in guest mode",
-                "Ask staff for assisted verification.",
-                Some("Guest sessions cannot disclose identity or describe individuals."),
-            ),
-            GuestFaceStatus::ConsentRequired => {
-                return guest_consent_notice(true);
-            }
-        };
-        let mut out = format!(
-            "**Status:** {status_lbl}\n\
-             **Identity:** {identity}\n\
-             **Profile details:** {profile_details}\n\
-             **Source:** Local registered face profile\n\
-             **Reference:** `{reference}`\n"
-        );
-        if let Some(reason) = reason_line {
-            out.push_str(&format!("**Reason:** {reason}\n"));
+            GuestFaceStatus::NoMatch => "**Status:** No match\n\
+                 **Next step:** Continue as guest without identity recognition."
+                .to_string(),
+            GuestFaceStatus::LowQuality => "**Status:** Low quality\n\
+                 **Next step:** Capture a clearer, well-lit, unobstructed face image and retry."
+                .to_string(),
         }
-        out.push_str(&format!("**Next step:** {next_step}"));
-        out
     } else {
-        let status_lbl = status.as_ms_label();
-        let (identity, profile_details, next_step, reason_line) = match status {
-            GuestFaceStatus::Matched => (
-                "Terhad",
-                "Disembunyikan dalam mod tetamu",
-                "Minta bantuan kakitangan untuk pengesahan.",
-                None,
+        match status {
+            GuestFaceStatus::ConsentRequired => guest_consent_notice(false),
+            GuestFaceStatus::NotPermitted => format!(
+                "**Status:** Tidak dibenarkan\n\
+                 **Sebab:** Sesi tetamu tidak dibenarkan mendedahkan identiti atau menerangkan individu.\n\
+                 **Langkah seterusnya:** Minta bantuan kakitangan untuk pengesahan.\n\n\
+                 *Jika memerlukan semakan kakitangan, sebutkan kod: `{reference}`.*"
             ),
-            GuestFaceStatus::PossibleMatch => (
-                "Terhad",
-                "Disembunyikan dalam mod tetamu (memerlukan pengesahan kakitangan)",
-                "Minta bantuan kakitangan untuk pengesahan.",
-                None,
+            GuestFaceStatus::PossibleMatch | GuestFaceStatus::Matched => format!(
+                "**Status:** Padanan mungkin\n\
+                 **Langkah seterusnya:** Minta bantuan kakitangan untuk pengesahan.\n\n\
+                 *Jika memerlukan semakan kakitangan, sebutkan kod: `{reference}`.*"
             ),
-            GuestFaceStatus::NoMatch => (
-                "Terhad",
-                "Disembunyikan dalam mod tetamu",
-                "Teruskan sebagai tetamu tanpa pengecaman identiti.",
-                None,
+            GuestFaceStatus::NotAvailable => format!(
+                "**Status:** Tidak tersedia\n\
+                 **Langkah seterusnya:** Minta bantuan kakitangan untuk pengesahan.\n\n\
+                 *Jika memerlukan semakan kakitangan, sebutkan kod: `{reference}`.*"
             ),
-            GuestFaceStatus::LowQuality => (
-                "Terhad",
-                "Disembunyikan dalam mod tetamu",
-                "Ambil imej wajah yang lebih jelas, cukup cahaya dan tidak terlindung, kemudian cuba semula.",
-                None,
-            ),
-            GuestFaceStatus::NotAvailable => (
-                "Terhad",
-                "Disembunyikan dalam mod tetamu",
-                "Minta bantuan kakitangan untuk pengesahan.",
-                None,
-            ),
-            GuestFaceStatus::NotPermitted => (
-                "Terhad",
-                "Disembunyikan dalam mod tetamu",
-                "Minta bantuan kakitangan untuk pengesahan.",
-                Some("Sesi tetamu tidak dibenarkan mendedahkan identiti atau menerangkan individu."),
-            ),
-            GuestFaceStatus::ConsentRequired => {
-                return guest_consent_notice(false);
-            }
-        };
-        let mut out = format!(
-            "**Status:** {status_lbl}\n\
-             **Identiti:** {identity}\n\
-             **Butiran profil:** {profile_details}\n\
-             **Sumber:** Profil wajah berdaftar tempatan\n\
-             **Rujukan:** `{reference}`\n"
-        );
-        if let Some(reason) = reason_line {
-            out.push_str(&format!("**Sebab:** {reason}\n"));
+            GuestFaceStatus::NoMatch => "**Status:** Tiada padanan\n\
+                 **Langkah seterusnya:** Teruskan sebagai tetamu tanpa pengecaman identiti."
+                .to_string(),
+            GuestFaceStatus::LowQuality => "**Status:** Kualiti rendah\n\
+                 **Langkah seterusnya:** Ambil imej wajah yang lebih jelas, cukup cahaya dan tidak terlindung, kemudian cuba semula."
+                .to_string(),
         }
-        out.push_str(&format!("**Langkah seterusnya:** {next_step}"));
-        out
     }
 }
 
@@ -675,6 +826,7 @@ pub async fn evaluate_guest_face_turn(
     let matches_arr = face_res.get("matches").and_then(Value::as_array);
     let mut any_good_quality = false;
     let mut best_score = 0.0f64;
+    let mut best_identity: Option<String> = None;
     if let Some(arr) = matches_arr {
         for m in arr {
             let box_arr = m.get("box").and_then(Value::as_array);
@@ -702,6 +854,7 @@ pub async fn evaluate_guest_face_turn(
                         .unwrap_or(0.0);
                     if sc > best_score {
                         best_score = sc;
+                        best_identity = Some(name.to_string());
                     }
                 }
             }
@@ -729,6 +882,39 @@ pub async fn evaluate_guest_face_turn(
             },
         );
         return Some(format_guest_face_card(GuestFaceStatus::LowQuality, &reference, is_en));
+    }
+
+    // Check if matched profile is explicitly opted in to `public_archive` AND clears stricter 0.92 threshold
+    let pub_thresh = guest_public_archive_threshold();
+    if let Some(ref matched_name) = best_identity
+        && best_score >= pub_thresh
+    {
+        let profile = service.admin_profile_record(matched_name);
+        let vis = crate::metadata::normalize_guest_visibility(
+            profile.get("guest_visibility").and_then(Value::as_str),
+        );
+        if vis == "public_archive" {
+            trace_update_last(
+                if is_en { "Public archive match found · status only" } else { "Padanan arkib awam ditemui · status sahaja" },
+                if is_en { format!("Public archive record matched {q_dur}") } else { format!("Rekod arkib awam sepadan {q_dur}") },
+                "done",
+            );
+            append_guest_face_audit(
+                &base_dir,
+                &GuestFaceAuditRecord {
+                    reference: reference.clone(),
+                    guest_session_id: ctx.session_id_hash.clone(),
+                    role: "guest".to_string(),
+                    status: "PUBLIC ARCHIVE MATCH".to_string(),
+                    confidence_band: ConfidenceBand::High.as_str().to_string(),
+                    timestamp: chrono::Utc::now().to_rfc3339(),
+                    policy_decision: "public_archive_disclosed".to_string(),
+                    consent_granted: true,
+                    consent_version: ctx.consent_version.clone(),
+                },
+            );
+            return Some(format_guest_public_archive_card(matched_name, &profile, is_en));
+        }
     }
 
     let base_thresh = f64::from(service.engine.default_identify_threshold());
@@ -5099,7 +5285,7 @@ pub async fn execute_plan(
                 if step.action == "identify_faces" {
                     let cnt = res.get("faces_detected").and_then(Value::as_u64).unwrap_or(0);
                     let matches_arr = res.get("matches").and_then(Value::as_array);
-                    let mut known_lines: Vec<String> = Vec::new();
+                    let mut known_cards: Vec<String> = Vec::new();
                     let mut unknown_cnt = 0usize;
                     if let Some(arr) = matches_arr {
                         for m in arr {
@@ -5112,47 +5298,42 @@ pub async fn execute_plan(
                             if name.eq_ignore_ascii_case("unknown") {
                                 unknown_cnt += 1;
                             } else {
-                                let box_str = m
+                                let box_nums: Option<Vec<i64>> = m
                                     .get("box")
                                     .and_then(Value::as_array)
-                                    .map(|b| {
-                                        let nums: Vec<String> = b.iter().filter_map(|v| v.as_i64().map(|x| x.to_string())).collect();
-                                        format!(" · kotak `[{}]`", nums.join(", "))
-                                    })
-                                    .unwrap_or_default();
-                                if is_en {
-                                    known_lines.push(format!("- **{name}** — similarity **{:.1}%**{box_str}", sc * 100.0));
-                                } else {
-                                    known_lines.push(format!("- **{name}** — keyakinan padanan **{:.1}%**{box_str}", sc * 100.0));
-                                }
+                                    .map(|b| b.iter().filter_map(Value::as_i64).collect());
+                                let prof = service.admin_profile_record(name);
+                                known_cards.push(format_staff_face_match_card(
+                                    name,
+                                    sc,
+                                    box_nums.as_deref(),
+                                    &prof,
+                                    is_en,
+                                ));
                             }
                         }
                     }
-                    let mut card = if is_en {
-                        format!("### Face Recognition Result ({cnt} face(s) detected)\n\n")
-                    } else {
-                        format!("### Keputusan Pengecaman Wajah ({cnt} wajah dikesan)\n\n")
-                    };
-                    if !known_lines.is_empty() {
-                        card.push_str(&known_lines.join("\n"));
+                    let mut card = if !known_cards.is_empty() {
+                        let mut body = known_cards.join("\n\n---\n\n");
                         if unknown_cnt > 0 {
                             if is_en {
-                                card.push_str(&format!("\n- *{unknown_cnt} additional face(s) did not match a registered profile.*"));
+                                body.push_str(&format!("\n\n*{unknown_cnt} additional face(s) did not match a registered profile.*"));
                             } else {
-                                card.push_str(&format!("\n- *{unknown_cnt} wajah lain tidak sepadan dengan profil berdaftar.*"));
+                                body.push_str(&format!("\n\n*{unknown_cnt} wajah lain tidak sepadan dengan profil berdaftar.*"));
                             }
                         }
+                        body
                     } else if cnt > 0 {
                         if is_en {
-                            card.push_str("No registered face in the archive directory cleared the confidence threshold.\n\n*You can enroll this individual in the ArkibVision Face Directory (Admin Portal) to enable future automatic matching.*");
+                            format!("### Face Recognition Result ({cnt} face(s) detected)\n\nNo registered face in the archive directory cleared the confidence threshold.\n\n*You can enroll this individual in the ArkibVision Face Directory (Admin Portal) to enable future automatic matching.*")
                         } else {
-                            card.push_str("Tiada padanan wajah berdaftar dalam direktori arkib melepasi ambang keyakinan.\n\n*Anda boleh mendaftarkan individu ini dalam Direktori Wajah ArkibVision (Portal Admin) untuk padanan automatik pada masa hadapan.*");
+                            format!("### Keputusan Pengecaman Wajah ({cnt} wajah dikesan)\n\nTiada padanan wajah berdaftar dalam direktori arkib melepasi ambang keyakinan.\n\n*Anda boleh mendaftarkan individu ini dalam Direktori Wajah ArkibVision (Portal Admin) untuk padanan automatik pada masa hadapan.*")
                         }
                     } else if is_en {
-                        card.push_str("No clear face was detected in the image.");
+                        "### Face Recognition Result\n\nNo clear face was detected in the image.".to_string()
                     } else {
-                        card.push_str("Tiada wajah yang jelas dikesan dalam imej ini.");
-                    }
+                        "### Keputusan Pengecaman Wajah\n\nTiada wajah yang jelas dikesan dalam imej ini.".to_string()
+                    };
                     if let Some(link) = res.get("canvas_markdown_link").and_then(Value::as_str)
                         && !link.trim().is_empty()
                     {
@@ -7518,39 +7699,84 @@ mod tests {
         assert_eq!(st_nomatch, GuestFaceStatus::NoMatch);
         assert_eq!(band_nomatch, ConfidenceBand::Low);
 
-        // 4. All structured Guest Mode response states (EN & DBP ms-MY): Source present, GST-FR-, strictly 1 next step, zero leaks
+        // 4. Neat human-readable AV-MMDD-NNNN audit codes & Guest Mode response states (EN & DBP ms-MY)
         let ref_id = next_guest_face_reference();
-        assert!(ref_id.starts_with("GST-FR-") && ref_id.len() == 13, "Bad ref: {ref_id}");
+        assert!(ref_id.starts_with("AV-") && ref_id.len() == 12, "Expected AV-MMDD-NNNN, got: {ref_id}");
+        assert!(!ref_id.contains("GST-FR-"));
+
+        // Escalation states include muted AV-MMDD-NNNN footer and drop verbose boilerplate
         for st in [
-            GuestFaceStatus::Matched,
             GuestFaceStatus::PossibleMatch,
-            GuestFaceStatus::NoMatch,
-            GuestFaceStatus::LowQuality,
             GuestFaceStatus::NotAvailable,
             GuestFaceStatus::NotPermitted,
         ] {
             let en = format_guest_face_card(st, &ref_id, true);
-            assert!(en.contains("**Identity:** Restricted"), "EN card missing Restricted: {en}");
-            assert!(en.contains("**Source:** Local registered face profile"), "EN card missing Source: {en}");
-            assert!(en.contains(&ref_id), "EN card missing ref: {en}");
+            assert!(en.contains(&ref_id), "Escalation EN card must include AV code: {en}");
+            assert!(!en.contains("**Identity:**"), "Must drop verbose Identity boilerplate: {en}");
+            assert!(!en.contains("**Source:**"), "Must drop verbose Source boilerplate: {en}");
+            assert!(!en.contains("> "), "Must not use blockquote wrapper: {en}");
             assert_eq!(en.matches("**Next step:**").count(), 1, "EN card must have strictly 1 next step: {en}");
             assert!(!en.contains('%'), "EN card must never leak raw percentages: {en}");
 
             let bm = format_guest_face_card(st, &ref_id, false);
-            assert!(bm.contains("**Identiti:** Terhad"), "BM card missing Terhad: {bm}");
-            assert!(bm.contains("**Sumber:** Profil wajah berdaftar tempatan"), "BM card missing Sumber: {bm}");
-            assert!(bm.contains(&ref_id), "BM card missing ref: {bm}");
+            assert!(bm.contains(&ref_id), "Escalation BM card must include AV code: {bm}");
+            assert!(!bm.contains("**Identiti:**"), "Must drop verbose Identiti boilerplate: {bm}");
+            assert!(!bm.contains("**Rujukan:**"), "Must drop verbose Rujukan boilerplate: {bm}");
             assert_eq!(bm.matches("**Langkah seterusnya:**").count(), 1, "BM card must have strictly 1 next step: {bm}");
             assert!(!bm.contains('%'), "BM card must never leak raw percentages: {bm}");
-            // Zero Indonesian leaks in DBP ms-MY cards
             for id_word in ["informasi", "kantor", "karena", "bisa", "terkait", "unduh"] {
                 assert!(!bm.to_ascii_lowercase().contains(id_word), "Indonesian leak '{id_word}' in BM card: {bm}");
             }
+        }
+        // Non-escalation states (NO MATCH, LOW QUALITY) omit AV- code in chatbox
+        for st in [GuestFaceStatus::NoMatch, GuestFaceStatus::LowQuality] {
+            let en = format_guest_face_card(st, &ref_id, true);
+            let bm = format_guest_face_card(st, &ref_id, false);
+            assert!(!en.contains("AV-"), "Non-escalation EN card must omit AV code: {en}");
+            assert!(!bm.contains("AV-"), "Non-escalation BM card must omit AV code: {bm}");
         }
         assert!(format_guest_face_card(GuestFaceStatus::NoMatch, &ref_id, true).contains("Continue as guest without identity recognition."));
         assert!(format_guest_face_card(GuestFaceStatus::NoMatch, &ref_id, false).contains("Teruskan sebagai tetamu tanpa pengecaman identiti."));
         assert!(format_guest_face_card(GuestFaceStatus::NotPermitted, &ref_id, true).contains("Guest sessions cannot disclose identity or describe individuals."));
         assert!(format_guest_face_card(GuestFaceStatus::NotPermitted, &ref_id, false).contains("Sesi tetamu tidak dibenarkan mendedahkan identiti atau menerangkan individu."));
+
+        // 4b. Guest visibility fail-closed default & Staff vs Guest Public Archive cards
+        assert_eq!(crate::metadata::normalize_guest_visibility(None), "restricted");
+        assert_eq!(crate::metadata::normalize_guest_visibility(Some("")), "restricted");
+        assert_eq!(crate::metadata::normalize_guest_visibility(Some("public")), "restricted");
+        assert_eq!(crate::metadata::normalize_guest_visibility(Some("public_archive")), "public_archive");
+
+        let sample_profile = json!({
+            "identity": "Lando Zawawi",
+            "group": "Tokoh Awam",
+            "address": "No. 12 Jalan Rahsia, Kuala Lumpur",
+            "notes": "Aktivis keselamatan jalan raya Malaysia.",
+            "vector_count": 6,
+            "images": [{}, {}],
+            "guest_visibility": "public_archive",
+            "other_details": {
+                "organization": { "value": "Brotherhood Malaysia", "visibility": "public" },
+                "no_kp": { "value": "800101-14-9999", "visibility": "private" }
+            }
+        });
+        let staff_bm = format_staff_face_match_card("Lando Zawawi", 0.965, Some(&[71, 78, 222, 324]), &sample_profile, false);
+        assert!(staff_bm.contains("### Padanan Wajah Berdaftar — Lando Zawawi"));
+        assert!(staff_bm.contains("96.5%") && staff_bm.contains("`[71, 78, 222, 324]`"));
+        assert!(staff_bm.contains("**Folder Kumpulan:** Tokoh Awam"));
+        assert!(staff_bm.contains("6 vektor · 2 foto"));
+        assert!(staff_bm.contains("**Alamat / Afiliasi:** No. 12 Jalan Rahsia, Kuala Lumpur"));
+        assert!(staff_bm.contains("**Maklumat Awam**") && staff_bm.contains("Brotherhood Malaysia"));
+        assert!(staff_bm.contains("**Maklumat Peribadi (Admin Sahaja)**") && staff_bm.contains("800101-14-9999"));
+
+        let pub_guest_bm = format_guest_public_archive_card("Lando Zawawi", &sample_profile, false);
+        assert!(pub_guest_bm.contains("### Padanan Arkib Awam"));
+        assert!(pub_guest_bm.contains("**Nama:** Lando Zawawi"));
+        assert!(pub_guest_bm.contains("Brotherhood Malaysia"));
+        assert!(pub_guest_bm.contains("sila sahkan dengan kurator/kakitangan"));
+        assert!(!pub_guest_bm.contains("800101-14-9999"), "Private Data leaked to Guest: {pub_guest_bm}");
+        assert!(!pub_guest_bm.contains("Jalan Rahsia"), "Address leaked to Guest: {pub_guest_bm}");
+        assert!(!pub_guest_bm.contains("Tokoh Awam"), "Group Folder leaked to Guest: {pub_guest_bm}");
+        assert!(!pub_guest_bm.contains('%') && !pub_guest_bm.contains("AV-"), "Score or AV code leaked: {pub_guest_bm}");
 
         // 5. Sticky follow-up & description-oracle prompt detection
         assert!(is_guest_prohibited_identity_or_describe_prompt("who is this?"));
@@ -7570,7 +7796,7 @@ mod tests {
         );
         let guest_title_msgs_en = vec![
             json!({ "role": "system", "content": "Provide a concise title in 5 words or less." }),
-            json!({ "role": "user", "content": "Conversation:\nUser: who is this\nAssistant: **Status:** POSSIBLE MATCH\n**Identity:** Restricted\n**Reference:** `GST-FR-123456`\nTitle:" }),
+            json!({ "role": "user", "content": "Conversation:\nUser: who is this\nAssistant: **Status:** Possible match\n**Next step:** Ask staff for assisted verification.\n*If you need staff review, share code: `AV-1223-0001`.*\nTitle:" }),
         ];
         assert_eq!(
             crate::direct_chat::guest_face_fixed_title_if_applicable(&guest_title_msgs_en, AccessRole::Guest).as_deref(),

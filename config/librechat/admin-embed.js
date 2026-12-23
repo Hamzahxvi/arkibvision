@@ -1303,6 +1303,7 @@
       '<button type="button" class="rf-btn rf-btn-sm" id="rf-gp-close">' + RF_ICONS.close + '<span>Close</span></button></div></div>' +
       '<div class="rf-guest-kv-grid">' +
       '<div class="rf-guest-kv"><span>Group Folder</span><strong>' + esc(p.group || 'Unassigned') + '</strong></div>' +
+      '<div class="rf-guest-kv"><span>Guest Visibility</span><strong>' + (p.guest_visibility === 'public_archive' ? 'Public Archive — Guest Allowed' : 'Restricted — Staff Only') + '</strong></div>' +
       '<div class="rf-guest-kv"><span>Biometric Vectors</span><strong>' + Number(p.vector_count || 0) + ' vector(s) · ' + imgs.length + ' photo(s)</strong></div>' +
       (p.address ? '<div class="rf-guest-kv rf-guest-kv-full"><span>Address / Affiliation</span><strong>' + esc(p.address) + '</strong></div>' : '') +
       '<div class="rf-guest-kv rf-guest-kv-full"><span>Notes &amp; Biography</span><p style="margin:4px 0 0;white-space:pre-wrap;line-height:1.55">' + esc(p.notes || p.description || 'No additional notes recorded.') + '</p></div>' +
@@ -1644,6 +1645,10 @@
       '<form id="rf-p-form" novalidate><div class="rf-form-grid">' +
       '<div class="rf-field arkib-field"><label class="arkib-label" for="rf-p-name">Name</label><input class="rf-input arkib-input" id="rf-p-name" placeholder="Full name" required value="' + esc(profile ? profile.identity : '') + '"/></div>' +
       '<div class="rf-field arkib-field"><label class="arkib-label" for="rf-p-group">Group Folder</label><select class="rf-select arkib-input" id="rf-p-group">' + grpSelectHtml + '</select></div>' +
+      '<div class="rf-field arkib-field full"><label class="arkib-label" for="rf-p-vis">Guest Visibility</label><select class="rf-select arkib-input" id="rf-p-vis">' +
+      '<option value="restricted"' + ((!profile || profile.guest_visibility !== 'public_archive') ? ' selected' : '') + '>Restricted — Staff Only (Terhad — Kakitangan Sahaja)</option>' +
+      '<option value="public_archive"' + ((profile && profile.guest_visibility === 'public_archive') ? ' selected' : '') + '>Public Archive — Guest Allowed (Arkib Awam — Carian Tetamu Dibenarkan)</option>' +
+      '</select></div>' +
       (!profile ? '<div class="rf-field arkib-field full"><label class="arkib-label" for="rf-p-img">Face Photo (required)</label><input class="rf-input arkib-input" id="rf-p-img" type="file" accept=".jpg,.jpeg,.png,.webp,.bmp" required/></div>' : '') +
       (profile ? '<div class="rf-field full"><label>Stored Photos (click to view/edit details; hover for × delete)</label><div class="rf-gallery" id="rf-p-gal"></div>' +
         '<div id="rf-photo-meta" class="rf-box" style="display:none;margin-top:8px"></div>' +
@@ -1899,6 +1904,7 @@
             body: JSON.stringify({
               identity: document.getElementById('rf-p-name').value,
               group_slug: document.getElementById('rf-p-group').value,
+              guest_visibility: document.getElementById('rf-p-vis').value,
               address: document.getElementById('rf-p-addr').value,
               notes: document.getElementById('rf-p-notes').value,
               other_details: other
@@ -1908,6 +1914,7 @@
           var fd = new FormData();
           fd.append('identity', document.getElementById('rf-p-name').value);
           fd.append('group_slug', document.getElementById('rf-p-group').value);
+          fd.append('guest_visibility', document.getElementById('rf-p-vis').value);
           fd.append('address', document.getElementById('rf-p-addr').value);
           fd.append('notes', document.getElementById('rf-p-notes').value);
           if (Object.keys(other).length) fd.append('other_details', JSON.stringify(other));
@@ -11640,7 +11647,7 @@
         cWrap.appendChild(cRes);
         box.appendChild(cWrap);
       }
-      var isGuestFaceCard = isGuestConsentNotice || /GST-FR-[A-Z0-9]+|Identiti:\s*Terhad|Identity:\s*Restricted/i.test(txt);
+      var isGuestFaceCard = isGuestConsentNotice || /AV-\d{4}-\d{4}|GST-FR-[A-Z0-9]+|Padanan Arkib Awam|Public Archive Match|Identiti:\s*Terhad|Identity:\s*Restricted|Status:\s*(Tidak dibenarkan|Not permitted|Padanan mungkin|Possible match|Tiada padanan|No match|Kualiti rendah|Low quality|Tidak tersedia|Not available)/i.test(txt);
       var isPureTranslate = /Glossary Locks|Indonesian leakage|kebocoran Indonesia|terjemahan rasmi/i.test(txt);
       var chatHasImage = !!document.querySelector('main img[src*="/images/"], main img[src*="/uploads/"], main img[src*="/media/"], main img[src*="/api/files/"], main img[src^="blob:"], main img[src^="data:image/"]');
       if (isGuestFaceCard || isPureTranslate || !chatHasImage) return;

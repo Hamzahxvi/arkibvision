@@ -197,9 +197,18 @@ pub fn messages_have_prior_guest_face_card(messages: &[Value]) -> bool {
             return false;
         }
         let txt = m.get("content").and_then(Value::as_str).unwrap_or("");
-        txt.contains("GST-FR-")
-            || txt.contains("Identity:** Restricted")
-            || txt.contains("Identiti:** Terhad")
+        txt.contains("AV-")
+            || txt.contains("GST-FR-")
+            || txt.contains("Padanan Arkib Awam")
+            || txt.contains("Public Archive Match")
+            || txt.contains("**Status:** Tidak dibenarkan")
+            || txt.contains("**Status:** Not permitted")
+            || txt.contains("**Status:** Padanan mungkin")
+            || txt.contains("**Status:** Possible match")
+            || txt.contains("**Status:** Tiada padanan")
+            || txt.contains("**Status:** No match")
+            || txt.contains("**Status:** Kualiti rendah")
+            || txt.contains("**Status:** Low quality")
             || txt.contains("This guest session may check whether a face matches")
             || txt.contains("Sesi tetamu ini boleh menyemak sama ada wajah sepadan")
     })
@@ -1941,9 +1950,14 @@ pub fn guest_face_fixed_title_if_applicable(
         return None;
     }
     let (user_text, asst_text, _) = parse_title_conversation_parts(messages);
-    let asst_has_guest_face = asst_text.contains("GST-FR-")
-        || asst_text.contains("Identity:** Restricted")
-        || asst_text.contains("Identiti:** Terhad")
+    let asst_has_guest_face = asst_text.contains("AV-")
+        || asst_text.contains("GST-FR-")
+        || asst_text.contains("Padanan Arkib Awam")
+        || asst_text.contains("Public Archive Match")
+        || asst_text.contains("**Status:** Tidak dibenarkan")
+        || asst_text.contains("**Status:** Not permitted")
+        || asst_text.contains("**Status:** Padanan mungkin")
+        || asst_text.contains("**Status:** Possible match")
         || asst_text.contains("This guest session may check whether a face matches")
         || asst_text.contains("Sesi tetamu ini boleh menyemak sama ada wajah sepadan")
         || asst_text.contains("Padanan Wajah Berdaftar")
@@ -1951,7 +1965,10 @@ pub fn guest_face_fixed_title_if_applicable(
     let user_is_face_query =
         crate::orchestrator::is_guest_prohibited_identity_or_describe_prompt(&user_text);
     if asst_has_guest_face || user_is_face_query || messages_have_prior_guest_face_card(messages) {
-        let is_en = asst_text.contains("Identity:** Restricted")
+        let is_en = asst_text.contains("Public Archive Match")
+            || asst_text.contains("**Next step:**")
+            || asst_text.contains("**Status:** Not permitted")
+            || asst_text.contains("**Status:** Possible match")
             || asst_text.contains("This guest session may check")
             || crate::orchestrator::prefers_english_for_image_prompt(&user_text);
         return Some(if is_en {

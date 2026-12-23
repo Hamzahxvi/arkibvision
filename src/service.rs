@@ -3627,6 +3627,9 @@ impl ArkibService {
             "time": get_str("time"),
             "address": get_str("address"),
             "notes": raw_notes,
+            "guest_visibility": crate::metadata::normalize_guest_visibility(
+                metadata.get("guest_visibility").and_then(Value::as_str),
+            ),
             "other_details": Value::Object(normalize_other_details(metadata.get("other_details"))),
             "vector_count": vector_count,
             "images": images,

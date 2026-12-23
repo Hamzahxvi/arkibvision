@@ -1383,6 +1383,12 @@ async fn admin_create_profile(
             proposed.insert(k.to_string(), Value::String(v.clone()));
         }
     }
+    if let Some(raw_vis) = fields.get("guest_visibility").map(String::as_str) {
+        proposed.insert(
+            "guest_visibility".to_string(),
+            Value::String(crate::metadata::normalize_guest_visibility(Some(raw_vis)).to_string()),
+        );
+    }
     if let Some(raw_group) = fields
         .get("group_slug")
         .or_else(|| fields.get("group"))
@@ -1490,6 +1496,12 @@ async fn admin_update_profile(
         if allowed.contains(&k.as_str()) && !v.is_null() {
             metadata.insert(k.clone(), Value::String(value_to_trimmed_string(v)));
         }
+    }
+    if let Some(raw_vis) = payload.get("guest_visibility").map(value_to_trimmed_string) {
+        metadata.insert(
+            "guest_visibility".to_string(),
+            Value::String(crate::metadata::normalize_guest_visibility(Some(&raw_vis)).to_string()),
+        );
     }
     if payload.contains_key("group_slug") || payload.contains_key("group") {
         let raw = payload

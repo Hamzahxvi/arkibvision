@@ -44,7 +44,7 @@ pub const PRIVATE_KEYS: [&str; 37] = [
     "tamat_tempoh",
 ];
 
-pub const STANDARD_META_FIELDS: [&str; 9] = [
+pub const STANDARD_META_FIELDS: [&str; 10] = [
     "description",
     "photograph_by",
     "location",
@@ -54,7 +54,16 @@ pub const STANDARD_META_FIELDS: [&str; 9] = [
     "notes",
     "group",
     "group_slug",
+    "guest_visibility",
 ];
+
+/// Fail-closed guest visibility tier: defaults strictly to `"restricted"` unless explicitly set to `"public_archive"`.
+pub fn normalize_guest_visibility(raw: Option<&str>) -> &'static str {
+    match raw.map(str::trim) {
+        Some(s) if s.eq_ignore_ascii_case("public_archive") => "public_archive",
+        _ => "restricted",
+    }
+}
 
 pub const PROTECTED_META_FIELDS: [&str; 6] = [
     "identity",
