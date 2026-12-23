@@ -1960,6 +1960,131 @@ body.ac-canvas-open .arkib-photo-grid {
   color: rgba(236, 236, 236, 0.52);
   font-style: italic;
 }
+/* Minimalist Empty-Chat Prompt Suggestions (prompt-kit inspired) */
+.arkib-ps-root {
+  width: 100%;
+  max-width: 740px;
+  margin: 0 auto 14px;
+  padding: 0 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  max-height: 260px;
+  opacity: 1;
+  overflow: hidden;
+  transition: opacity 180ms cubic-bezier(0.4, 0, 0.2, 1), max-height 200ms cubic-bezier(0.4, 0, 0.2, 1), margin 200ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+.arkib-ps-root.arkib-ps-hiding {
+  opacity: 0 !important;
+  max-height: 0 !important;
+  margin-top: 0 !important;
+  margin-bottom: 0 !important;
+  pointer-events: none !important;
+}
+.arkib-ps-head {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+.arkib-ps-title {
+  font-size: 0.84rem;
+  font-weight: 500;
+  color: rgba(236, 236, 236, 0.68);
+  letter-spacing: 0.01em;
+}
+.arkib-ps-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 5px;
+}
+.arkib-ps-tab {
+  padding: 3px 10px;
+  border-radius: 9999px;
+  font-size: 0.73rem;
+  font-weight: 500;
+  color: rgba(236, 236, 236, 0.62);
+  background: transparent;
+  border: 1px solid transparent;
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+.arkib-ps-tab:hover {
+  color: #ececec;
+  background: rgba(255, 255, 255, 0.06);
+}
+.arkib-ps-tab.is-active {
+  color: #ececec;
+  background: rgba(255, 255, 255, 0.09);
+  border-color: rgba(255, 255, 255, 0.14);
+}
+.arkib-ps-chips {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 7px;
+  width: 100%;
+}
+.arkib-ps-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 13px;
+  border-radius: 9999px;
+  font-size: 0.80rem;
+  font-weight: 500;
+  line-height: 1.2;
+  color: rgba(236, 236, 236, 0.88);
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  cursor: pointer;
+  transition: background 150ms ease, border-color 150ms ease, transform 150ms ease, color 150ms ease;
+}
+.arkib-ps-chip:hover {
+  background: rgba(255, 255, 255, 0.09);
+  border-color: rgba(255, 255, 255, 0.24);
+  color: #ffffff;
+  transform: translateY(-1px);
+}
+.arkib-ps-chip:active {
+  transform: translateY(0);
+}
+.arkib-ps-attach {
+  font-size: 0.76rem;
+  opacity: 0.72;
+}
+.arkib-ps-hint {
+  font-size: 0.76rem;
+  color: #6ee7b7;
+  background: rgba(16, 163, 127, 0.12);
+  border: 1px solid rgba(16, 163, 127, 0.28);
+  border-radius: 9999px;
+  padding: 3px 11px;
+}
+html:not(.dark) .arkib-ps-title {
+  color: rgba(23, 23, 23, 0.65);
+}
+html:not(.dark) .arkib-ps-tab {
+  color: rgba(23, 23, 23, 0.62);
+}
+html:not(.dark) .arkib-ps-tab.is-active {
+  color: #171717;
+  background: rgba(23, 23, 23, 0.07);
+  border-color: rgba(23, 23, 23, 0.14);
+}
+html:not(.dark) .arkib-ps-chip {
+  color: #1f2937;
+  background: rgba(23, 23, 23, 0.03);
+  border-color: rgba(23, 23, 23, 0.12);
+}
+html:not(.dark) .arkib-ps-chip:hover {
+  background: rgba(23, 23, 23, 0.07);
+  border-color: rgba(23, 23, 23, 0.22);
+  color: #000000;
+}
 body.ac-canvas-resizing #root,
 body.ac-canvas-resizing #ac-drawer,
 body.ac-canvas-resizing .arkib-canvas {

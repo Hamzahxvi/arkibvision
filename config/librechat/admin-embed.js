@@ -12849,6 +12849,167 @@
     }
   }
 
+  // ─── Minimalist Role-Aware Prompt Suggestions on Empty /c/new Chat (prompt-kit style) ───
+  var psState = {
+    isStaff: false,
+    checkedAt: 0,
+    activeCat: 'all',
+    checking: false
+  };
+
+  function psApiOrigin() {
+    return (window.__arkibShared && window.__arkibShared.API_ORIGIN) ||
+      (window.location.protocol + '//' + window.location.hostname + ':8005');
+  }
+
+  function refreshPromptSuggestionRole(force) {
+    var now = Date.now();
+    if (!force && (psState.checking || (now - psState.checkedAt) < 20000)) return;
+    psState.checking = true;
+    fetch(psApiOrigin() + '/admin/api/session', { credentials: 'include' })
+      .then(function (r) { return r.ok ? r.json() : {}; })
+      .then(function (d) {
+        var nextStaff = !!(d && d.authenticated);
+        psState.checkedAt = Date.now();
+        if (nextStaff !== psState.isStaff) {
+          psState.isStaff = nextStaff;
+          var existing = document.getElementById('arkib-prompt-suggestions');
+          if (existing) existing.remove();
+          syncEmptyChatPromptSuggestions();
+        }
+      })
+      .catch(function () {})
+      .finally(function () { psState.checking = false; });
+  }
+
+  window.addEventListener('arkib-admin-auth-changed', function (ev) {
+    psState.isStaff = !!(ev && ev.detail && ev.detail.authed);
+    psState.checkedAt = Date.now();
+    var existing = document.getElementById('arkib-prompt-suggestions');
+    if (existing) existing.remove();
+    syncEmptyChatPromptSuggestions();
+  });
+
+  function getPromptSuggestionCatalog(isStaff) {
+    if (isStaff) {
+      return [
+        { cat: 'archive', label: 'Who is Lando?', prompt: 'Who is Lando?', send: true },
+        { cat: 'archive', label: 'All stored photos of Lando Zawawi', prompt: 'Show all stored photos of Lando Zawawi', send: true },
+        { cat: 'archive', label: 'Identify person in photo', prompt: 'Identify the person in this photo', send: false, attachHint: 'Attach a photo, then press Send' },
+        { cat: 'jawi', label: 'Transliterate Jawi to Rumi', prompt: 'Read and transliterate Jawi text from this image to Rumi', send: false, attachHint: 'Attach an image, then press Send' },
+        { cat: 'docs', label: 'Summarize uploaded PDF', prompt: 'Summarize this uploaded PDF document', send: false, attachHint: 'Attach a PDF document, then press Send' },
+        { cat: 'restore', label: 'Restore & sharpen photo', prompt: 'Restore and sharpen this uploaded photograph', send: false, attachHint: 'Attach a photograph, then press Send' }
+      ];
+    }
+    return [
+      { cat: 'archive', label: 'Who is Lando Zawawi?', prompt: 'Who is Lando Zawawi?', send: true },
+      { cat: 'archive', label: 'Public photos of Lando Zawawi', prompt: 'View all public photos of Lando Zawawi', send: true },
+      { cat: 'archive', label: 'Lando Zawawi wearing songkok', prompt: 'Show Lando Zawawi wearing songkok', send: true },
+      { cat: 'jawi', label: 'Transliterate Jawi to Rumi', prompt: 'Read and transliterate Jawi text from this image to Rumi', send: false, attachHint: 'Attach an image, then press Send' },
+      { cat: 'restore', label: 'Restore & sharpen photo', prompt: 'Restore and sharpen this uploaded photograph', send: false, attachHint: 'Attach a photograph, then press Send' },
+      { cat: 'docs', label: 'Summarize uploaded PDF', prompt: 'Summarize this uploaded PDF document', send: false, attachHint: 'Attach a PDF document, then press Send' }
+    ];
+  }
+
+  function isEmptyNewChatScreen() {
+    var p = String(window.location.pathname || '').replace(/\/+$/, '') || '/';
+    if (p !== '/' && p !== '/c/new') return false;
+    var adminStage = document.getElementById('rf-admin-stage');
+    if (adminStage && adminStage.style.display !== 'none') return false;
+    if (document.querySelector('main .agent-turn, main [data-testid="message-item"], main [data-message-id], main .markdown.prose.message-content')) {
+      return false;
+    }
+    return !!document.querySelector('main form');
+  }
+
+  function hidePromptSuggestionsSmoothly(el) {
+    if (!el || el.dataset.hiding === '1') return;
+    el.dataset.hiding = '1';
+    el.classList.add('arkib-ps-hiding');
+    setTimeout(function () {
+      try { el.remove(); } catch (_) {}
+    }, 200);
+  }
+
+  function syncEmptyChatPromptSuggestions() {
+    var existing = document.getElementById('arkib-prompt-suggestions');
+    if (!isEmptyNewChatScreen()) {
+      if (existing) hidePromptSuggestionsSmoothly(existing);
+      return;
+    }
+    refreshPromptSuggestionRole(false);
+    if (existing) return;
+
+    var form = document.querySelector('main form');
+    if (!form || !form.parentNode) return;
+
+    var root = document.createElement('div');
+    root.id = 'arkib-prompt-suggestions';
+    root.className = 'arkib-ps-root';
+    root.setAttribute('data-role', psState.isStaff ? 'staff' : 'guest');
+
+    var cats = [
+      { id: 'all', label: 'All' },
+      { id: 'archive', label: 'Archive Lookup' },
+      { id: 'jawi', label: 'Jawi & OCR' },
+      { id: 'docs', label: 'Documents' },
+      { id: 'restore', label: 'Restoration' }
+    ];
+
+    function renderPs() {
+      var items = getPromptSuggestionCatalog(psState.isStaff);
+      var visible = psState.activeCat === 'all'
+        ? items.slice(0, 5)
+        : items.filter(function (x) { return x.cat === psState.activeCat; });
+
+      root.innerHTML =
+        '<div class="arkib-ps-head">' +
+        '<span class="arkib-ps-title">What can I help you explore?</span>' +
+        '<div class="arkib-ps-tabs" role="tablist">' +
+        cats.map(function (c) {
+          var on = psState.activeCat === c.id;
+          return '<button type="button" class="arkib-ps-tab' + (on ? ' is-active' : '') + '" data-ps-cat="' + c.id + '" role="tab" aria-selected="' + (on ? 'true' : 'false') + '">' + c.label + '</button>';
+        }).join('') +
+        '</div>' +
+        '</div>' +
+        '<div class="arkib-ps-chips">' +
+        visible.map(function (it, idx) {
+          var badge = it.send ? '' : '<span class="arkib-ps-attach" title="Requires file attachment">📎</span>';
+          return '<button type="button" class="arkib-ps-chip" data-ps-idx="' + idx + '">' + badge + '<span>' + it.label + '</span></button>';
+        }).join('') +
+        '</div>' +
+        '<div class="arkib-ps-hint" id="arkib-ps-hint" style="display:none"></div>';
+
+      root.querySelectorAll('[data-ps-cat]').forEach(function (tb) {
+        tb.onclick = function () {
+          psState.activeCat = tb.getAttribute('data-ps-cat') || 'all';
+          renderPs();
+        };
+      });
+      root.querySelectorAll('[data-ps-idx]').forEach(function (cb) {
+        cb.onclick = function () {
+          var idx = parseInt(cb.getAttribute('data-ps-idx'), 10);
+          var chosen = visible[idx];
+          if (!chosen) return;
+          if (chosen.send) {
+            hidePromptSuggestionsSmoothly(root);
+            shDispatchPrompt(chosen.prompt, false);
+          } else {
+            shDispatchPrompt(chosen.prompt, true);
+            var hintEl = document.getElementById('arkib-ps-hint');
+            if (hintEl) {
+              hintEl.textContent = chosen.attachHint || 'Attach an image or PDF, then press Send.';
+              hintEl.style.display = 'block';
+            }
+          }
+        };
+      });
+    }
+
+    renderPs();
+    form.parentNode.insertBefore(root, form);
+  }
+
   var shRaf = false;
   var shObs = new MutationObserver(function () {
     if (shRaf) return;
@@ -12858,8 +13019,14 @@
       enhanceReplyBoxesWithShadcn();
       enhanceHumanReviewWordTables();
       mountComposerJawiKeyboard();
+      syncEmptyChatPromptSuggestions();
     });
   });
   shObs.observe(document.documentElement, { childList: true, subtree: true });
-  setTimeout(function () { enhanceReplyBoxesWithShadcn(); enhanceHumanReviewWordTables(); mountComposerJawiKeyboard(); }, 500);
+  setTimeout(function () {
+    enhanceReplyBoxesWithShadcn();
+    enhanceHumanReviewWordTables();
+    mountComposerJawiKeyboard();
+    syncEmptyChatPromptSuggestions();
+  }, 500);
 })();
