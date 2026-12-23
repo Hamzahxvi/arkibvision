@@ -367,17 +367,19 @@ pub fn extract_person_lookup_query(prompt: &str) -> Option<String> {
     None
 }
 
-/// Case-insensitive exact or substring lookup of an enrolled profile by name.
-pub fn find_enrolled_profile_by_name(
-    service: &ArkibService,
+/// Scans `profile_dir` and returns all matching enrolled identities for `query`:
+/// - Exact case-insensitive match returns only that exact identity.
+/// - Otherwise returns all case-insensitive word/substring matches (deduplicated, sorted).
+pub fn find_enrolled_profiles_by_name_in_dir(
+    profile_dir: &std::path::Path,
     query: &str,
-) -> Option<(String, Value)> {
+) -> Vec<String> {
     let q_low = query.trim().to_ascii_lowercase();
     if q_low.len() < 2 {
-        return None;
+        return Vec::new();
     }
     let mut candidates: Vec<String> = Vec::new();
-    if let Ok(entries) = std::fs::read_dir(&service.cfg.profile_dir) {
+    if let Ok(entries) = std::fs::read_dir(profile_dir) {
         for entry in entries.flatten() {
             let meta_path = entry.path().join("metadata.json");
             if let Ok(raw) = std::fs::read_to_string(&meta_path)
@@ -391,23 +393,59 @@ pub fn find_enrolled_profile_by_name(
             }
         }
     }
-    // 1. Exact case-insensitive match first
+    // 1. Exact case-insensitive match takes precedence
     if let Some(exact) = candidates.iter().find(|c| c.to_ascii_lowercase() == q_low) {
-        return Some((exact.clone(), service.admin_profile_record(exact)));
+        return vec![exact.clone()];
     }
-    // 2. Substring match (either query contained in identity or identity contained in query)
-    let mut sub_matches: Vec<&String> = candidates
-        .iter()
+    // 2. All case-insensitive word/substring matches
+    let mut matches: Vec<String> = candidates
+        .into_iter()
         .filter(|c| {
             let cl = c.to_ascii_lowercase();
             cl.contains(&q_low) || (cl.len() >= 4 && q_low.contains(&cl))
         })
         .collect();
-    sub_matches.sort_by_key(|c| c.len());
-    if let Some(best) = sub_matches.first() {
-        return Some(((*best).clone(), service.admin_profile_record(best)));
-    }
-    None
+    matches.sort_by_key(|c| c.to_ascii_lowercase());
+    matches.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+    matches
+}
+
+/// Returns all matching enrolled profiles `(identity, record)` for `query` (exact match first,
+/// else all case-insensitive word/substring matches).
+pub fn find_enrolled_profiles_by_name(
+    service: &ArkibService,
+    query: &str,
+) -> Vec<(String, Value)> {
+    find_enrolled_profiles_by_name_in_dir(&service.cfg.profile_dir, query)
+        .into_iter()
+        .map(|name| {
+            let rec = service.admin_profile_record(&name);
+            (name, rec)
+        })
+        .collect()
+}
+
+/// Filters profile lookup matches strictly to `guest_visibility == "public_archive"` BEFORE
+/// checking uniqueness (ensuring restricted profiles are never revealed or counted in Guest Mode).
+pub fn filter_guest_public_profile_matches(
+    matches: Vec<(String, Value)>,
+) -> Vec<(String, Value)> {
+    matches
+        .into_iter()
+        .filter(|(_, prof)| {
+            crate::metadata::normalize_guest_visibility(
+                prof.get("guest_visibility").and_then(Value::as_str),
+            ) == "public_archive"
+        })
+        .collect()
+}
+
+/// Case-insensitive exact or substring lookup returning the first matching enrolled profile.
+pub fn find_enrolled_profile_by_name(
+    service: &ArkibService,
+    query: &str,
+) -> Option<(String, Value)> {
+    find_enrolled_profiles_by_name(service, query).into_iter().next()
 }
 
 /// Extracts normalized bilingual (EN/BM) visual attribute tokens from a photo-search query.
@@ -1800,34 +1838,53 @@ pub async fn evaluate_guest_face_turn(
         && let Some(query_name) = extract_person_lookup_query(prompt_only)
     {
         let reference = next_guest_face_reference();
-        if let Some((matched_name, profile)) = find_enrolled_profile_by_name(service, &query_name) {
-            let vis = crate::metadata::normalize_guest_visibility(
-                profile.get("guest_visibility").and_then(Value::as_str),
+        let pub_matches =
+            filter_guest_public_profile_matches(find_enrolled_profiles_by_name(service, &query_name));
+        if pub_matches.len() == 1 {
+            let (matched_name, profile) = &pub_matches[0];
+            trace_update_last(
+                if is_en { "Public archive profile found · status only" } else { "Profil arkib awam ditemui · status sahaja" },
+                if is_en { "Public archive record retrieved" } else { "Rekod arkib awam diperoleh" },
+                "done",
             );
-            if vis == "public_archive" {
-                trace_update_last(
-                    if is_en { "Public archive profile found · status only" } else { "Profil arkib awam ditemui · status sahaja" },
-                    if is_en { "Public archive record retrieved" } else { "Rekod arkib awam diperoleh" },
-                    "done",
-                );
-                append_guest_face_audit(
-                    &base_dir,
-                    &GuestFaceAuditRecord {
-                        reference: reference.clone(),
-                        guest_session_id: ctx.session_id_hash.clone(),
-                        role: "guest".to_string(),
-                        status: "PUBLIC ARCHIVE PROFILE".to_string(),
-                        confidence_band: ConfidenceBand::None.as_str().to_string(),
-                        timestamp: chrono::Utc::now().to_rfc3339(),
-                        policy_decision: "public_archive_disclosed".to_string(),
-                        consent_granted: ctx.consent_granted,
-                        consent_version: ctx.consent_version.clone(),
-                    },
-                );
-                return Some(format_guest_public_archive_card(&matched_name, &profile, false, is_en));
-            }
+            append_guest_face_audit(
+                &base_dir,
+                &GuestFaceAuditRecord {
+                    reference: reference.clone(),
+                    guest_session_id: ctx.session_id_hash.clone(),
+                    role: "guest".to_string(),
+                    status: "PUBLIC ARCHIVE PROFILE".to_string(),
+                    confidence_band: ConfidenceBand::None.as_str().to_string(),
+                    timestamp: chrono::Utc::now().to_rfc3339(),
+                    policy_decision: "public_archive_disclosed".to_string(),
+                    consent_granted: ctx.consent_granted,
+                    consent_version: ctx.consent_version.clone(),
+                },
+            );
+            return Some(format_guest_public_archive_card(matched_name, profile, false, is_en));
         }
-        // Restricted OR not found -> identical fail-closed denial card (no private-directory oracle!)
+        if pub_matches.len() >= 2 {
+            let list = pub_matches
+                .iter()
+                .map(|(n, _)| format!("- **{n}**"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            trace_update_last(
+                if is_en { "Multiple public archive profiles matched" } else { "Beberapa profil arkib awam sepadan" },
+                if is_en { "Asking guest to clarify public archive profile" } else { "Meminta tetamu memilih profil arkib awam" },
+                "done",
+            );
+            return Some(if is_en {
+                format!(
+                    "Multiple public archive profiles matched **{query_name}**. Please specify which profile you would like to view:\n\n{list}"
+                )
+            } else {
+                format!(
+                    "Beberapa profil arkib awam sepadan dengan **{query_name}**. Sila nyatakan profil yang ingin dilihat:\n\n{list}"
+                )
+            });
+        }
+        // 0 public matches (restricted OR not found) -> identical fail-closed denial card (no private-directory oracle!)
         trace_update_last(
             if is_en { "Checking guest session policy" } else { "Menyemak dasar sesi tetamu" },
             if is_en { "No public archive record available for disclosure" } else { "Tiada rekod arkib awam tersedia untuk pendedahan" },
@@ -6587,14 +6644,31 @@ pub async fn execute_plan(
                     }
                     sections.push(card);
                 } else if let Some(query_name) = extract_person_lookup_query(&prompt_only) {
-                    if let Some((matched_name, prof)) = find_enrolled_profile_by_name(service, &query_name) {
+                    let matches = find_enrolled_profiles_by_name(service, &query_name);
+                    if matches.len() == 1 {
+                        let (matched_name, prof) = &matches[0];
                         sections.push(format_staff_face_match_card(
-                            &matched_name,
+                            matched_name,
                             None,
                             None,
-                            &prof,
+                            prof,
                             is_en,
                         ));
+                    } else if matches.len() >= 2 {
+                        let list = matches
+                            .iter()
+                            .map(|(n, _)| format!("- **{n}**"))
+                            .collect::<Vec<_>>()
+                            .join("\n");
+                        if is_en {
+                            sections.push(format!(
+                                "Multiple enrolled profiles matched **{query_name}**. Please specify which profile you want to view:\n\n{list}"
+                            ));
+                        } else {
+                            sections.push(format!(
+                                "Beberapa profil berdaftar sepadan dengan **{query_name}**. Sila nyatakan profil yang ingin dilihat:\n\n{list}"
+                            ));
+                        }
                     } else if is_en {
                         sections.push(format!("No enrolled profile found matching **{query_name}**."));
                     } else {
@@ -9558,5 +9632,59 @@ mod tests {
         let mut restricted_gal = gallery_profile.clone();
         restricted_gal["guest_visibility"] = json!("restricted");
         assert!(collect_profile_photos_for_gallery(&restricted_gal, true).is_empty());
+    }
+
+    #[test]
+    fn test_partial_name_lookup_filters_restricted_before_guest_uniqueness() {
+        let tmp = std::env::temp_dir().join(format!("arkib_partial_lookup_{}", unix_now_ms()));
+        std::fs::create_dir_all(tmp.join("Lando_Zawawi")).unwrap();
+        std::fs::create_dir_all(tmp.join("Lando_Norris")).unwrap();
+        std::fs::write(
+            tmp.join("Lando_Zawawi").join("metadata.json"),
+            serde_json::to_string(&json!({
+                "identity": "Lando Zawawi",
+                "guest_visibility": "public_archive"
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        std::fs::write(
+            tmp.join("Lando_Norris").join("metadata.json"),
+            serde_json::to_string(&json!({
+                "identity": "Lando Norris",
+                "guest_visibility": "restricted"
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+
+        // 1. Directory partial lookup returns both matches for Staff disambiguation
+        let all_names = find_enrolled_profiles_by_name_in_dir(&tmp, "lando");
+        assert_eq!(all_names, vec!["Lando Norris".to_string(), "Lando Zawawi".to_string()]);
+
+        // 2. Exact match returns strictly that single identity
+        assert_eq!(
+            find_enrolled_profiles_by_name_in_dir(&tmp, "lando zawawi"),
+            vec!["Lando Zawawi".to_string()]
+        );
+
+        // 3. Guest filters to public_archive ONLY before checking uniqueness:
+        //    "who is lando" -> returns ONLY Lando Zawawi and NEVER reveals Lando Norris
+        let simulated_records = vec![
+            (
+                "Lando Norris".to_string(),
+                json!({ "identity": "Lando Norris", "guest_visibility": "restricted" }),
+            ),
+            (
+                "Lando Zawawi".to_string(),
+                json!({ "identity": "Lando Zawawi", "guest_visibility": "public_archive" }),
+            ),
+        ];
+        let guest_pub = filter_guest_public_profile_matches(simulated_records);
+        assert_eq!(guest_pub.len(), 1);
+        assert_eq!(guest_pub[0].0, "Lando Zawawi");
+        assert!(guest_pub.iter().all(|(n, _)| n != "Lando Norris"));
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }
