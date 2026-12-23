@@ -113,12 +113,29 @@ fn extract_auth_token(headers: &HeaderMap) -> Option<&str> {
 
 /// Strictly server-side role resolution (fail-closed to `AccessRole::Guest`).
 /// Grants `AccessRole::Staff` ONLY when:
-/// 1. A presented header (`X-Arkib-Staff-Key`, `X-Arkib-Admin-Key`, or `Authorization: Bearer ...`)
+/// 1. A valid, unexpired Admin Portal session cookie (`ADMIN_SESSION_COOKIE`) or
+///    `X-Arkib-Session-Token` matches `admin_sessions`, OR
+/// 2. A presented header (`X-Arkib-Staff-Key`, `X-Arkib-Admin-Key`, or `Authorization: Bearer ...`)
 ///    matches `staff_key` (`ARKIB_STAFF_API_KEY`) or `admin_key` (`ARKIB_ADMIN_KEY`/`.arkib_admin_key`)
 ///    in constant time, OR
-/// 2. `ARKIB_TRUSTED_PROXY_SECRET` is configured AND `X-Arkib-Proxy-Secret` matches in constant time
+/// 3. `ARKIB_TRUSTED_PROXY_SECRET` is configured AND `X-Arkib-Proxy-Secret` matches in constant time
 ///    AND `X-Arkib-Trusted-Role` is `"staff"`.
 /// Never trusts JSON body fields, query strings, browser JS state, or user prompt text.
+pub fn resolve_access_role_with_sessions(
+    headers: &HeaderMap,
+    staff_key: Option<&str>,
+    admin_key: Option<&str>,
+    proxy_secret: Option<&str>,
+    admin_sessions: Option<&std::sync::Mutex<std::collections::HashMap<String, u64>>>,
+) -> crate::orchestrator::AccessRole {
+    if let Some(sessions) = admin_sessions
+        && crate::admin::is_admin_request(headers, sessions)
+    {
+        return crate::orchestrator::AccessRole::Staff;
+    }
+    resolve_access_role_from_headers(headers, staff_key, admin_key, proxy_secret)
+}
+
 pub fn resolve_access_role_from_headers(
     headers: &HeaderMap,
     staff_key: Option<&str>,
@@ -202,11 +219,13 @@ fn build_guest_request_context(
             if k.is_empty() { None } else { Some(k.to_string()) }
         });
     let proxy_secret = std::env::var("ARKIB_TRUSTED_PROXY_SECRET").ok();
-    let role = resolve_access_role_from_headers(
+    let shared_sessions = crate::admin::shared_admin_sessions().map(|arc| arc.as_ref());
+    let role = resolve_access_role_with_sessions(
         headers,
         staff_key.as_deref(),
         admin_key.as_deref(),
         proxy_secret.as_deref(),
+        shared_sessions,
     );
     if role == crate::orchestrator::AccessRole::Staff {
         return crate::orchestrator::GuestRequestContext::staff();

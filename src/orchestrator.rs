@@ -6616,6 +6616,47 @@ pub async fn run_orchestrator_turn(
     .await
 }
 
+/// Returns true if a Guest Mode turn should pass through the Guest face governance/consent gate.
+/// Non-face document restoration, Jawi HTR, OCR, translation, forensics, and attached PDFs/spreadsheets
+/// bypass the Guest face consent gate cleanly.
+pub fn guest_turn_requires_face_gate(user_text: &str, has_img: bool, sticky: bool) -> bool {
+    let (prompt_only, attached_doc) = split_prompt_and_attached_doc(user_text);
+    if is_guest_prohibited_identity_or_describe_prompt(&prompt_only) {
+        return true;
+    }
+    if sticky && is_guest_sticky_followup_prohibited(&prompt_only) {
+        return true;
+    }
+    if !has_img || attached_doc.is_some() {
+        return false;
+    }
+    let low_p = prompt_only.to_ascii_lowercase();
+    let wants_doc_or_non_face_tool = low_p.contains("ocr")
+        || low_p.contains("jawi")
+        || low_p.contains("terjemah")
+        || low_p.contains("translate")
+        || low_p.contains("pulih")
+        || low_p.contains("restore")
+        || low_p.contains("enhance")
+        || low_p.contains("upscale")
+        || low_p.contains("tajam")
+        || low_p.contains("super-resolution")
+        || low_p.contains("super resolution")
+        || low_p.contains("4x")
+        || low_p.contains("4×")
+        || low_p.contains("2x")
+        || low_p.contains("2×")
+        || low_p.contains("ketulenan")
+        || low_p.contains("forensi")
+        || low_p.contains("pdf")
+        || low_p.contains("dokumen")
+        || low_p.contains("document")
+        || low_p.contains("ringkas")
+        || low_p.contains("summarize")
+        || low_p.contains("baca ");
+    !wants_doc_or_non_face_tool
+}
+
 /// Role-aware orchestrator entry point enforcing fail-closed Guest Mode governance.
 pub async fn run_orchestrator_turn_with_context(
     service: &Arc<ArkibService>,
@@ -6656,22 +6697,10 @@ pub async fn run_orchestrator_turn_with_context(
     // - Denies prohibited identity/description queries & sticky follow-ups immediately.
     // - Enforces server-side consent before YuNet / patch32_v1.onnx / qwen3-vl:4b.
     // - Short-circuits before VLM whenever ANY human face is detected in Guest Mode.
+    // - Allows non-face restoration, Jawi HTR, OCR, translation, and PDF uploads to pass through.
     if ctx.role == AccessRole::Guest {
-        let low_p = prompt_only.to_ascii_lowercase();
-        let wants_doc_or_ocr = low_p.contains("ocr")
-            || low_p.contains("jawi")
-            || low_p.contains("terjemah")
-            || low_p.contains("translate")
-            || low_p.contains("pulih")
-            || low_p.contains("restore")
-            || low_p.contains("enhance")
-            || low_p.contains("ketulenan")
-            || low_p.contains("forensi");
         let sticky = ctx.prior_guest_face_turn || is_guest_session_face_sticky(&ctx.session_id_hash);
-        let should_check_guest_face = is_guest_prohibited_identity_or_describe_prompt(&prompt_only)
-            || (sticky && is_guest_sticky_followup_prohibited(&prompt_only))
-            || (has_img && !wants_doc_or_ocr);
-        if should_check_guest_face
+        if guest_turn_requires_face_gate(user_text, has_img, sticky)
             && let Some(guest_reply) = evaluate_guest_face_turn(
                 service,
                 &prompt_only,
@@ -7580,5 +7609,50 @@ mod tests {
             let _guard = TempFileGuard(Some(eph.clone()));
         }
         assert!(!eph.exists(), "TempFileGuard must delete ephemeral guest file on drop");
+
+        // 9. Admin Portal session token bridge: valid cookie -> Staff; logged-out/expired/invalid -> Guest
+        let sessions = std::sync::Mutex::new(std::collections::HashMap::<String, u64>::new());
+        let future_exp = unix_now() + 3600;
+        let past_exp = unix_now().saturating_sub(10);
+        sessions.lock().unwrap().insert("tok_valid_123".to_string(), future_exp);
+        sessions.lock().unwrap().insert("tok_expired_456".to_string(), past_exp);
+
+        let mut valid_cookie_h = HeaderMap::new();
+        valid_cookie_h.insert(
+            "cookie",
+            format!("{}=tok_valid_123", crate::config::ADMIN_SESSION_COOKIE).parse().unwrap(),
+        );
+        assert_eq!(
+            crate::direct_chat::resolve_access_role_with_sessions(&valid_cookie_h, None, None, None, Some(&sessions)),
+            AccessRole::Staff,
+            "Valid Admin Portal HttpOnly session cookie must resolve AccessRole::Staff"
+        );
+
+        let mut expired_cookie_h = HeaderMap::new();
+        expired_cookie_h.insert(
+            "cookie",
+            format!("{}=tok_expired_456", crate::config::ADMIN_SESSION_COOKIE).parse().unwrap(),
+        );
+        assert_eq!(
+            crate::direct_chat::resolve_access_role_with_sessions(&expired_cookie_h, None, None, None, Some(&sessions)),
+            AccessRole::Guest,
+            "Expired Admin Portal session cookie must fail closed to Guest"
+        );
+
+        // Simulate logout (token removed from session store) -> fails closed to Guest
+        sessions.lock().unwrap().remove("tok_valid_123");
+        assert_eq!(
+            crate::direct_chat::resolve_access_role_with_sessions(&valid_cookie_h, None, None, None, Some(&sessions)),
+            AccessRole::Guest,
+            "Logged-out Admin Portal session cookie must fail closed to Guest"
+        );
+
+        // 10. Non-face document restoration, Jawi HTR, and PDF uploads bypass Guest face consent gate
+        assert!(!guest_turn_requires_face_gate("Pulihkan gambar ini", true, false));
+        assert!(!guest_turn_requires_face_gate("Enhance this photo using 4x super-resolution", true, false));
+        assert!(!guest_turn_requires_face_gate("Baca tulisan Jawi dalam gambar ini", true, false));
+        assert!(!guest_turn_requires_face_gate("Summarize this PDF\nAttached document(s):\nFilename: report.pdf\nContent...", false, false));
+        assert!(guest_turn_requires_face_gate("", true, false), "Promptless photo upload must pass through Guest face gate");
+        assert!(guest_turn_requires_face_gate("who is this?", false, false), "Explicit identity prompt must hit Guest face gate");
     }
 }

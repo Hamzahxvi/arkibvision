@@ -1769,10 +1769,13 @@ body.ac-canvas-open #rf-admin-stage {
   right: var(--ac-width, 46vw) !important;
   transition: right 0.16s ease;
 }
-/* Split-pane chat bottom clearance so scroll-down chevron never overlaps the last sentence */
+/* Split-pane chat bottom clearance so scroll-down chevron & Langkah Seterusnya never overlap the composer */
 body.ac-canvas-open main [role="log"],
 body.ac-canvas-open main .overflow-y-auto > div:first-child {
-  padding-bottom: 76px !important;
+  padding-bottom: 92px !important;
+}
+.sh-q-root.sh-q-inline {
+  margin-bottom: 18px !important;
 }
 body.ac-canvas-resizing #root,
 body.ac-canvas-resizing #ac-drawer,

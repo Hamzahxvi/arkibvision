@@ -1,10 +1,12 @@
 #![forbid(unsafe_code)]
 
 mod admin;
+mod agent_graph;
 mod analytics;
 mod archives;
 mod audit;
 mod biometrics;
+mod browser_agent;
 mod canvas;
 mod categories;
 mod compare;
@@ -184,6 +186,7 @@ async fn main() {
         service: service.clone(),
         sessions: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
     };
+    admin::register_shared_admin_sessions(shared_admin_state.sessions.clone());
     let admin_routes = match admin::admin_router(shared_admin_state.clone()) {
         Ok(r) => r,
         Err(err) => {
@@ -197,11 +200,18 @@ async fn main() {
         .route("/health", get(health_handler))
         .with_state(service.clone());
 
+    let max_body_mb: usize = std::env::var("ARKIB_MAX_BODY_MB")
+        .ok()
+        .and_then(|v| v.trim().parse().ok())
+        .unwrap_or(64)
+        .clamp(4, 256);
+
     let app: Router = mcp_sse::mcp_router(service.clone())
         .merge(direct_chat::direct_chat_router(service.clone()))
         .merge(admin_routes)
         .merge(canvas_routes)
         .merge(health_route)
+        .layer(axum::extract::DefaultBodyLimit::max(max_body_mb * 1024 * 1024))
         .layer(middleware::from_fn(direct_chat::security_cors_and_auth_middleware))
         .layer(middleware::from_fn_with_state(
             service.clone(),

@@ -78,8 +78,40 @@ fn valid_session_token(
     None
 }
 
+static SHARED_ADMIN_SESSIONS: std::sync::OnceLock<Arc<Mutex<HashMap<String, u64>>>> =
+    std::sync::OnceLock::new();
+
+/// Registers the process-wide Admin Portal session map so `direct_chat` can verify
+/// Admin Portal `HttpOnly` session cookies strictly server-side (fail-closed to Guest).
+pub fn register_shared_admin_sessions(sessions: Arc<Mutex<HashMap<String, u64>>>) {
+    let _ = SHARED_ADMIN_SESSIONS.set(sessions);
+}
+
+pub fn shared_admin_sessions() -> Option<&'static Arc<Mutex<HashMap<String, u64>>>> {
+    SHARED_ADMIN_SESSIONS.get()
+}
+
 pub fn is_admin_request(headers: &HeaderMap, sessions: &Mutex<HashMap<String, u64>>) -> bool {
-    valid_session_token(headers, sessions).is_some()
+    if valid_session_token(headers, sessions).is_some() {
+        return true;
+    }
+    // Also support explicit server-verified session token header (`X-Arkib-Session-Token`)
+    if let Some(tok) = headers
+        .get("x-arkib-session-token")
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let now = now_secs();
+        let mut guard = sessions.lock().expect("sessions lock");
+        if let Some(&exp) = guard.get(tok) {
+            if exp > now {
+                return true;
+            }
+            guard.remove(tok);
+        }
+    }
+    false
 }
 
 fn is_allowed_origin(origin: &str, librechat_url: &str) -> bool {

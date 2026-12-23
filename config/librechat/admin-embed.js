@@ -872,6 +872,10 @@
   }
 
   function openAdmin() {
+    if (typeof window.ArkibCloseCanvas === 'function') {
+      try { window.ArkibCloseCanvas(); } catch (_) {}
+    }
+    document.body.classList.remove('ac-canvas-open');
     var closeDrawerBtn = document.querySelector('[data-testid="close-sidebar-button"]');
     if (closeDrawerBtn) {
       try { closeDrawerBtn.click(); } catch (e) {}
@@ -901,6 +905,10 @@
   }
 
   function openGuest() {
+    if (typeof window.ArkibCloseCanvas === 'function') {
+      try { window.ArkibCloseCanvas(); } catch (_) {}
+    }
+    document.body.classList.remove('ac-canvas-open');
     var closeDrawerBtn = document.querySelector('[data-testid="close-sidebar-button"]');
     if (closeDrawerBtn) {
       try { closeDrawerBtn.click(); } catch (e) {}
@@ -979,6 +987,7 @@
           }
           state.authed = true;
           state.user = (r.data && r.data.user) || 'admin';
+          try { window.dispatchEvent(new CustomEvent('arkib-admin-auth-changed', { detail: { authed: true } })); } catch (_) {}
           render();
           await refreshAll(false);
           toast('Signed in to Admin Portal');
@@ -1071,6 +1080,7 @@
       logoutBtn.addEventListener('click', async function () {
         await api('/admin/api/logout', { method: 'POST' });
         state.authed = false;
+        try { window.dispatchEvent(new CustomEvent('arkib-admin-auth-changed', { detail: { authed: false } })); } catch (_) {}
         render();
         toast('Signed out');
       });
@@ -5077,6 +5087,10 @@
   }
 
   async function openCanvas(mode, id, lockedMode) {
+    var adminStage = document.getElementById('rf-admin-stage');
+    if (adminStage && adminStage.style.display !== 'none') {
+      return;
+    }
     ac.mode = (mode === 'enroll') ? 'enroll' : (mode === 'compare') ? 'compare' : 'ocr';
     ac.sessionId = id || 'new';
     ac.lockedMode = !!lockedMode;
@@ -6201,6 +6215,21 @@
 
   window.ArkibOpenCanvas = openCanvas;
   window.ArkibCloseCanvas = closeCanvas;
+
+  // Immediately update Canvas role badge & restricted tabs on Admin Portal sign-in / sign-out without full reload
+  window.addEventListener('arkib-admin-auth-changed', function (ev) {
+    var isAuthed = !!(ev && ev.detail && ev.detail.authed);
+    ac.isAdmin = isAuthed;
+    var pill = document.getElementById('ac-role-pill');
+    var pillLbl = document.getElementById('ac-role-label');
+    if (pill) pill.className = 'ac-role-pill' + (isAuthed ? ' ac-admin' : '');
+    if (pillLbl) pillLbl.textContent = isAuthed ? 'Staff · Direct Commit' : 'Guest · Staged Approval';
+    var enrollTab = document.querySelector('#ac-mode-tabs [data-ac-mode="enroll"]');
+    if (enrollTab) enrollTab.style.display = isAuthed ? '' : 'none';
+    if (ac.open) {
+      loadSession(ac.mode, ac.sessionId);
+    }
+  });
 
   // ─── Rail Quick-Toggle Button & Global #arkib-canvas:<mode>:<id> Router ───
   function createCanvasRailButton() {
@@ -11542,7 +11571,76 @@
       var txt = (box.innerText || '').trim();
       if (txt.length < 18) return;
       // Never show image-tool follow-ups on pure text translations, guest face cards, or chats with no images
-      var isGuestFaceCard = /GST-FR-[A-Z0-9]+|Identiti:\s*Terhad|Identity:\s*Restricted|Sesi tetamu ini boleh menyemak|This guest session may check/i.test(txt);
+      var isGuestConsentNotice = /This guest session may check whether a face matches|Sesi tetamu ini boleh menyemak sama ada wajah sepadan/i.test(txt);
+      if (isGuestConsentNotice && !msgWrap.querySelector('.arkib-guest-consent-wrap')) {
+        var isEnConsent = /This guest session may check/i.test(txt);
+        var cWrap = document.createElement('div');
+        cWrap.className = 'arkib-guest-consent-wrap';
+        cWrap.style.cssText = 'margin-top:10px;display:flex;flex-direction:column;gap:8px;';
+        var cBtn = document.createElement('button');
+        cBtn.type = 'button';
+        cBtn.className = 'sh-q-btn-submit';
+        cBtn.style.cssText = 'align-self:flex-start;padding:7px 14px;font-size:13px;';
+        cBtn.textContent = isEnConsent ? 'I Consent — Check Face Match' : 'Saya Bersetuju — Semak Padanan Wajah';
+        var cRes = document.createElement('div');
+        cRes.className = 'arkib-guest-consent-result';
+        cRes.style.cssText = 'display:none;padding:10px 12px;border-radius:8px;border:1px solid rgba(128,128,128,0.28);font-size:13px;line-height:1.55;white-space:pre-wrap;';
+        cBtn.onclick = async function () {
+          cBtn.disabled = true;
+          cBtn.textContent = isEnConsent ? 'Checking face status…' : 'Menyemak status wajah…';
+          try {
+            var imgs = Array.prototype.slice.call(document.querySelectorAll('main img[src]')).filter(function (im) {
+              var s = im.getAttribute('src') || '';
+              return s && !/favicon|avatar|icon|logo/i.test(s);
+            });
+            var lastImg = imgs.length ? imgs[imgs.length - 1] : null;
+            var dataUri = '';
+            if (lastImg) {
+              var src = lastImg.getAttribute('src') || '';
+              if (src.indexOf('data:image/') === 0) {
+                dataUri = src;
+              } else {
+                var fResp = await fetch(src);
+                var blob = await fResp.blob();
+                dataUri = await new Promise(function (resolve) {
+                  var fr = new FileReader();
+                  fr.onloadend = function () { resolve(fr.result || ''); };
+                  fr.readAsDataURL(blob);
+                });
+              }
+            }
+            var parts = [{ type: 'text', text: isEnConsent ? 'Check this photo' : 'Semak foto ini' }];
+            if (dataUri) parts.push({ type: 'image_url', image_url: { url: dataUri } });
+            var apiOrigin = (window.__arkibShared && window.__arkibShared.API_ORIGIN) || (window.location.protocol + '//' + window.location.hostname + ':8005');
+            var r = await fetch(apiOrigin + '/v1/chat/completions', {
+              method: 'POST',
+              credentials: 'include',
+              headers: {
+                'Content-Type': 'application/json',
+                'X-Arkib-Guest-Consent': 'true',
+                'X-Arkib-Consent-Version': 'v1'
+              },
+              body: JSON.stringify({
+                model: 'arkib-orchestrator',
+                stream: false,
+                messages: [{ role: 'user', content: parts }]
+              })
+            });
+            var j = await r.json();
+            var replyTxt = (j && j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content) || '';
+            cRes.style.display = 'block';
+            cRes.textContent = replyTxt.replace(/\*\*/g, '').replace(/`/g, '') || (isEnConsent ? 'Verification unavailable.' : 'Semakan tidak tersedia.');
+            cBtn.textContent = isEnConsent ? 'Consent Recorded' : 'Persetujuan Direkodkan';
+          } catch (_) {
+            cBtn.disabled = false;
+            cBtn.textContent = isEnConsent ? 'I Consent — Check Face Match' : 'Saya Bersetuju — Semak Padanan Wajah';
+          }
+        };
+        cWrap.appendChild(cBtn);
+        cWrap.appendChild(cRes);
+        box.appendChild(cWrap);
+      }
+      var isGuestFaceCard = isGuestConsentNotice || /GST-FR-[A-Z0-9]+|Identiti:\s*Terhad|Identity:\s*Restricted/i.test(txt);
       var isPureTranslate = /Glossary Locks|Indonesian leakage|kebocoran Indonesia|terjemahan rasmi/i.test(txt);
       var chatHasImage = !!document.querySelector('main img[src*="/images/"], main img[src*="/uploads/"], main img[src*="/media/"], main img[src*="/api/files/"], main img[src^="blob:"], main img[src^="data:image/"]');
       if (isGuestFaceCard || isPureTranslate || !chatHasImage) return;
