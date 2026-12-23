@@ -7576,12 +7576,18 @@
   function dispatchPromptToLibreChat(promptText) {
     var clean = String(promptText || '').trim();
     if (!clean) return false;
-    var ta = document.getElementById('prompt-textarea') ||
-      document.querySelector('form textarea:not(#rf-admin-stage textarea):not(#ac-drawer textarea)');
-    if (!ta) return false;
+    var ta = document.querySelector('textarea[data-testid="text-input"]') ||
+      document.getElementById('prompt-textarea') ||
+      document.querySelector('form textarea:not(#rf-admin-stage textarea):not(#ac-drawer textarea)') ||
+      document.querySelector('form [contenteditable="true"]:not(#rf-admin-stage *):not(#ac-drawer *)');
+    if (!ta) {
+      try { console.warn('[ArkibVision] Active chat composer not found for quick-action prompt:', clean); } catch (_) {}
+      return false;
+    }
 
     if (ta.tagName === 'TEXTAREA' || ta.tagName === 'INPUT') {
-      var setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value');
+      var proto = ta.tagName === 'INPUT' ? window.HTMLInputElement.prototype : window.HTMLTextAreaElement.prototype;
+      var setter = Object.getOwnPropertyDescriptor(proto, 'value');
       if (setter && setter.set) setter.set.call(ta, clean);
       else ta.value = clean;
       ta.dispatchEvent(new Event('input', { bubbles: true }));
@@ -7589,19 +7595,25 @@
     } else if (ta.isContentEditable) {
       ta.textContent = clean;
       ta.dispatchEvent(new Event('input', { bubbles: true }));
+      ta.dispatchEvent(new Event('change', { bubbles: true }));
     }
     ta.focus();
 
-    setTimeout(function () {
+    function tryClickSend(attempt) {
       var form = ta.closest && ta.closest('form');
-      var sendBtn = (form && form.querySelector('button[data-testid="send-button"]:not(:disabled), button[type="submit"]:not(:disabled)')) ||
-        document.querySelector('button[data-testid="send-button"]:not(:disabled)');
+      var sendBtn = (form && form.querySelector('button[data-testid="send-button"]:not(:disabled), button[aria-label*="Send" i]:not(:disabled), button[type="submit"]:not(:disabled)')) ||
+        document.querySelector('button[data-testid="send-button"]:not(:disabled), button[aria-label*="Send" i]:not(:disabled)');
       if (sendBtn) {
         sendBtn.click();
-      } else {
-        ta.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
+        return;
       }
-    }, 80);
+      if (attempt < 2) {
+        setTimeout(function () { tryClickSend(attempt + 1); }, 140);
+        return;
+      }
+      ta.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
+    }
+    setTimeout(function () { tryClickSend(0); }, 100);
     return true;
   }
 
@@ -11781,6 +11793,7 @@
         cWrap.appendChild(cBtn);
         cWrap.appendChild(cRes);
         box.appendChild(cWrap);
+        hydrateGuestConsentFromCache(cWrap, cBtn, cRes, msgWrap, isEnConsent);
       }
       // Render clickable quick-action chips for zero-face non-human image descriptions in standard chat replies
       // Guard: NEVER mount a second chip row on the outer message box when `.arkib-guest-consent-wrap` /
@@ -12942,37 +12955,147 @@
     }
   }
 
+  // ─── Guest Consent Result Persistence (survives chat switches & reloads) ───
+  var CONSENT_CACHE_KEY = 'arkib_guest_consent_cache_v1';
+  var CONSENT_CACHE_MAX = 50;
+  var CONSENT_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+  function loadConsentCacheStore() {
+    try {
+      var raw = localStorage.getItem(CONSENT_CACHE_KEY);
+      var parsed = raw ? JSON.parse(raw) : {};
+      if (!parsed || typeof parsed !== 'object') return {};
+      var now = Date.now();
+      var dirty = false;
+      Object.keys(parsed).forEach(function (k) {
+        var entry = parsed[k];
+        if (!entry || !entry.savedAt || (now - entry.savedAt) > CONSENT_CACHE_TTL_MS) {
+          delete parsed[k];
+          dirty = true;
+        }
+      });
+      if (dirty) {
+        try { localStorage.setItem(CONSENT_CACHE_KEY, JSON.stringify(parsed)); } catch (_) {}
+      }
+      return parsed;
+    } catch (_) {
+      return {};
+    }
+  }
+
+  function getConsentBannerKeys(wrapEl, msgWrap) {
+    var convPath = String(window.location.pathname || '/').replace(/\/+$/, '') || '/';
+    var allWraps = Array.prototype.slice.call(document.querySelectorAll('.arkib-guest-consent-wrap'));
+    var bannerIdx = allWraps.indexOf(wrapEl);
+    if (bannerIdx < 0) bannerIdx = allWraps.length;
+    var imgs = Array.prototype.slice.call(document.querySelectorAll('main img[src]')).filter(function (im) {
+      var s = im.getAttribute('src') || '';
+      return s && !/favicon|avatar|icon|logo|\/public\/profile-photo\/|\/staff\/profile-photo\//i.test(s);
+    });
+    var imgKey = 'noimg';
+    if (imgs.length) {
+      var s = String(imgs[imgs.length - 1].getAttribute('src') || '');
+      if (s.indexOf('data:image/') === 0) {
+        imgKey = 'data_' + s.length + '_' + s.slice(20, 48);
+      } else {
+        imgKey = s.split('?')[0].slice(-64);
+      }
+    }
+    var msgId = (msgWrap && (msgWrap.getAttribute('data-message-id') || msgWrap.id)) || ('b' + bannerIdx);
+    return {
+      primary: convPath + '::' + msgId + '::' + imgKey,
+      fallback: convPath + '::' + bannerIdx
+    };
+  }
+
+  function saveConsentCacheEntry(wrapEl, msgWrap, entry) {
+    try {
+      var keys = getConsentBannerKeys(wrapEl, msgWrap);
+      var store = loadConsentCacheStore();
+      var payload = Object.assign({}, entry, { savedAt: Date.now() });
+      store[keys.primary] = payload;
+      store[keys.fallback] = payload;
+      var allKeys = Object.keys(store);
+      if (allKeys.length > CONSENT_CACHE_MAX) {
+        allKeys.sort(function (a, b) {
+          return (store[a].savedAt || 0) - (store[b].savedAt || 0);
+        });
+        while (allKeys.length > CONSENT_CACHE_MAX) {
+          delete store[allKeys.shift()];
+        }
+      }
+      localStorage.setItem(CONSENT_CACHE_KEY, JSON.stringify(store));
+    } catch (_) {}
+  }
+
+  function applyMutedConsentBtnStyle(btn, muted) {
+    if (muted) {
+      btn.style.opacity = '0.82';
+      btn.style.background = 'rgba(148, 163, 184, 0.16)';
+      btn.style.border = '1px solid rgba(148, 163, 184, 0.35)';
+      btn.style.color = 'inherit';
+    } else {
+      btn.style.opacity = '';
+      btn.style.background = '';
+      btn.style.border = '';
+      btn.style.color = '';
+    }
+  }
+
+  function hydrateGuestConsentFromCache(wrapEl, btnEl, resEl, msgWrap, isEnConsent) {
+    if (!wrapEl || !btnEl || !resEl) return false;
+    var keys = getConsentBannerKeys(wrapEl, msgWrap);
+    var store = loadConsentCacheStore();
+    var entry = store[keys.primary] || store[keys.fallback];
+    if (!entry || !entry.html) return false;
+
+    resEl.style.display = 'block';
+    resEl.style.borderColor = (entry.resultType === 'zero_face' || entry.resultType === 'fallback')
+      ? 'rgba(245, 158, 11, 0.45)'
+      : 'rgba(16, 163, 127, 0.35)';
+    resEl.style.color = '';
+    resEl.style.whiteSpace = 'normal';
+    resEl.innerHTML = entry.html;
+    if (entry.resultType === 'zero_face' && Array.isArray(entry.actionLabels) && entry.actionLabels.length && !resEl.querySelector('.arkib-zerof-actions')) {
+      resEl.appendChild(buildZeroFaceActionChips(entry.isEn !== false ? isEnConsent : false, entry.actionLabels));
+    }
+    btnEl.disabled = !!entry.btnDisabled;
+    btnEl.textContent = entry.btnLabel || (isEnConsent ? 'Check Again' : 'Semak Semula');
+    applyMutedConsentBtnStyle(btnEl, !!entry.btnMuted);
+    return true;
+  }
+
   // ─── Zero-Face Non-Human Image Quick Actions (shared by inline consent box & chat replies) ───
   function mapZeroFaceLabelToPrompt(label, isEn) {
     var low = String(label || '').toLowerCase();
     if (/history|sejarah|context|konteks/.test(low)) {
       return isEn
-        ? 'Relate the last uploaded image to Malaysian history or cultural context, noting any verifiable historical significance.'
-        : 'Kaitkan gambar terakhir yang dimuat naik dengan sejarah atau konteks budaya Malaysia serta nyatakan nilai sejarah yang boleh disahkan.';
+        ? 'Relate this image to Malaysian history or cultural context, noting any verifiable historical significance.'
+        : 'Kaitkan gambar ini dengan sejarah atau konteks budaya Malaysia serta nyatakan nilai sejarah yang boleh disahkan.';
     }
     if (/ocr|jawi|text|teks/.test(low)) {
       return isEn
-        ? 'Extract any visible printed text or Jawi script from the last uploaded image.'
-        : 'Ekstrak sebarang teks bercetak atau tulisan Jawi daripada gambar terakhir yang dimuat naik.';
+        ? 'Extract all visible text from this image.'
+        : 'Ekstrak semua teks yang kelihatan dalam gambar ini.';
     }
     if (/restore|enhance|pulih|tingkatkan/.test(low)) {
       return isEn
-        ? 'Restore and enhance the last uploaded image to improve clarity and resolution.'
-        : 'Pulihkan dan tingkatkan kejelasan serta resolusi gambar terakhir yang dimuat naik.';
+        ? 'Restore and enhance this image to improve clarity and resolution.'
+        : 'Pulihkan dan tingkatkan kejelasan serta resolusi gambar ini.';
     }
     if (/tag|caption|kapsyen/.test(low)) {
       return isEn
-        ? 'Generate archival category, keywords/tags, and a concise archival caption for the last uploaded image.'
-        : 'Jana kategori arkib, kata kunci/tag, dan kapsyen arkib ringkas bagi gambar terakhir yang dimuat naik.';
+        ? 'Generate archival category, keywords, and a concise caption for this image.'
+        : 'Jana kategori arkib, kata kunci, dan kapsyen ringkas bagi gambar ini.';
     }
     if (/detail|setting|perincian|latar/.test(low)) {
       return isEn
-        ? 'Describe the finer visual details, colors, objects, and setting in the last uploaded image.'
-        : 'Huraikan perincian visual, warna, objek, dan latar dalam gambar terakhir yang dimuat naik dengan lebih mendalam.';
+        ? 'Describe the finer visual details, colors, objects, and setting in this image.'
+        : 'Huraikan perincian visual, warna, objek, dan latar dalam gambar ini dengan lebih mendalam.';
     }
     return isEn
-      ? (label + ' for the last uploaded image.')
-      : (label + ' bagi gambar terakhir yang dimuat naik.');
+      ? (label + ' for this image.')
+      : (label + ' bagi gambar ini.');
   }
 
   function parseZeroFaceActionLabelsFromMarkdown(replyTxt) {
@@ -13004,11 +13127,11 @@
       var chip = document.createElement('button');
       chip.type = 'button';
       chip.className = 'a2ui-cancel-btn';
-      chip.style.cssText = 'font-size:12px;padding:5px 10px;border-radius:999px;cursor:pointer;';
+      chip.setAttribute('data-arkib-zerof-chip', '1');
+      chip.setAttribute('data-arkib-zerof-label', lbl);
+      chip.setAttribute('data-arkib-zerof-lang', isEn ? 'en' : 'bm');
+      chip.style.cssText = 'font-size:12px;padding:5px 10px;border-radius:999px;cursor:pointer;transition:opacity 0.15s,transform 0.12s;';
       chip.textContent = lbl;
-      chip.onclick = function () {
-        dispatchPromptToLibreChat(mapZeroFaceLabelToPrompt(lbl, isEn));
-      };
       row.appendChild(chip);
     });
     wrap.appendChild(row);
@@ -13020,6 +13143,41 @@
       : 'Atau taip sebarang soalan tersuai tentang gambar ini dalam ruangan sembang.';
     wrap.appendChild(hint);
     return wrap;
+  }
+
+  // ─── Single Delegated Click Listener for Zero-Face Quick-Action Chips (works after re-hydration!) ───
+  if (!window.__arkibZeroFaceChipDelegated) {
+    window.__arkibZeroFaceChipDelegated = true;
+    document.addEventListener('click', function (ev) {
+      var chip = ev.target && ev.target.closest ? ev.target.closest('button[data-arkib-zerof-chip="1"]') : null;
+      if (!chip || chip.disabled) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+
+      var lbl = chip.getAttribute('data-arkib-zerof-label') || (chip.textContent || '').trim();
+      var isEn = chip.getAttribute('data-arkib-zerof-lang') !== 'bm';
+      var prompt = mapZeroFaceLabelToPrompt(lbl, isEn);
+
+      var origText = chip.textContent;
+      chip.disabled = true;
+      chip.style.opacity = '0.65';
+      chip.textContent = isEn ? 'Sending…' : 'Menghantar…';
+
+      var ok = dispatchPromptToLibreChat(prompt);
+      if (ok) {
+        chip.textContent = isEn ? 'Sent ✓' : 'Dihantar ✓';
+        setTimeout(function () {
+          chip.disabled = false;
+          chip.style.opacity = '';
+          chip.textContent = origText;
+        }, 1200);
+      } else {
+        try { console.warn('[ArkibVision] Failed to dispatch zero-face chip prompt:', prompt); } catch (_) {}
+        chip.disabled = false;
+        chip.style.opacity = '';
+        chip.textContent = origText;
+      }
+    }, true);
   }
 
   // ─── Single Delegated Click Listener for Guest Face-Match Consent Button ───
@@ -13183,6 +13341,7 @@
         }
         var isZeroFace = /No human face detected|Tiada wajah manusia dikesan|No face detected|Tiada wajah dikesan/i.test(replyTxt);
         var isVlmFallback = /temporarily unavailable|tidak tersedia buat masa ini/i.test(replyTxt);
+        var savedDynamicLabels = [];
         if (cRes) {
           cRes.style.display = 'block';
           cRes.style.borderColor = isZeroFace ? 'rgba(245, 158, 11, 0.45)' : 'rgba(16, 163, 127, 0.35)';
@@ -13230,9 +13389,9 @@
               : 'Model penglihatan tempatan mungkin masih memanas — cuba klik Cuba Semula dalam beberapa saat.';
             cRes.appendChild(warmNote);
           } else if (isZeroFace) {
-            var dynamicLabels = parseZeroFaceActionLabelsFromMarkdown(replyTxt);
-            if (dynamicLabels.length) {
-              cRes.appendChild(buildZeroFaceActionChips(isEnConsent, dynamicLabels));
+            savedDynamicLabels = parseZeroFaceActionLabelsFromMarkdown(replyTxt);
+            if (savedDynamicLabels.length) {
+              cRes.appendChild(buildZeroFaceActionChips(isEnConsent, savedDynamicLabels));
             }
           }
         }
@@ -13240,15 +13399,26 @@
         if (isVlmFallback) {
           btn.disabled = false;
           btn.textContent = isEnConsent ? 'Retry' : 'Cuba Semula';
+          applyMutedConsentBtnStyle(btn, false);
         } else if (isZeroFace) {
           btn.disabled = false;
           btn.textContent = isEnConsent ? 'Check Again' : 'Semak Semula';
-          btn.style.opacity = '0.82';
-          btn.style.background = 'rgba(148, 163, 184, 0.16)';
-          btn.style.border = '1px solid rgba(148, 163, 184, 0.35)';
-          btn.style.color = 'inherit';
+          applyMutedConsentBtnStyle(btn, true);
         } else {
           btn.textContent = isEnConsent ? 'Consent Recorded' : 'Persetujuan Direkodkan';
+          applyMutedConsentBtnStyle(btn, false);
+        }
+        if (wrap && cRes && !isVlmFallback) {
+          var parentMsgWrap = wrap.closest('[data-testid*="message"], .message-render, .agent-turn, article, .group') || wrap;
+          saveConsentCacheEntry(wrap, parentMsgWrap, {
+            html: cRes.innerHTML,
+            resultType: isZeroFace ? 'zero_face' : 'face_match',
+            btnLabel: btn.textContent,
+            btnDisabled: !!btn.disabled,
+            btnMuted: !!isZeroFace,
+            isEn: isEnConsent,
+            actionLabels: savedDynamicLabels
+          });
         }
       } catch (err) {
         var isTimeout = !!(err && err.name === 'AbortError');

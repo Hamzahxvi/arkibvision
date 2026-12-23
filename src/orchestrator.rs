@@ -1732,7 +1732,7 @@ pub fn parse_zero_face_vision_analysis(raw: &str, is_en: bool) -> Option<ZeroFac
 }
 
 /// Builds strictly context-aware follow-up actions based on what was actually seen in the image.
-/// - `Extract text / Jawi OCR` is included ONLY when `has_text == true`.
+/// - `Extract text` is included ONLY when `has_text == true`.
 /// - `Restore or enhance image` is included ONLY when `is_blurry_or_low_res == true`.
 /// - `Relate to Malaysian history / context` is included ONLY when `historical_relevance == true`.
 pub fn build_zero_face_suggested_actions(
@@ -1756,13 +1756,13 @@ pub fn build_zero_face_suggested_actions(
     if analysis.has_text {
         actions.push(if is_en {
             (
-                "Extract text / Jawi OCR",
-                "Transcribe printed text or Jawi script visible in this image",
+                "Extract text",
+                "Read and transcribe visible text or script in this image",
             )
         } else {
             (
-                "Ekstrak teks / OCR Jawi",
-                "Transkripsikan teks bercetak atau tulisan Jawi yang kelihatan",
+                "Ekstrak teks",
+                "Baca dan transkripsikan teks atau tulisan yang kelihatan dalam gambar ini",
             )
         });
     }
@@ -10380,22 +10380,28 @@ mod tests {
         assert!(cat_card.contains("fluffy ginger cat"));
         assert!(cat_card.contains("### What would you like to do with this image?"));
         assert!(cat_card.contains("Generate archival tags & caption"));
-        assert!(!cat_card.contains("Extract text / Jawi OCR"), "Cat photo must NOT suggest OCR: {cat_card}");
+        assert!(!cat_card.contains("Extract text"), "Cat photo must NOT suggest Extract text: {cat_card}");
+        assert!(!cat_card.contains("OCR"), "Zero-face card must not expose OCR jargon: {cat_card}");
         assert!(!cat_card.contains("Restore or enhance image"), "Sharp photo must NOT suggest restore: {cat_card}");
         assert!(!cat_card.contains("AV-"), "Zero-face card must omit AV- escalation code");
 
         // Aged historical document with text: has_text=true, is_blurry_or_low_res=true, historical_relevance=true
-        // -> includes historical context, OCR, restore, and archival tags
+        // -> includes historical context, Extract text (no OCR jargon), restore, and archival tags
         let doc_json = r#"```json
 {"description":"An aged handwritten Jawi letter on yellowed paper.","category":"document","has_text":true,"is_blurry_or_low_res":true,"historical_relevance":true}
 ```"#;
         let doc_analysis = parse_zero_face_vision_analysis(doc_json, true).expect("parse doc JSON");
         let doc_card = format_zero_face_nonhuman_card(Some(&doc_analysis), true);
         assert!(doc_card.contains("Relate to Malaysian history / context"));
-        assert!(doc_card.contains("Extract text / Jawi OCR"));
+        assert!(doc_card.contains("**Extract text**"));
+        assert!(!doc_card.contains("OCR"), "User-facing zero-face actions must omit OCR jargon: {doc_card}");
         assert!(doc_card.contains("Restore or enhance image"));
         assert!(doc_card.contains("Generate archival tags & caption"));
         assert!(doc_card.contains("verify any historical or archival context against official records"));
+
+        let doc_card_bm = format_zero_face_nonhuman_card(Some(&doc_analysis), false);
+        assert!(doc_card_bm.contains("**Ekstrak teks**"));
+        assert!(!doc_card_bm.contains("OCR"), "BM zero-face actions must omit OCR jargon: {doc_card_bm}");
 
         // Fallback when VLM fails: clean minimal retry note with NO blind OCR suggestion
         let bm_fallback = evaluate_guest_zero_face_response(0, false)
