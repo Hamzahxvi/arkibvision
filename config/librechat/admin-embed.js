@@ -10815,7 +10815,8 @@
   window.arkibShadcnToast = arkibShadcnToast;
 
   function shDispatchPrompt(promptText, prefillOnly) {
-    var ta = document.getElementById('prompt-textarea') ||
+    var ta = document.querySelector('textarea[data-testid="text-input"]') ||
+      document.getElementById('prompt-textarea') ||
       document.querySelector('form textarea:not(#rf-admin-stage textarea):not(#ac-drawer textarea)');
     if (!ta) return false;
     var setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value');
@@ -10824,14 +10825,24 @@
     ta.dispatchEvent(new Event('input', { bubbles: true }));
     ta.dispatchEvent(new Event('change', { bubbles: true }));
     ta.focus();
-    if (!prefillOnly) {
-      setTimeout(function () {
-        var form = ta.closest && ta.closest('form');
-        var btn = (form && form.querySelector('button[data-testid="send-button"]:not(:disabled), button[type="submit"]:not(:disabled)')) ||
-          document.querySelector('button[data-testid="send-button"]:not(:disabled)');
-        if (btn) btn.click();
-      }, 60);
+    if (prefillOnly) {
+      var str = String(promptText || '');
+      var phMatch = str.match(/\[[^\]]+\]/);
+      try {
+        if (phMatch && typeof phMatch.index === 'number') {
+          ta.setSelectionRange(phMatch.index, phMatch.index + phMatch[0].length);
+        } else {
+          ta.setSelectionRange(str.length, str.length);
+        }
+      } catch (_) {}
+      return true;
     }
+    setTimeout(function () {
+      var form = ta.closest && ta.closest('form');
+      var btn = (form && form.querySelector('button[data-testid="send-button"]:not(:disabled), button[type="submit"]:not(:disabled)')) ||
+        document.querySelector('button[data-testid="send-button"]:not(:disabled)');
+      if (btn) btn.click();
+    }, 60);
     return true;
   }
 
@@ -13479,23 +13490,40 @@
   });
 
   function getPromptSuggestionCatalog(isStaff) {
+    var isBmUi = /^ms\b/i.test(String(window.__lcBootLang || ''));
     if (isStaff) {
-      return [
-        { cat: 'archive', label: 'Who is Lando?', prompt: 'Who is Lando?', send: true },
-        { cat: 'archive', label: 'All stored photos of Lando Zawawi', prompt: 'Show all stored photos of Lando Zawawi', send: true },
-        { cat: 'archive', label: 'Identify person in photo', prompt: 'Identify the person in this photo', send: false, attachHint: 'Attach a photo, then press Send' },
-        { cat: 'jawi', label: 'Transliterate Jawi to Rumi', prompt: 'Read and transliterate Jawi text from this image to Rumi', send: false, attachHint: 'Attach an image, then press Send' },
-        { cat: 'docs', label: 'Summarize uploaded PDF', prompt: 'Summarize this uploaded PDF document', send: false, attachHint: 'Attach a PDF document, then press Send' },
-        { cat: 'restore', label: 'Restore & sharpen photo', prompt: 'Restore and sharpen this uploaded photograph', send: false, attachHint: 'Attach a photograph, then press Send' }
+      return isBmUi ? [
+        { cat: 'archive', label: 'Siapa [Nama]?', prompt: 'Siapa [Nama]?', requiresAttachment: false, attachHint: 'Gantikan [Nama], kemudian tekan Enter' },
+        { cat: 'archive', label: 'Semua foto tersimpan [Nama]', prompt: 'Semua foto tersimpan [Nama]', requiresAttachment: false, attachHint: 'Gantikan [Nama], kemudian tekan Enter' },
+        { cat: 'archive', label: 'Foto arkib [Peristiwa / Tempat]', prompt: 'Foto arkib [Peristiwa / Tempat]', requiresAttachment: false, attachHint: 'Gantikan [Peristiwa / Tempat], kemudian tekan Enter' },
+        { cat: 'archive', label: 'Kenal pasti individu dalam foto', prompt: 'Kenal pasti individu dalam foto ini', requiresAttachment: true, attachHint: 'Lampirkan foto, kemudian tekan Hantar' },
+        { cat: 'jawi', label: 'Transliterasi Jawi ke Rumi', prompt: 'Baca dan transliterasikan teks Jawi daripada gambar ini ke Rumi', requiresAttachment: true, attachHint: 'Lampirkan gambar, kemudian tekan Hantar' },
+        { cat: 'docs', label: 'Ringkaskan PDF dimuat naik', prompt: 'Ringkaskan dokumen PDF yang dimuat naik ini', requiresAttachment: true, attachHint: 'Lampirkan dokumen PDF, kemudian tekan Hantar' },
+        { cat: 'restore', label: 'Pulih & tajamkan foto', prompt: 'Pulihkan dan tajamkan foto yang dimuat naik ini', requiresAttachment: true, attachHint: 'Lampirkan foto, kemudian tekan Hantar' }
+      ] : [
+        { cat: 'archive', label: 'Who is [Name]?', prompt: 'Who is [Name]?', requiresAttachment: false, attachHint: 'Type over [Name] and press Enter' },
+        { cat: 'archive', label: 'All stored photos of [Name]', prompt: 'Show all stored photos of [Name]', requiresAttachment: false, attachHint: 'Type over [Name] and press Enter' },
+        { cat: 'archive', label: 'Archive photos of [Event / Place]', prompt: 'Archive photos of [Event / Place]', requiresAttachment: false, attachHint: 'Type over [Event / Place] and press Enter' },
+        { cat: 'archive', label: 'Identify person in photo', prompt: 'Identify the person in this photo', requiresAttachment: true, attachHint: 'Attach a photo, then press Send' },
+        { cat: 'jawi', label: 'Transliterate Jawi to Rumi', prompt: 'Read and transliterate Jawi text from this image to Rumi', requiresAttachment: true, attachHint: 'Attach an image, then press Send' },
+        { cat: 'docs', label: 'Summarize uploaded PDF', prompt: 'Summarize this uploaded PDF document', requiresAttachment: true, attachHint: 'Attach a PDF document, then press Send' },
+        { cat: 'restore', label: 'Restore & sharpen photo', prompt: 'Restore and sharpen this uploaded photograph', requiresAttachment: true, attachHint: 'Attach a photograph, then press Send' }
       ];
     }
-    return [
-      { cat: 'archive', label: 'Who is Lando Zawawi?', prompt: 'Who is Lando Zawawi?', send: true },
-      { cat: 'archive', label: 'Public photos of Lando Zawawi', prompt: 'View all public photos of Lando Zawawi', send: true },
-      { cat: 'archive', label: 'Lando Zawawi wearing songkok', prompt: 'Show Lando Zawawi wearing songkok', send: true },
-      { cat: 'jawi', label: 'Transliterate Jawi to Rumi', prompt: 'Read and transliterate Jawi text from this image to Rumi', send: false, attachHint: 'Attach an image, then press Send' },
-      { cat: 'restore', label: 'Restore & sharpen photo', prompt: 'Restore and sharpen this uploaded photograph', send: false, attachHint: 'Attach a photograph, then press Send' },
-      { cat: 'docs', label: 'Summarize uploaded PDF', prompt: 'Summarize this uploaded PDF document', send: false, attachHint: 'Attach a PDF document, then press Send' }
+    return isBmUi ? [
+      { cat: 'archive', label: 'Siapa [Nama]?', prompt: 'Siapa [Nama]?', requiresAttachment: false, attachHint: 'Gantikan [Nama], kemudian tekan Enter' },
+      { cat: 'archive', label: 'Foto awam [Nama]', prompt: 'Foto awam [Nama]', requiresAttachment: false, attachHint: 'Gantikan [Nama], kemudian tekan Enter' },
+      { cat: 'archive', label: 'Foto arkib [Peristiwa / Tempat]', prompt: 'Foto arkib [Peristiwa / Tempat]', requiresAttachment: false, attachHint: 'Gantikan [Peristiwa / Tempat], kemudian tekan Enter' },
+      { cat: 'jawi', label: 'Transliterasi Jawi ke Rumi', prompt: 'Baca dan transliterasikan teks Jawi daripada gambar ini ke Rumi', requiresAttachment: true, attachHint: 'Lampirkan gambar, kemudian tekan Hantar' },
+      { cat: 'restore', label: 'Pulih & tajamkan foto', prompt: 'Pulihkan dan tajamkan foto yang dimuat naik ini', requiresAttachment: true, attachHint: 'Lampirkan foto, kemudian tekan Hantar' },
+      { cat: 'docs', label: 'Ringkaskan PDF dimuat naik', prompt: 'Ringkaskan dokumen PDF yang dimuat naik ini', requiresAttachment: true, attachHint: 'Lampirkan dokumen PDF, kemudian tekan Hantar' }
+    ] : [
+      { cat: 'archive', label: 'Who is [Name]?', prompt: 'Who is [Name]?', requiresAttachment: false, attachHint: 'Type over [Name] and press Enter' },
+      { cat: 'archive', label: 'Public photos of [Name]', prompt: 'Public photos of [Name]', requiresAttachment: false, attachHint: 'Type over [Name] and press Enter' },
+      { cat: 'archive', label: 'Archive photos of [Event / Place]', prompt: 'Archive photos of [Event / Place]', requiresAttachment: false, attachHint: 'Type over [Event / Place] and press Enter' },
+      { cat: 'jawi', label: 'Transliterate Jawi to Rumi', prompt: 'Read and transliterate Jawi text from this image to Rumi', requiresAttachment: true, attachHint: 'Attach an image, then press Send' },
+      { cat: 'restore', label: 'Restore & sharpen photo', prompt: 'Restore and sharpen this uploaded photograph', requiresAttachment: true, attachHint: 'Attach a photograph, then press Send' },
+      { cat: 'docs', label: 'Summarize uploaded PDF', prompt: 'Summarize this uploaded PDF document', requiresAttachment: true, attachHint: 'Attach a PDF document, then press Send' }
     ];
   }
 
@@ -13534,6 +13562,7 @@
     var root = document.createElement('div');
     root.id = 'arkib-prompt-suggestions';
     root.className = 'arkib-ps-root';
+    root.style.cssText = 'overflow:visible;max-height:none;max-width:100%;box-sizing:border-box;';
     root.setAttribute('data-role', psState.isStaff ? 'staff' : 'guest');
 
     var cats = [
@@ -13553,17 +13582,17 @@
       root.innerHTML =
         '<div class="arkib-ps-head">' +
         '<span class="arkib-ps-title">What can I help you explore?</span>' +
-        '<div class="arkib-ps-tabs" role="tablist">' +
+        '<div class="arkib-ps-tabs" role="tablist" style="display:flex;flex-wrap:wrap;justify-content:center;gap:6px;max-width:100%;">' +
         cats.map(function (c) {
           var on = psState.activeCat === c.id;
           return '<button type="button" class="arkib-ps-tab' + (on ? ' is-active' : '') + '" data-ps-cat="' + c.id + '" role="tab" aria-selected="' + (on ? 'true' : 'false') + '">' + c.label + '</button>';
         }).join('') +
         '</div>' +
         '</div>' +
-        '<div class="arkib-ps-chips">' +
+        '<div class="arkib-ps-chips" style="display:flex;flex-wrap:wrap;justify-content:center;gap:8px;max-width:100%;width:100%;overflow:visible;">' +
         visible.map(function (it, idx) {
-          var badge = it.send ? '' : '<span class="arkib-ps-attach" title="Requires file attachment">📎</span>';
-          return '<button type="button" class="arkib-ps-chip" data-ps-idx="' + idx + '">' + badge + '<span>' + it.label + '</span></button>';
+          var badge = it.requiresAttachment ? '<span class="arkib-ps-attach" title="Requires file attachment">📎</span>' : '';
+          return '<button type="button" class="arkib-ps-chip" data-ps-idx="' + idx + '" style="white-space:normal;max-width:100%;text-align:center;">' + badge + '<span>' + it.label + '</span></button>';
         }).join('') +
         '</div>' +
         '<div class="arkib-ps-hint" id="arkib-ps-hint" style="display:none"></div>';
@@ -13579,15 +13608,15 @@
           var idx = parseInt(cb.getAttribute('data-ps-idx'), 10);
           var chosen = visible[idx];
           if (!chosen) return;
-          if (chosen.send) {
-            hidePromptSuggestionsSmoothly(root);
-            shDispatchPrompt(chosen.prompt, false);
-          } else {
-            shDispatchPrompt(chosen.prompt, true);
-            var hintEl = document.getElementById('arkib-ps-hint');
-            if (hintEl) {
-              hintEl.textContent = chosen.attachHint || 'Attach an image or PDF, then press Send.';
+          // Always prefill composer ONLY (never auto-send) and highlight any [...] placeholder
+          shDispatchPrompt(chosen.prompt, true);
+          var hintEl = document.getElementById('arkib-ps-hint');
+          if (hintEl) {
+            if (chosen.attachHint) {
+              hintEl.textContent = chosen.attachHint;
               hintEl.style.display = 'block';
+            } else {
+              hintEl.style.display = 'none';
             }
           }
         };
