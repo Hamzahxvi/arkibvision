@@ -11445,10 +11445,11 @@
       if (msgWrap.querySelector('.sh-q-inline')) return;
       var txt = (box.innerText || '').trim();
       if (txt.length < 18) return;
-      // Never show image-tool follow-ups on pure text translations or chats with no images
+      // Never show image-tool follow-ups on pure text translations, guest face cards, or chats with no images
+      var isGuestFaceCard = /GST-FR-[A-Z0-9]+|Identiti:\s*Terhad|Identity:\s*Restricted|Sesi tetamu ini boleh menyemak|This guest session may check/i.test(txt);
       var isPureTranslate = /Glossary Locks|Indonesian leakage|kebocoran Indonesia|terjemahan rasmi/i.test(txt);
       var chatHasImage = !!document.querySelector('main img[src*="/images/"], main img[src*="/uploads/"], main img[src*="/media/"], main img[src*="/api/files/"], main img[src^="blob:"], main img[src^="data:image/"]');
-      if (isPureTranslate || !chatHasImage) return;
+      if (isGuestFaceCard || isPureTranslate || !chatHasImage) return;
       var isSceneSignEnhanced = /Isolated Signboard ROI|Scene Photo Preserved|Original Quality Preserved|Cropped Signboard ROI|papan tanda/i.test(txt) || !!box.querySelector('[data-a2ui-signboard-card="1"]');
       var isGeneralEnhanced = /Before\s*·\s*Original|After\s*·\s*Enhanced|Sebelum\s*·\s*Asal|Selepas\s*·\s*Dipertingkat|Pemulihan imej selesai|Conservation & Integrity/i.test(txt) || !!box.querySelector('[data-a2ui-ba-grid="1"]');
       var isForensicReply = /fraud_risk|Forensic Verdict|Verdict:\s*(LOW|MEDIUM|HIGH)|Error Level Analysis|\bELA\b|Copy-Move|Double JPEG|Skor Ketulenan|C2PA Manifest/i.test(txt);

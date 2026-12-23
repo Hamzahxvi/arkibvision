@@ -111,6 +111,148 @@ fn extract_auth_token(headers: &HeaderMap) -> Option<&str> {
         .filter(|s| !s.is_empty())
 }
 
+/// Strictly server-side role resolution (fail-closed to `AccessRole::Guest`).
+/// Grants `AccessRole::Staff` ONLY when:
+/// 1. A presented header (`X-Arkib-Staff-Key`, `X-Arkib-Admin-Key`, or `Authorization: Bearer ...`)
+///    matches `staff_key` (`ARKIB_STAFF_API_KEY`) or `admin_key` (`ARKIB_ADMIN_KEY`/`.arkib_admin_key`)
+///    in constant time, OR
+/// 2. `ARKIB_TRUSTED_PROXY_SECRET` is configured AND `X-Arkib-Proxy-Secret` matches in constant time
+///    AND `X-Arkib-Trusted-Role` is `"staff"`.
+/// Never trusts JSON body fields, query strings, browser JS state, or user prompt text.
+pub fn resolve_access_role_from_headers(
+    headers: &HeaderMap,
+    staff_key: Option<&str>,
+    admin_key: Option<&str>,
+    proxy_secret: Option<&str>,
+) -> crate::orchestrator::AccessRole {
+    let presented_staff = headers
+        .get("x-arkib-staff-key")
+        .or_else(|| headers.get("x-arkib-admin-key"))
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| extract_auth_token(headers));
+
+    if let Some(tok) = presented_staff {
+        if let Some(sk) = staff_key.map(str::trim).filter(|s| !s.is_empty())
+            && constant_time_eq(tok.as_bytes(), sk.as_bytes())
+        {
+            return crate::orchestrator::AccessRole::Staff;
+        }
+        if let Some(ak) = admin_key.map(str::trim).filter(|s| !s.is_empty())
+            && constant_time_eq(tok.as_bytes(), ak.as_bytes())
+        {
+            return crate::orchestrator::AccessRole::Staff;
+        }
+    }
+
+    if let Some(expected_proxy) = proxy_secret.map(str::trim).filter(|s| !s.is_empty())
+        && let Some(got_proxy) = headers
+            .get("x-arkib-proxy-secret")
+            .and_then(|v| v.to_str().ok())
+            .map(str::trim)
+        && constant_time_eq(got_proxy.as_bytes(), expected_proxy.as_bytes())
+        && headers
+            .get("x-arkib-trusted-role")
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|r| r.trim().eq_ignore_ascii_case("staff"))
+    {
+        return crate::orchestrator::AccessRole::Staff;
+    }
+
+    crate::orchestrator::AccessRole::Guest
+}
+
+fn hash_guest_session_id(raw: &str) -> String {
+    use sha2::{Digest as _, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(raw.as_bytes());
+    let digest = hasher.finalize();
+    let hex_str: String = digest.iter().take(6).map(|b| format!("{b:02x}")).collect();
+    format!("gsess_{hex_str}")
+}
+
+/// Returns true if any assistant message in the conversation already contains a Guest Mode face card
+/// or consent notice, enforcing sticky denial on subsequent follow-up turns.
+pub fn messages_have_prior_guest_face_card(messages: &[Value]) -> bool {
+    messages.iter().any(|m| {
+        if m.get("role").and_then(Value::as_str) != Some("assistant") {
+            return false;
+        }
+        let txt = m.get("content").and_then(Value::as_str).unwrap_or("");
+        txt.contains("GST-FR-")
+            || txt.contains("Identity:** Restricted")
+            || txt.contains("Identiti:** Terhad")
+            || txt.contains("This guest session may check whether a face matches")
+            || txt.contains("Sesi tetamu ini boleh menyemak sama ada wajah sepadan")
+    })
+}
+
+fn build_guest_request_context(
+    headers: &HeaderMap,
+    messages: &[Value],
+    service: &ArkibService,
+) -> crate::orchestrator::GuestRequestContext {
+    let staff_key = std::env::var("ARKIB_STAFF_API_KEY").ok();
+    let admin_key = std::env::var("ARKIB_ADMIN_KEY")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| {
+            let k = service.cfg.admin_key.trim();
+            if k.is_empty() { None } else { Some(k.to_string()) }
+        });
+    let proxy_secret = std::env::var("ARKIB_TRUSTED_PROXY_SECRET").ok();
+    let role = resolve_access_role_from_headers(
+        headers,
+        staff_key.as_deref(),
+        admin_key.as_deref(),
+        proxy_secret.as_deref(),
+    );
+    if role == crate::orchestrator::AccessRole::Staff {
+        return crate::orchestrator::GuestRequestContext::staff();
+    }
+
+    let consent_granted = headers
+        .get("x-arkib-guest-consent")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| {
+            matches!(
+                v.trim().to_ascii_lowercase().as_str(),
+                "true" | "1" | "granted" | "yes"
+            )
+        });
+    let consent_version = headers
+        .get("x-arkib-consent-version")
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| if consent_granted { "v1".to_string() } else { "none".to_string() });
+
+    let raw_sess = headers
+        .get("x-arkib-guest-session")
+        .or_else(|| headers.get("x-session-id"))
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("ephemeral-{}", unix_now()));
+    let session_id_hash = hash_guest_session_id(&raw_sess);
+    let prior_guest_face_turn = messages_have_prior_guest_face_card(messages);
+    crate::orchestrator::GuestRequestContext::guest(
+        consent_granted,
+        consent_version,
+        session_id_hash,
+        prior_guest_face_turn,
+    )
+}
+
+fn guest_retain_images_enabled() -> bool {
+    std::env::var("ARKIB_GUEST_RETAIN_IMAGES")
+        .ok()
+        .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+}
+
 /// Pure auth check helper for protected mutating, trace, audit, and MCP routes.
 /// Returns `Ok(actor_label)` on authorization or `Err((401, reason))` on rejection.
 pub fn check_route_auth(
@@ -1771,7 +1913,45 @@ pub fn build_title_generation_context(messages: &[Value]) -> String {
     ctx
 }
 
-async fn generate_conversation_title(service: &Arc<ArkibService>, messages: &[Value]) -> String {
+/// Fixed sidebar title for Guest Mode face turns so names or appearance descriptors never leak.
+pub fn guest_face_fixed_title_if_applicable(
+    messages: &[Value],
+    role: crate::orchestrator::AccessRole,
+) -> Option<String> {
+    if role != crate::orchestrator::AccessRole::Guest {
+        return None;
+    }
+    let (user_text, asst_text, _) = parse_title_conversation_parts(messages);
+    let asst_has_guest_face = asst_text.contains("GST-FR-")
+        || asst_text.contains("Identity:** Restricted")
+        || asst_text.contains("Identiti:** Terhad")
+        || asst_text.contains("This guest session may check whether a face matches")
+        || asst_text.contains("Sesi tetamu ini boleh menyemak sama ada wajah sepadan")
+        || asst_text.contains("Padanan Wajah Berdaftar")
+        || asst_text.contains("Registered Face Match");
+    let user_is_face_query =
+        crate::orchestrator::is_guest_prohibited_identity_or_describe_prompt(&user_text);
+    if asst_has_guest_face || user_is_face_query || messages_have_prior_guest_face_card(messages) {
+        let is_en = asst_text.contains("Identity:** Restricted")
+            || asst_text.contains("This guest session may check")
+            || crate::orchestrator::prefers_english_for_image_prompt(&user_text);
+        return Some(if is_en {
+            "Face Check (Guest)".to_string()
+        } else {
+            "Semakan Wajah (Tetamu)".to_string()
+        });
+    }
+    None
+}
+
+async fn generate_conversation_title(
+    service: &Arc<ArkibService>,
+    messages: &[Value],
+    role: crate::orchestrator::AccessRole,
+) -> String {
+    if let Some(fixed) = guest_face_fixed_title_if_applicable(messages, role) {
+        return fixed;
+    }
     let (user_text, asst_text, fname) = parse_title_conversation_parts(messages);
     let user_low = user_text.to_ascii_lowercase();
     let is_img = messages_look_like_image_chat(messages, &asst_text);
@@ -2041,6 +2221,7 @@ async fn auto_reroute_to_orchestrator(
     reason_ms: &str,
     user_text: &str,
     image_path: Option<String>,
+    ctx: &crate::orchestrator::GuestRequestContext,
     reroute_hops: &mut u8,
     rerouted_from: &mut Option<String>,
 ) -> String {
@@ -2054,7 +2235,13 @@ async fn auto_reroute_to_orchestrator(
         format!("Auto-rerouted from `{original_model}` → `ArkibVision Assistant` ({reason_ms})"),
         "adapt",
     );
-    let reply = crate::orchestrator::run_orchestrator_turn(service, user_text, image_path).await;
+    let reply = crate::orchestrator::run_orchestrator_turn_with_context(
+        service,
+        user_text,
+        image_path,
+        ctx.clone(),
+    )
+    .await;
     format!("> *{reason_ms} — dialihkan secara automatik ke **ArkibVision Assistant**.*\n\n{reply}")
 }
 
@@ -2063,6 +2250,7 @@ async fn run_direct_pipeline(
     model: &str,
     user_text: &str,
     image_path: Option<String>,
+    ctx: &crate::orchestrator::GuestRequestContext,
 ) -> (String, Option<String>) {
     let mut reroute_hops: u8 = 0;
     let mut rerouted_from: Option<String> = None;
@@ -2071,6 +2259,7 @@ async fn run_direct_pipeline(
         model,
         user_text,
         image_path,
+        ctx,
         &mut reroute_hops,
         &mut rerouted_from,
     )
@@ -2083,6 +2272,7 @@ async fn run_direct_pipeline_inner(
     model: &str,
     user_text: &str,
     image_path: Option<String>,
+    ctx: &crate::orchestrator::GuestRequestContext,
     reroute_hops: &mut u8,
     rerouted_from: &mut Option<String>,
 ) -> String {
@@ -2092,7 +2282,13 @@ async fn run_direct_pipeline_inner(
     match model {
         "arkib-orchestrator" => {
             let img_opt = if img_arg.is_empty() { None } else { Some(img_arg) };
-            crate::orchestrator::run_orchestrator_turn(service, user_text, img_opt).await
+            crate::orchestrator::run_orchestrator_turn_with_context(
+                service,
+                user_text,
+                img_opt,
+                ctx.clone(),
+            )
+            .await
         }
         "arkib-jawi-htr" => {
             if !img_arg.is_empty() {
@@ -2204,6 +2400,7 @@ async fn run_direct_pipeline_inner(
                         "Tiada teks Jawi dikesan dalam mesej",
                         user_text,
                         None,
+                        ctx,
                         reroute_hops,
                         rerouted_from,
                     )
@@ -2228,6 +2425,7 @@ async fn run_direct_pipeline_inner(
                     "Tiada gambar dokumen dilampirkan",
                     user_text,
                     None,
+                    ctx,
                     reroute_hops,
                     rerouted_from,
                 )
@@ -2255,6 +2453,7 @@ async fn run_direct_pipeline_inner(
                         "Gambar dilampirkan tanpa teks terjemahan",
                         "Baca teks atau Jawi dalam gambar ini",
                         Some(img_arg),
+                        ctx,
                         reroute_hops,
                         rerouted_from,
                     )
@@ -2451,6 +2650,21 @@ async fn run_direct_pipeline_inner(
             format_enhance_response(&res, has_text, is_en)
         }
         "arkib-face-biometrics" => {
+            if ctx.role == crate::orchestrator::AccessRole::Guest {
+                let (prompt_only, _) = crate::orchestrator::split_prompt_and_attached_doc(user_text);
+                let img_opt = if img_arg.is_empty() { None } else { Some(img_arg.as_str()) };
+                if let Some(guest_reply) = crate::orchestrator::evaluate_guest_face_turn(
+                    service,
+                    &prompt_only,
+                    img_opt,
+                    ctx,
+                    true,
+                )
+                .await
+                {
+                    return guest_reply;
+                }
+            }
             crate::orchestrator::trace_push(
                 "Running Face Biometrics",
                 "YuNet + MobileFaceNet archival face identification & lookup",
@@ -2480,6 +2694,7 @@ async fn run_direct_pipeline_inner(
                         "Tiada wajah dikesan dalam gambar ini",
                         next_prompt,
                         Some(img_arg),
+                        ctx,
                         reroute_hops,
                         rerouted_from,
                     )
@@ -2595,9 +2810,12 @@ async fn chat_completions_handler(
         .cloned()
         .unwrap_or_default();
 
+    // Resolve server-side AccessRole (fail-closed to Guest) and Guest consent/session context
+    let guest_ctx = build_guest_request_context(&headers, &messages, &service);
+
     // Fast path for LibreChat auto-title generation (bypasses image triage, Jawi/NER routing, and heavy tools)
     if is_title_generation_request(&messages) {
-        let title = generate_conversation_title(&service, &messages).await;
+        let title = generate_conversation_title(&service, &messages, guest_ctx.role).await;
         let id = format!("chatcmpl-arkib-title-{}", unix_now());
         let created = unix_now();
         return if stream {
@@ -2651,10 +2869,49 @@ async fn chat_completions_handler(
         };
     }
 
-    let (user_text, image_path) = extract_latest_user_input(&messages);
-    let img_for_audit = image_path.clone();
+    let (user_text, mut image_path) = extract_latest_user_input(&messages);
+    // Guest Mode image retention hygiene: move any decoded upload out of `temp_chat_uploads/direct_*`
+    // into an ephemeral temp file guarded by RAII `TempFileGuard` so it is ALWAYS deleted on exit
+    // (even on error), unless `ARKIB_GUEST_RETAIN_IMAGES=1|true` is explicitly configured.
+    let _guest_temp_guard = if guest_ctx.role == crate::orchestrator::AccessRole::Guest
+        && !guest_retain_images_enabled()
+    {
+        if let Some(ref orig_p) = image_path
+            && orig_p.contains("temp_chat_uploads")
+        {
+            let src = PathBuf::from(orig_p);
+            if let Ok(bytes) = std::fs::read(&src) {
+                let ext = src.extension().and_then(|e| e.to_str()).unwrap_or("jpg");
+                let eph = std::env::temp_dir().join(format!(
+                    "arkib_guest_ephemeral_{}_{}.{}",
+                    unix_now(),
+                    bytes.len(),
+                    ext
+                ));
+                if std::fs::write(&eph, bytes).is_ok() {
+                    let _ = std::fs::remove_file(&src);
+                    image_path = Some(eph.to_string_lossy().to_string());
+                    crate::orchestrator::TempFileGuard(Some(eph))
+                } else {
+                    crate::orchestrator::TempFileGuard(Some(src))
+                }
+            } else {
+                crate::orchestrator::TempFileGuard(Some(src))
+            }
+        } else {
+            crate::orchestrator::TempFileGuard(None)
+        }
+    } else {
+        crate::orchestrator::TempFileGuard(None)
+    };
+    let img_for_audit = if guest_ctx.role == crate::orchestrator::AccessRole::Guest {
+        None
+    } else {
+        image_path.clone()
+    };
     let _run_id = crate::orchestrator::trace_start(&model);
-    let (content, rerouted_from) = run_direct_pipeline(&service, &model, &user_text, image_path).await;
+    let (content, rerouted_from) =
+        run_direct_pipeline(&service, &model, &user_text, image_path, &guest_ctx).await;
     let (prompt_only, _) = crate::orchestrator::split_prompt_and_attached_doc(&user_text);
     let finish_label = if crate::orchestrator::prefers_english_for_image_prompt(&prompt_only) {
         "Response ready"
