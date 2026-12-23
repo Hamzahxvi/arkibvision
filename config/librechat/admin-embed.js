@@ -13497,16 +13497,20 @@
         { cat: 'archive', label: 'Semua foto tersimpan [Nama]', prompt: 'Semua foto tersimpan [Nama]', requiresAttachment: false, attachHint: 'Gantikan [Nama], kemudian tekan Enter' },
         { cat: 'archive', label: 'Foto arkib [Peristiwa / Tempat]', prompt: 'Foto arkib [Peristiwa / Tempat]', requiresAttachment: false, attachHint: 'Gantikan [Peristiwa / Tempat], kemudian tekan Enter' },
         { cat: 'archive', label: 'Kenal pasti individu dalam foto', prompt: 'Kenal pasti individu dalam foto ini', requiresAttachment: true, attachHint: 'Lampirkan foto, kemudian tekan Hantar' },
-        { cat: 'jawi', label: 'Transliterasi Jawi ke Rumi', prompt: 'Baca dan transliterasikan teks Jawi daripada gambar ini ke Rumi', requiresAttachment: true, attachHint: 'Lampirkan gambar, kemudian tekan Hantar' },
-        { cat: 'docs', label: 'Ringkaskan PDF dimuat naik', prompt: 'Ringkaskan dokumen PDF yang dimuat naik ini', requiresAttachment: true, attachHint: 'Lampirkan dokumen PDF, kemudian tekan Hantar' },
+        { cat: 'jawi', label: 'Baca teks dalam gambar', prompt: 'Baca dan ekstrak semua teks yang kelihatan dalam gambar ini.', requiresAttachment: true, attachHint: 'Lampirkan gambar, kemudian tekan Hantar' },
+        { cat: 'jawi', label: 'Tukar Jawi ke Rumi', prompt: 'Baca dan tukarkan tulisan Jawi dalam gambar ini ke Rumi.', requiresAttachment: true, attachHint: 'Lampirkan gambar, kemudian tekan Hantar' },
+        { cat: 'docs', label: 'Ringkaskan dokumen', prompt: 'Ringkaskan isi penting dokumen yang dimuat naik ini.', requiresAttachment: true, attachHint: 'Lampirkan dokumen, kemudian tekan Hantar' },
+        { cat: 'docs', label: 'Tarikh & maklumat penting', prompt: 'Senaraikan tarikh penting, nama, dan maklumat utama dalam dokumen ini.', requiresAttachment: true, attachHint: 'Lampirkan dokumen, kemudian tekan Hantar' },
         { cat: 'restore', label: 'Pulih & tajamkan foto', prompt: 'Pulihkan dan tajamkan foto yang dimuat naik ini', requiresAttachment: true, attachHint: 'Lampirkan foto, kemudian tekan Hantar' }
       ] : [
         { cat: 'archive', label: 'Who is [Name]?', prompt: 'Who is [Name]?', requiresAttachment: false, attachHint: 'Type over [Name] and press Enter' },
         { cat: 'archive', label: 'All stored photos of [Name]', prompt: 'Show all stored photos of [Name]', requiresAttachment: false, attachHint: 'Type over [Name] and press Enter' },
         { cat: 'archive', label: 'Archive photos of [Event / Place]', prompt: 'Archive photos of [Event / Place]', requiresAttachment: false, attachHint: 'Type over [Event / Place] and press Enter' },
         { cat: 'archive', label: 'Identify person in photo', prompt: 'Identify the person in this photo', requiresAttachment: true, attachHint: 'Attach a photo, then press Send' },
+        { cat: 'jawi', label: 'Read text from image', prompt: 'Read and extract all visible text from this image.', requiresAttachment: true, attachHint: 'Attach an image, then press Send' },
         { cat: 'jawi', label: 'Transliterate Jawi to Rumi', prompt: 'Read and transliterate Jawi text from this image to Rumi', requiresAttachment: true, attachHint: 'Attach an image, then press Send' },
-        { cat: 'docs', label: 'Summarize uploaded PDF', prompt: 'Summarize this uploaded PDF document', requiresAttachment: true, attachHint: 'Attach a PDF document, then press Send' },
+        { cat: 'docs', label: 'Summarize document', prompt: 'Summarize the main points of this uploaded document.', requiresAttachment: true, attachHint: 'Attach a document, then press Send' },
+        { cat: 'docs', label: 'Key dates & details', prompt: 'List the key dates, names, and main details in this document.', requiresAttachment: true, attachHint: 'Attach a document, then press Send' },
         { cat: 'restore', label: 'Restore & sharpen photo', prompt: 'Restore and sharpen this uploaded photograph', requiresAttachment: true, attachHint: 'Attach a photograph, then press Send' }
       ];
     }
@@ -13514,16 +13518,20 @@
       { cat: 'archive', label: 'Siapa [Nama]?', prompt: 'Siapa [Nama]?', requiresAttachment: false, attachHint: 'Gantikan [Nama], kemudian tekan Enter' },
       { cat: 'archive', label: 'Foto awam [Nama]', prompt: 'Foto awam [Nama]', requiresAttachment: false, attachHint: 'Gantikan [Nama], kemudian tekan Enter' },
       { cat: 'archive', label: 'Foto arkib [Peristiwa / Tempat]', prompt: 'Foto arkib [Peristiwa / Tempat]', requiresAttachment: false, attachHint: 'Gantikan [Peristiwa / Tempat], kemudian tekan Enter' },
-      { cat: 'jawi', label: 'Transliterasi Jawi ke Rumi', prompt: 'Baca dan transliterasikan teks Jawi daripada gambar ini ke Rumi', requiresAttachment: true, attachHint: 'Lampirkan gambar, kemudian tekan Hantar' },
-      { cat: 'restore', label: 'Pulih & tajamkan foto', prompt: 'Pulihkan dan tajamkan foto yang dimuat naik ini', requiresAttachment: true, attachHint: 'Lampirkan foto, kemudian tekan Hantar' },
-      { cat: 'docs', label: 'Ringkaskan PDF dimuat naik', prompt: 'Ringkaskan dokumen PDF yang dimuat naik ini', requiresAttachment: true, attachHint: 'Lampirkan dokumen PDF, kemudian tekan Hantar' }
+      { cat: 'jawi', label: 'Baca teks dalam gambar', prompt: 'Baca dan ekstrak semua teks yang kelihatan dalam gambar ini.', requiresAttachment: true, attachHint: 'Lampirkan gambar, kemudian tekan Hantar' },
+      { cat: 'jawi', label: 'Tukar Jawi ke Rumi', prompt: 'Baca dan tukarkan tulisan Jawi dalam gambar ini ke Rumi.', requiresAttachment: true, attachHint: 'Lampirkan gambar, kemudian tekan Hantar' },
+      { cat: 'docs', label: 'Ringkaskan dokumen', prompt: 'Ringkaskan isi penting dokumen yang dimuat naik ini.', requiresAttachment: true, attachHint: 'Lampirkan dokumen, kemudian tekan Hantar' },
+      { cat: 'docs', label: 'Tarikh & maklumat penting', prompt: 'Senaraikan tarikh penting, nama, dan maklumat utama dalam dokumen ini.', requiresAttachment: true, attachHint: 'Lampirkan dokumen, kemudian tekan Hantar' },
+      { cat: 'restore', label: 'Pulih & tajamkan foto', prompt: 'Pulihkan dan tajamkan foto yang dimuat naik ini', requiresAttachment: true, attachHint: 'Lampirkan foto, kemudian tekan Hantar' }
     ] : [
       { cat: 'archive', label: 'Who is [Name]?', prompt: 'Who is [Name]?', requiresAttachment: false, attachHint: 'Type over [Name] and press Enter' },
       { cat: 'archive', label: 'Public photos of [Name]', prompt: 'Public photos of [Name]', requiresAttachment: false, attachHint: 'Type over [Name] and press Enter' },
       { cat: 'archive', label: 'Archive photos of [Event / Place]', prompt: 'Archive photos of [Event / Place]', requiresAttachment: false, attachHint: 'Type over [Event / Place] and press Enter' },
+      { cat: 'jawi', label: 'Read text from image', prompt: 'Read and extract all visible text from this image.', requiresAttachment: true, attachHint: 'Attach an image, then press Send' },
       { cat: 'jawi', label: 'Transliterate Jawi to Rumi', prompt: 'Read and transliterate Jawi text from this image to Rumi', requiresAttachment: true, attachHint: 'Attach an image, then press Send' },
-      { cat: 'restore', label: 'Restore & sharpen photo', prompt: 'Restore and sharpen this uploaded photograph', requiresAttachment: true, attachHint: 'Attach a photograph, then press Send' },
-      { cat: 'docs', label: 'Summarize uploaded PDF', prompt: 'Summarize this uploaded PDF document', requiresAttachment: true, attachHint: 'Attach a PDF document, then press Send' }
+      { cat: 'docs', label: 'Summarize document', prompt: 'Summarize the main points of this uploaded document.', requiresAttachment: true, attachHint: 'Attach a document, then press Send' },
+      { cat: 'docs', label: 'Key dates & details', prompt: 'List the key dates, names, and main details in this document.', requiresAttachment: true, attachHint: 'Attach a document, then press Send' },
+      { cat: 'restore', label: 'Restore & sharpen photo', prompt: 'Restore and sharpen this uploaded photograph', requiresAttachment: true, attachHint: 'Attach a photograph, then press Send' }
     ];
   }
 
@@ -13565,10 +13573,17 @@
     root.style.cssText = 'overflow:visible;max-height:none;max-width:100%;box-sizing:border-box;';
     root.setAttribute('data-role', psState.isStaff ? 'staff' : 'guest');
 
-    var cats = [
+    var isBmTabs = /^ms\b/i.test(String(window.__lcBootLang || ''));
+    var cats = isBmTabs ? [
+      { id: 'all', label: 'Semua' },
+      { id: 'archive', label: 'Carian Arkib' },
+      { id: 'jawi', label: 'Baca Teks' },
+      { id: 'docs', label: 'Dokumen' },
+      { id: 'restore', label: 'Pemuliharaan' }
+    ] : [
       { id: 'all', label: 'All' },
       { id: 'archive', label: 'Archive Lookup' },
-      { id: 'jawi', label: 'Jawi & OCR' },
+      { id: 'jawi', label: 'Read Text' },
       { id: 'docs', label: 'Documents' },
       { id: 'restore', label: 'Restoration' }
     ];
