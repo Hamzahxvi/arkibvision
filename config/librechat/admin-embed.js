@@ -1650,9 +1650,18 @@
         return '<option value="' + esc(gs) + '"' + (defaultGrp === gs ? ' selected' : '') + '>' + esc(g.name) + '</option>';
       }).join('');
 
+    var photoCount = (profile && Array.isArray(profile.images)) ? profile.images.length : 0;
     wrap.innerHTML =
       '<div class="rf-modal"><h2>' + (profile ? 'Edit Person — ' + esc(profile.identity) : 'Add Enrolled Person') + '</h2>' +
-      '<form id="rf-p-form" novalidate><div class="rf-form-grid">' +
+      (profile ? (
+        '<div class="rf-modal-tabs" role="tablist">' +
+        '<button type="button" class="rf-modal-tab is-active" data-rf-ptab="details" role="tab" aria-selected="true">Profile Details</button>' +
+        '<button type="button" class="rf-modal-tab" data-rf-ptab="photos" role="tab" aria-selected="false">Photos &amp; AI Tags (' + photoCount + ')</button>' +
+        '</div>'
+      ) : '') +
+      '<form id="rf-p-form" novalidate>' +
+      '<div id="rf-ptab-details">' +
+      '<div class="rf-form-grid">' +
       '<div class="rf-field arkib-field"><label class="arkib-label" for="rf-p-name">Name</label><input class="rf-input arkib-input" id="rf-p-name" placeholder="Full name" required value="' + esc(profile ? profile.identity : '') + '"/></div>' +
       '<div class="rf-field arkib-field"><label class="arkib-label" for="rf-p-group">Group Folder</label><select class="rf-select arkib-input" id="rf-p-group">' + grpSelectHtml + '</select></div>' +
       '<div class="rf-field arkib-field full"><label class="arkib-label" for="rf-p-vis">Guest Visibility</label><select class="rf-select arkib-input" id="rf-p-vis">' +
@@ -1668,9 +1677,6 @@
         '</select></div>'
       ) : '') +
       (!profile ? '<div class="rf-field arkib-field full"><label class="arkib-label" for="rf-p-img">Face Photo (required)</label><input class="rf-input arkib-input" id="rf-p-img" type="file" accept=".jpg,.jpeg,.png,.webp,.bmp" required/></div>' : '') +
-      (profile ? '<div class="rf-field full"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px"><label style="margin:0">Stored Photos (click to view/edit details; hover for × delete)</label><button type="button" class="rf-btn rf-btn-sm" id="rf-p-autotag-all" title="Auto-tag all untagged photos with local Vision AI">' + RF_ICONS.sparkles + '<span>Auto-Tag All</span></button></div><div class="rf-gallery" id="rf-p-gal"></div>' +
-        '<div id="rf-photo-meta" class="rf-box" style="display:none;margin-top:8px"></div>' +
-        '<input class="rf-input" id="rf-p-addimg" type="file" accept=".jpg,.jpeg,.png,.webp,.bmp" style="margin-top:8px"/></div>' : '') +
       '<div class="rf-field full"><label>Address</label><input class="rf-input" id="rf-p-addr" value="' + esc(profile ? profile.address || '' : '') + '"/></div>' +
       '<div class="rf-field full"><label>Notes</label><textarea class="rf-textarea" id="rf-p-notes">' + esc(profile ? profile.notes || '' : '') + '</textarea></div>' +
       '<div class="rf-field full"><label>Custom Details (Public shown in chat · Private Admin-only)</label>' +
@@ -1680,12 +1686,38 @@
       '</div></div></div>' +
       '<div class="rf-actions" style="justify-content:flex-end;margin-top:18px">' +
       '<button type="button" class="rf-btn" id="rf-p-cancel">Cancel</button>' +
-      '<button type="submit" class="rf-btn rf-btn-primary" id="rf-p-save">Save</button>' +
-      '</div></form></div>';
+      '<button type="submit" class="rf-btn rf-btn-primary" id="rf-p-save">Save Profile</button>' +
+      '</div></div>' +
+      (profile ? (
+        '<div id="rf-ptab-photos" style="display:none">' +
+        '<div class="rf-field full"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px"><label style="margin:0">Stored Photos (click a photo to edit tags &amp; details; hover for × delete)</label><button type="button" class="rf-btn rf-btn-sm" id="rf-p-autotag-all" title="Auto-tag all untagged photos with local Vision AI">' + RF_ICONS.sparkles + '<span>Auto-Tag All</span></button></div><div class="rf-gallery" id="rf-p-gal"></div>' +
+        '<div id="rf-photo-meta" class="rf-box" style="display:none;margin-top:10px"></div>' +
+        '<div style="margin-top:10px"><label class="arkib-label" for="rf-p-addimg" style="display:block;margin-bottom:4px">Add Reference Photo</label><input class="rf-input" id="rf-p-addimg" type="file" accept=".jpg,.jpeg,.png,.webp,.bmp"/></div></div>' +
+        '<div class="rf-actions" style="justify-content:flex-end;margin-top:14px">' +
+        '<button type="button" class="rf-btn" id="rf-p-done-photos">Done</button>' +
+        '</div></div>'
+      ) : '') +
+      '</form></div>';
 
     document.body.appendChild(wrap);
     wrap.addEventListener('click', function (e) { if (e.target === wrap) wrap.remove(); });
     document.getElementById('rf-p-cancel').addEventListener('click', function () { wrap.remove(); });
+    var donePhotosBtn = document.getElementById('rf-p-done-photos');
+    if (donePhotosBtn) donePhotosBtn.addEventListener('click', function () { wrap.remove(); });
+    wrap.querySelectorAll('[data-rf-ptab]').forEach(function (tabBtn) {
+      tabBtn.onclick = function () {
+        var target = tabBtn.getAttribute('data-rf-ptab');
+        wrap.querySelectorAll('[data-rf-ptab]').forEach(function (b) {
+          var on = b.getAttribute('data-rf-ptab') === target;
+          b.classList.toggle('is-active', on);
+          b.setAttribute('aria-selected', on ? 'true' : 'false');
+        });
+        var dPane = document.getElementById('rf-ptab-details');
+        var pPane = document.getElementById('rf-ptab-photos');
+        if (dPane) dPane.style.display = target === 'details' ? '' : 'none';
+        if (pPane) pPane.style.display = target === 'photos' ? '' : 'none';
+      };
+    });
 
     function bindKvEvents(container) {
       container.querySelectorAll('.rf-kv-rm').forEach(function (b) {
@@ -1734,24 +1766,29 @@
           box.style.display = 'block';
           box.innerHTML =
             '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px"><b>Photo: ' + esc(fn) + '</b>' +
-            '<div style="display:flex;gap:6px;flex-wrap:wrap">' +
-            '<button type="button" class="rf-btn rf-btn-sm" id="rf-pm-autotag-btn" title="Generate structured visual tags & captions with Vision AI">' + RF_ICONS.sparkles + '<span>Auto-Tag with AI</span></button>' +
-            '<button type="button" class="rf-btn rf-btn-sm" id="rf-pm-ai-btn" title="Generate AI description from image">' + RF_ICONS.sparkles + '<span>AI Suggest</span></button>' +
+            '<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">' +
+            '<button type="button" class="rf-btn rf-btn-sm" id="rf-pm-autotag-btn" title="Generate visual tags &amp; archival captions with local Vision AI">' + RF_ICONS.sparkles + '<span>Auto-Tag with AI</span></button>' +
             '<button type="button" class="rf-btn rf-btn-sm" id="rf-pm-zoom">' + RF_ICONS.search + '<span>Enlarge</span></button>' +
-            '<button type="button" class="rf-btn rf-btn-ok rf-btn-sm" id="rf-pm-save">Save photo details</button></div></div>' +
+            '</div></div>' +
             '<div class="rf-form-grid">' +
             '<div class="rf-field arkib-field full"><label class="arkib-label" for="rf-pm-tags">Visual Tags (comma-separated, e.g. songkok, green_shirt, batik)</label>' +
             '<input class="rf-input arkib-input" id="rf-pm-tags" placeholder="e.g. male, portrait, songkok, green_shirt, batik" value="' + esc(Array.isArray(im.tags) ? im.tags.join(', ') : '') + '"/></div>' +
             '<div class="rf-field arkib-field"><label class="arkib-label" for="rf-pm-cap-ms">Caption (BM · DBP)</label><input class="rf-input arkib-input" id="rf-pm-cap-ms" placeholder="Keterangan ringkas Bahasa Melayu…" value="' + esc(im.caption_ms || '') + '"/></div>' +
             '<div class="rf-field arkib-field"><label class="arkib-label" for="rf-pm-cap-en">Caption (EN)</label><input class="rf-input arkib-input" id="rf-pm-cap-en" placeholder="Concise English caption…" value="' + esc(im.caption_en || '') + '"/></div>' +
-            '<div class="rf-field arkib-field full" style="display:flex;align-items:center;gap:8px;padding:4px 0"><input type="checkbox" id="rf-pm-guest-vis"' + (im.guest_visible ? ' checked' : '') + ' style="width:16px;height:16px;accent-color:#10a37f;cursor:pointer"/><label class="arkib-label" for="rf-pm-guest-vis" style="margin:0;cursor:pointer">Guest Visible (allow this photo in Guest public-archive tag searches when profile is Public Archive)</label></div>' +
+            '<div class="rf-inline-check full"><input type="checkbox" id="rf-pm-guest-vis"' + (im.guest_visible ? ' checked' : '') + '/><label for="rf-pm-guest-vis">Guest Visible — allow this photo in Guest public-archive tag searches when profile is Public Archive</label></div>' +
             '<div class="rf-field arkib-field full"><label class="arkib-label" for="rf-pm-desc">Description</label>' +
-            '<input class="rf-input arkib-input" id="rf-pm-desc" placeholder="Describe this photo (or use AI Suggest)…" value="' + esc(im.description || '') + '"/>' +
-            '<div id="rf-pm-ai-slot"></div></div>' +
+            '<input class="rf-input arkib-input" id="rf-pm-desc" placeholder="Optional archival description…" value="' + esc(im.description || '') + '"/></div>' +
             '<div class="rf-field arkib-field"><label class="arkib-label" for="rf-pm-by">Photograph by</label><input class="rf-input arkib-input" id="rf-pm-by" value="' + esc(im.photograph_by || '') + '"/></div>' +
             '<div class="rf-field arkib-field"><label class="arkib-label" for="rf-pm-loc">Location</label><input class="rf-input arkib-input" id="rf-pm-loc" value="' + esc(im.location || '') + '"/></div>' +
             '<div class="rf-field arkib-field"><label class="arkib-label" for="rf-pm-date">Date</label><input class="rf-input arkib-input" id="rf-pm-date" type="date" value="' + esc(im.date || '') + '"/></div>' +
             '<div class="rf-field arkib-field"><label class="arkib-label" for="rf-pm-time">Time</label><input class="rf-input arkib-input" id="rf-pm-time" type="time" value="' + esc(im.time || '') + '"/></div>' +
+            '</div>' +
+            '<div class="rf-pm-save-row">' +
+            '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">' +
+            '<button type="button" class="rf-btn rf-btn-ok rf-btn-sm" id="rf-pm-save">Save photo details</button>' +
+            '<span id="rf-pm-saved-badge" class="rf-saved-badge" style="display:none">' + RF_ICONS.check + '<span>Saved</span></span>' +
+            '</div>' +
+            '<span class="rf-pm-helper">Saves changes for this photo only.</span>' +
             '</div>';
 
           var autoTagBtn = document.getElementById('rf-pm-autotag-btn');
@@ -1772,11 +1809,17 @@
                   var tagsEl = document.getElementById('rf-pm-tags');
                   var capMsEl = document.getElementById('rf-pm-cap-ms');
                   var capEnEl = document.getElementById('rf-pm-cap-en');
+                  var descEl = document.getElementById('rf-pm-desc');
                   if (tagsEl && Array.isArray(item.tags)) tagsEl.value = item.tags.join(', ');
                   if (capMsEl && item.caption_ms) capMsEl.value = item.caption_ms;
                   if (capEnEl && item.caption_en) capEnEl.value = item.caption_en;
+                  if (descEl && isMissingDescription(descEl.value) && (item.caption_en || item.caption_ms)) {
+                    descEl.value = item.caption_en || item.caption_ms;
+                  }
                   if (tr.data.profile) cur = tr.data.profile;
-                  toast('AI tags generated & saved (' + (item.tags ? item.tags.length : 0) + ' tags)');
+                  var sb = document.getElementById('rf-pm-saved-badge');
+                  if (sb) sb.style.display = 'inline-flex';
+                  toast('AI tags & captions generated (' + (item.tags ? item.tags.length : 0) + ' tags)');
                   refreshAll(false);
                 } else {
                   var warnMsg = (tr.data && tr.data.warnings && tr.data.warnings[0]) || (tr.data && tr.data.reason) || 'Ollama vision auto-tagging unavailable — you can still enter tags manually.';
@@ -1791,67 +1834,6 @@
             };
           }
 
-          async function fetchAiPhotoDesc() {
-            var slot = document.getElementById('rf-pm-ai-slot');
-            var aiBtn = document.getElementById('rf-pm-ai-btn');
-            if (!slot) return;
-            if (aiBtn) aiBtn.disabled = true;
-            slot.innerHTML =
-              '<div class="rf-ai-desc-box">' +
-              '<div class="rf-ai-desc-head"><span style="display:inline-flex;align-items:center;gap:6px">' + RF_ICONS.sparkles + '<span>AI Description Suggestion</span></span><span class="rf-badge rf-badge-info">Analyzing…</span></div>' +
-              '<div class="rf-ai-desc-text" style="opacity:.8">Inspecting photo with local Vision AI…</div>' +
-              '</div>';
-            try {
-              var res = await api('/admin/api/suggest-image-description', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                  entity_type: 'profile',
-                  slug: cur.slug,
-                  filename: fn,
-                  context_label: cur.identity || cur.slug
-                })
-              });
-              // Guard against user clicking another photo while request was in flight
-              if (state.selectedPhoto !== fn) return;
-              slot = document.getElementById('rf-pm-ai-slot');
-              if (!slot) return;
-              var sug = res.ok && res.data && res.data.suggested_description ? String(res.data.suggested_description).trim() : '';
-              if (!sug) {
-                slot.innerHTML = '';
-                return;
-              }
-              var srcBadge = res.data.source === 'ollama_vision' ? 'Local Vision AI' : 'Metadata Fallback';
-              slot.innerHTML =
-                '<div class="rf-ai-desc-box">' +
-                '<div class="rf-ai-desc-head"><span style="display:inline-flex;align-items:center;gap:6px">' + RF_ICONS.sparkles + '<span>AI Suggested Description</span></span><span class="rf-badge rf-badge-ok">' + esc(srcBadge) + '</span></div>' +
-                '<div class="rf-ai-desc-text">' + esc(sug) + '</div>' +
-                '<div class="rf-ai-desc-actions">' +
-                '<button type="button" class="rf-btn rf-btn-primary rf-btn-sm" id="rf-pm-ai-apply">' + RF_ICONS.check + '<span>Apply Description</span></button>' +
-                '<button type="button" class="rf-btn rf-btn-sm" id="rf-pm-ai-retry">' + RF_ICONS.refresh + '<span>Regenerate</span></button>' +
-                '<button type="button" class="rf-btn rf-btn-sm" id="rf-pm-ai-dismiss">Dismiss</button>' +
-                '</div></div>';
-              document.getElementById('rf-pm-ai-apply').onclick = function () {
-                var descInput = document.getElementById('rf-pm-desc');
-                if (descInput) {
-                  descInput.value = sug;
-                  clearFieldError(descInput);
-                  descInput.focus();
-                }
-                slot.innerHTML = '';
-                toast('AI description applied — click "Save photo details" to persist');
-              };
-              document.getElementById('rf-pm-ai-retry').onclick = fetchAiPhotoDesc;
-              document.getElementById('rf-pm-ai-dismiss').onclick = function () { slot.innerHTML = ''; };
-            } catch (err) {
-              if (slot) slot.innerHTML = '';
-            } finally {
-              var b = document.getElementById('rf-pm-ai-btn');
-              if (b) b.disabled = false;
-            }
-          }
-
-          document.getElementById('rf-pm-ai-btn').onclick = fetchAiPhotoDesc;
           document.getElementById('rf-pm-zoom').onclick = function () {
             openViewer(apiUrl(im.url), {
               title: cur.identity || 'Person Photo',
@@ -1865,33 +1847,35 @@
             });
           };
           document.getElementById('rf-pm-save').onclick = async function () {
-            var r = await api('/admin/api/profiles/' + encodeURIComponent(cur.slug) + '/images/' + encodeURIComponent(fn), {
-              method: 'PATCH',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                description: document.getElementById('rf-pm-desc').value,
-                photograph_by: document.getElementById('rf-pm-by').value,
-                location: document.getElementById('rf-pm-loc').value,
-                date: document.getElementById('rf-pm-date').value,
-                time: document.getElementById('rf-pm-time').value,
-                tags: (document.getElementById('rf-pm-tags') ? document.getElementById('rf-pm-tags').value : ''),
-                caption_ms: (document.getElementById('rf-pm-cap-ms') ? document.getElementById('rf-pm-cap-ms').value : ''),
-                caption_en: (document.getElementById('rf-pm-cap-en') ? document.getElementById('rf-pm-cap-en').value : ''),
-                guest_visible: !!(document.getElementById('rf-pm-guest-vis') && document.getElementById('rf-pm-guest-vis').checked)
-              })
-            });
-            if (r.ok && r.data.profile) {
-              cur = r.data.profile;
-              renderGal(cur);
-              toast('Photo details saved');
-              refreshAll(false);
-            } else toast(r.data.reason || 'Save failed', false);
+            var savePhotoBtn = document.getElementById('rf-pm-save');
+            if (savePhotoBtn) savePhotoBtn.disabled = true;
+            try {
+              var r = await api('/admin/api/profiles/' + encodeURIComponent(cur.slug) + '/images/' + encodeURIComponent(fn), {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  description: document.getElementById('rf-pm-desc').value,
+                  photograph_by: document.getElementById('rf-pm-by').value,
+                  location: document.getElementById('rf-pm-loc').value,
+                  date: document.getElementById('rf-pm-date').value,
+                  time: document.getElementById('rf-pm-time').value,
+                  tags: (document.getElementById('rf-pm-tags') ? document.getElementById('rf-pm-tags').value : ''),
+                  caption_ms: (document.getElementById('rf-pm-cap-ms') ? document.getElementById('rf-pm-cap-ms').value : ''),
+                  caption_en: (document.getElementById('rf-pm-cap-en') ? document.getElementById('rf-pm-cap-en').value : ''),
+                  guest_visible: !!(document.getElementById('rf-pm-guest-vis') && document.getElementById('rf-pm-guest-vis').checked)
+                })
+              });
+              if (r.ok && r.data.profile) {
+                cur = r.data.profile;
+                var sb = document.getElementById('rf-pm-saved-badge');
+                if (sb) sb.style.display = 'inline-flex';
+                toast('Photo details saved');
+                refreshAll(false);
+              } else toast((r.data && r.data.reason) || 'Save failed', false);
+            } finally {
+              if (savePhotoBtn) savePhotoBtn.disabled = false;
+            }
           };
-
-          // Auto-suggest description when the clicked photo has no description (or "Unknown")
-          if (isMissingDescription(im.description)) {
-            fetchAiPhotoDesc();
-          }
         };
       });
       gal.querySelectorAll('.rf-tile-del').forEach(function (d) {

@@ -1808,6 +1808,84 @@ body.ac-canvas-open main .overflow-y-auto > div:first-child {
   margin: 10px 0 12px;
   border: 1px solid rgba(255, 255, 255, 0.12);
 }
+/* Edit Person modal 2-tab bar, inline Guest Visible checkbox, and photo save row */
+.rf-modal-tabs {
+  display: flex;
+  gap: 6px;
+  margin: 0 0 14px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.10);
+}
+.rf-modal-tab {
+  padding: 6px 12px;
+  border-radius: 8px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  background: transparent;
+  color: rgba(236, 236, 236, 0.72);
+  border: 1px solid transparent;
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+.rf-modal-tab:hover {
+  background: rgba(255, 255, 255, 0.06);
+  color: #ececec;
+}
+.rf-modal-tab.is-active {
+  background: rgba(16, 163, 127, 0.16);
+  color: #6ee7b7;
+  border-color: rgba(16, 163, 127, 0.38);
+}
+.rf-inline-check {
+  display: flex !important;
+  flex-direction: row !important;
+  align-items: center !important;
+  justify-content: flex-start !important;
+  gap: 9px;
+  padding: 6px 2px;
+  grid-column: 1 / -1;
+}
+.rf-inline-check input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  flex: 0 0 auto;
+  accent-color: #10a37f;
+  cursor: pointer;
+}
+.rf-inline-check label {
+  margin: 0 !important;
+  font-size: 0.80rem;
+  line-height: 1.35;
+  color: rgba(236, 236, 236, 0.88);
+  cursor: pointer;
+  text-align: left;
+}
+.rf-pm-save-row {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+.rf-pm-helper {
+  font-size: 0.74rem;
+  color: rgba(236, 236, 236, 0.58);
+}
+.rf-saved-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 600;
+  background: rgba(16, 163, 127, 0.16);
+  color: #6ee7b7;
+  border: 1px solid rgba(16, 163, 127, 0.35);
+}
 body.ac-canvas-resizing #root,
 body.ac-canvas-resizing #ac-drawer,
 body.ac-canvas-resizing .arkib-canvas {
