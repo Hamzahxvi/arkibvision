@@ -387,9 +387,12 @@ fn rewrite_admin_urls_for_guest(val: &mut Value) {
 async fn auth_middleware(State(state): State<AdminState>, req: Request, next: Next) -> Response {
     let path = req.uri().path();
     let method = req.method();
-    // Public read-only archival media & standalone Web UI served directly by arkib-server
+    // Public read-only archival media, standalone Web UI, & fail-closed public portrait route
     if method == Method::GET
-        && (path.starts_with("/media/") || path == "/ui" || path.starts_with("/ui/"))
+        && (path.starts_with("/media/")
+            || path == "/ui"
+            || path.starts_with("/ui/")
+            || path.starts_with("/public/profile-photo/"))
     {
         return next.run(req).await;
     }
@@ -468,6 +471,10 @@ pub fn admin_router(state: AdminState) -> Result<Router, String> {
         .route(
             "/admin/profile-images/{profile_slug}/{*filename}",
             get(admin_profile_image),
+        )
+        .route(
+            "/public/profile-photo/{profile_slug}",
+            get(public_profile_photo),
         )
         .route("/admin/api/approve/{request_id}", post(admin_approve))
         .route("/admin/api/reject/{request_id}", post(admin_reject))
@@ -941,6 +948,127 @@ async fn admin_profile_image(
         return StatusCode::NOT_FOUND.into_response();
     }
     serve_file_bytes(&path)
+}
+
+/// Pure fail-closed helper reading `profile_dir/{slug}/metadata.json` and returning EXIF-stripped
+/// JPEG bytes for ONLY the single designated primary photo when `guest_visibility == "public_archive"`.
+/// Returns `None` if the slug is invalid, missing, `restricted`, or has no valid portrait image.
+pub fn load_public_profile_photo_bytes_in_dir(
+    profile_dir: &std::path::Path,
+    slug: &str,
+) -> Option<Vec<u8>> {
+    let clean_slug = slug.trim();
+    if clean_slug.is_empty()
+        || clean_slug.contains('/')
+        || clean_slug.contains('\\')
+        || clean_slug.contains("..")
+    {
+        return None;
+    }
+    let pdir = profile_dir.join(clean_slug);
+    let meta_raw = std::fs::read_to_string(pdir.join("metadata.json")).ok()?;
+    let meta: Value = serde_json::from_str(&meta_raw).ok()?;
+    let vis = crate::metadata::normalize_guest_visibility(
+        meta.get("guest_visibility").and_then(Value::as_str),
+    );
+    if vis != "public_archive" {
+        return None;
+    }
+    let images_dir = pdir.join("images");
+    let mut valid_files: Vec<String> = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(&images_dir) {
+        let mut paths: Vec<std::path::PathBuf> = entries.flatten().map(|e| e.path()).collect();
+        paths.sort();
+        for p in paths {
+            if !p.is_file() {
+                continue;
+            }
+            let ext = p
+                .extension()
+                .and_then(|s| s.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            if !matches!(ext.as_str(), "jpg" | "jpeg" | "png" | "webp" | "bmp") {
+                continue;
+            }
+            let stem = p
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            if stem.contains("_primary") || stem.contains("crop") || stem.contains("face_crop") {
+                continue;
+            }
+            if let Ok(dims) = image::image_dimensions(&p)
+                && dims.0.max(dims.1) <= 160
+            {
+                continue;
+            }
+            if let Some(fname) = p.file_name().and_then(|s| s.to_str()) {
+                valid_files.push(fname.to_string());
+            }
+        }
+    }
+    let stored_primary = meta
+        .get("primary_photo")
+        .and_then(Value::as_str)
+        .and_then(safe_filename)
+        .map(String::from);
+    let chosen = stored_primary
+        .filter(|name| valid_files.iter().any(|f| f == name))
+        .or_else(|| valid_files.into_iter().next())?;
+    let path = images_dir.join(chosen);
+    if !path.is_file() {
+        return None;
+    }
+    // Re-encode via `image` crate to strip all EXIF metadata & cap thumbnail size cleanly
+    let img = image::open(&path).ok()?;
+    let (w, h) = (img.width(), img.height());
+    let resized = if w.max(h) > 600 {
+        img.resize(600, 600, image::imageops::FilterType::Lanczos3)
+    } else {
+        img
+    };
+    let rgb = resized.to_rgb8();
+    let mut out = std::io::Cursor::new(Vec::new());
+    let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 85);
+    enc.encode_image(&rgb).ok()?;
+    Some(out.into_inner())
+}
+
+/// Fail-closed helper that loads the single designated portrait for a `public_archive` profile,
+/// re-encoding to RGB8 JPEG (stripping EXIF metadata and capping dimensions at 600px).
+/// Returns `None` (mapped to `404 Not Found`) if the profile is missing, `restricted`, or has no image.
+pub fn load_public_profile_photo_jpeg(service: &ArkibService, slug: &str) -> Option<Vec<u8>> {
+    let clean_slug = slug.trim();
+    if service.admin_profile_identity(clean_slug).is_none() {
+        return None;
+    }
+    load_public_profile_photo_bytes_in_dir(&service.cfg.profile_dir, clean_slug)
+}
+
+async fn public_profile_photo(
+    State(state): State<AdminState>,
+    AxumPath(slug): AxumPath<String>,
+) -> Response {
+    let svc = state.service.clone();
+    let bytes_opt = tokio::task::spawn_blocking(move || load_public_profile_photo_jpeg(&svc, &slug))
+        .await
+        .ok()
+        .flatten();
+    let Some(bytes) = bytes_opt else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    (
+        StatusCode::OK,
+        [
+            (header::CONTENT_TYPE, "image/jpeg"),
+            (header::CACHE_CONTROL, "public, max-age=300"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        ],
+        bytes,
+    )
+        .into_response()
 }
 
 async fn serve_standalone_ui_index() -> Response {
@@ -1549,6 +1677,13 @@ async fn admin_update_profile(
             "guest_visibility".to_string(),
             Value::String(crate::metadata::normalize_guest_visibility(Some(&raw_vis)).to_string()),
         );
+    }
+    if let Some(raw_primary) = payload.get("primary_photo").map(value_to_trimmed_string) {
+        if raw_primary.is_empty() {
+            metadata.insert("primary_photo".to_string(), Value::String(String::new()));
+        } else if let Some(clean_name) = safe_filename(&raw_primary) {
+            metadata.insert("primary_photo".to_string(), Value::String(clean_name.to_string()));
+        }
     }
     if payload.contains_key("group_slug") || payload.contains_key("group") {
         let raw = payload
@@ -4002,5 +4137,63 @@ mod tests {
             payload[0]["loc"]["admin_url"],
             "/guest/location-images/hall/01.png"
         );
+    }
+
+    #[test]
+    fn public_profile_photo_is_strictly_fail_closed() {
+        let tmp = std::env::temp_dir().join(format!(
+            "arkib_pub_photo_test_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_millis()
+        ));
+        let pub_dir = tmp.join("public_person").join("images");
+        let priv_dir = tmp.join("restricted_person").join("images");
+        std::fs::create_dir_all(&pub_dir).unwrap();
+        std::fs::create_dir_all(&priv_dir).unwrap();
+
+        let sample_img = image::RgbImage::from_pixel(240, 240, image::Rgb([180, 120, 90]));
+        sample_img.save(pub_dir.join("portrait_01.png")).unwrap();
+        sample_img.save(priv_dir.join("secret_01.png")).unwrap();
+
+        std::fs::write(
+            tmp.join("public_person").join("metadata.json"),
+            serde_json::to_string(&json!({
+                "identity": "Public Person",
+                "guest_visibility": "public_archive",
+                "primary_photo": "portrait_01.png"
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        std::fs::write(
+            tmp.join("restricted_person").join("metadata.json"),
+            serde_json::to_string(&json!({
+                "identity": "Restricted Person",
+                "guest_visibility": "restricted",
+                "primary_photo": "secret_01.png"
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+
+        // 1. public_archive returns clean JPEG bytes (SOI marker 0xFF 0xD8)
+        let ok_bytes = load_public_profile_photo_bytes_in_dir(&tmp, "public_person");
+        assert!(ok_bytes.is_some(), "public_archive profile must serve JPEG bytes");
+        let bytes = ok_bytes.unwrap();
+        assert!(bytes.len() > 20 && bytes[0] == 0xFF && bytes[1] == 0xD8);
+
+        // 2. restricted profile returns None (-> 404 Not Found)
+        assert!(
+            load_public_profile_photo_bytes_in_dir(&tmp, "restricted_person").is_none(),
+            "restricted profile must fail closed to 404"
+        );
+
+        // 3. unknown slug & path traversal return None (-> 404 Not Found)
+        assert!(load_public_profile_photo_bytes_in_dir(&tmp, "nonexistent_slug").is_none());
+        assert!(load_public_profile_photo_bytes_in_dir(&tmp, "../public_person").is_none());
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

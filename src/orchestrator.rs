@@ -438,6 +438,121 @@ pub fn is_guest_restricted_attribute_query(prompt: &str) -> bool {
         || low.contains("terangkan dia")
 }
 
+/// Searches archived documents & locations mentioning `name` (case-insensitive).
+/// When `include_restricted == false` (Guest Mode), excludes any entry marked `restricted` / `private`
+/// and scans only public fields.
+pub fn search_related_archive_records(
+    cfg: &crate::config::AppConfig,
+    name: &str,
+    include_restricted: bool,
+) -> Vec<(String, String, String)> {
+    let needle = name.trim().to_ascii_lowercase();
+    if needle.len() < 2 {
+        return Vec::new();
+    }
+    let mut hits: Vec<(String, String, String)> = Vec::new();
+    let is_record_restricted = |rec: &Value| -> bool {
+        let vis = rec
+            .get("guest_visibility")
+            .or_else(|| rec.get("visibility"))
+            .or_else(|| rec.get("access_level"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_ascii_lowercase();
+        vis == "restricted" || vis == "private" || vis == "staff_only" || vis == "admin_only"
+    };
+    let collect_public_text = |rec: &Value| -> String {
+        let mut buf = String::new();
+        for key in [
+            "title",
+            "name",
+            "category",
+            "group",
+            "description",
+            "notes",
+            "summary",
+            "content",
+            "extracted_text",
+            "location",
+            "date",
+        ] {
+            if let Some(s) = rec.get(key).and_then(Value::as_str) {
+                buf.push_str(s);
+                buf.push(' ');
+            }
+        }
+        if let Some(tags) = rec.get("tags").and_then(Value::as_array) {
+            for t in tags {
+                if let Some(s) = t.as_str() {
+                    buf.push_str(s);
+                    buf.push(' ');
+                }
+            }
+        }
+        let (pub_kv, priv_kv) = extract_profile_custom_kv(rec);
+        for (k, v) in pub_kv {
+            buf.push_str(&k);
+            buf.push(' ');
+            buf.push_str(&v);
+            buf.push(' ');
+        }
+        if include_restricted {
+            for (k, v) in priv_kv {
+                buf.push_str(&k);
+                buf.push(' ');
+                buf.push_str(&v);
+                buf.push(' ');
+            }
+            if let Some(addr) = rec.get("address").and_then(Value::as_str) {
+                buf.push_str(addr);
+                buf.push(' ');
+            }
+        }
+        buf
+    };
+
+    for doc in crate::archives::list_documents(cfg) {
+        if !include_restricted && is_record_restricted(&doc) {
+            continue;
+        }
+        let hay = collect_public_text(&doc).to_ascii_lowercase();
+        if hay.contains(&needle) {
+            let title = clean_profile_val(doc.get("title").and_then(Value::as_str))
+                .or_else(|| clean_profile_val(doc.get("name").and_then(Value::as_str)))
+                .or_else(|| clean_profile_val(doc.get("slug").and_then(Value::as_str)))
+                .unwrap_or("Untitled Document")
+                .to_string();
+            let detail = clean_profile_val(doc.get("description").and_then(Value::as_str))
+                .or_else(|| clean_profile_val(doc.get("category").and_then(Value::as_str)))
+                .or_else(|| clean_profile_val(doc.get("notes").and_then(Value::as_str)))
+                .unwrap_or("")
+                .to_string();
+            hits.push(("document".to_string(), title, detail));
+        }
+    }
+    for loc in crate::archives::list_locations(cfg) {
+        if !include_restricted && is_record_restricted(&loc) {
+            continue;
+        }
+        let hay = collect_public_text(&loc).to_ascii_lowercase();
+        if hay.contains(&needle) {
+            let title = clean_profile_val(loc.get("name").and_then(Value::as_str))
+                .or_else(|| clean_profile_val(loc.get("title").and_then(Value::as_str)))
+                .or_else(|| clean_profile_val(loc.get("slug").and_then(Value::as_str)))
+                .unwrap_or("Untitled Location")
+                .to_string();
+            let detail = clean_profile_val(loc.get("description").and_then(Value::as_str))
+                .or_else(|| clean_profile_val(loc.get("group").and_then(Value::as_str)))
+                .or_else(|| clean_profile_val(loc.get("notes").and_then(Value::as_str)))
+                .unwrap_or("")
+                .to_string();
+            hits.push(("location".to_string(), title, detail));
+        }
+    }
+    hits
+}
+
 /// Handles public-safe follow-up actions for a previously disclosed `public_archive` profile
 /// (summarize public profile, prepare archival citation, search related public records, curator verification).
 pub fn handle_guest_public_archive_followup(
@@ -510,18 +625,29 @@ pub fn handle_guest_public_archive_followup(
         } else {
             format!("### Rekod Arkib Awam Berkaitan — {name}\n\n")
         };
-        if let Some(n) = notes_opt {
-            out.push_str(&format!("- **{}:** {n}\n", if is_en { "Profile Summary" } else { "Ringkasan Profil" }));
-        }
-        for (k, v) in &pub_kv {
-            out.push_str(&format!("- **{k}:** {v}\n"));
-        }
-        if notes_opt.is_none() && pub_kv.is_empty() {
-            out.push_str(if is_en {
-                "No additional public archive records are currently linked to this profile.\n"
+        let hits = search_related_archive_records(&service.cfg, name, false);
+        if hits.is_empty() {
+            let empty_msg = if is_en {
+                format!("No linked public archive documents were found for **{name}** yet.\n")
             } else {
-                "Tiada rekod arkib awam tambahan yang dipautkan kepada profil ini buat masa ini.\n"
-            });
+                format!("Tiada dokumen arkib awam berkaitan ditemui untuk **{name}** setakat ini.\n")
+            };
+            out.push_str(&empty_msg);
+        } else {
+            for (kind, title, detail) in hits.into_iter().take(12) {
+                let kind_lbl = match (kind.as_str(), is_en) {
+                    ("location", true) => "Location",
+                    ("location", false) => "Lokasi",
+                    (_, true) => "Document",
+                    (_, false) => "Dokumen",
+                };
+                if detail.is_empty() {
+                    out.push_str(&format!("- **[{kind_lbl}] {title}**\n"));
+                } else {
+                    let snippet: String = detail.chars().take(140).collect();
+                    out.push_str(&format!("- **[{kind_lbl}] {title}** — {snippet}\n"));
+                }
+            }
         }
         return Some(out.trim_end().to_string());
     }
@@ -573,6 +699,12 @@ pub fn format_staff_face_match_card(
     } else {
         format!("### Rekod Profil Kakitangan — {name}\n\n")
     };
+
+    if let Some(portrait_url) = clean_profile_val(profile.get("staff_photo_url").and_then(Value::as_str))
+        .or_else(|| clean_profile_val(profile.get("public_photo_url").and_then(Value::as_str)))
+    {
+        out.push_str(&format!("![{name}]({portrait_url})\n\n"));
+    }
 
     if let Some(conf) = confidence {
         let pct = conf * 100.0;
@@ -665,29 +797,32 @@ pub fn format_guest_public_archive_card(
     is_ai_photo_match: bool,
     is_en: bool,
 ) -> String {
+    let portrait_block = clean_profile_val(profile.get("public_photo_url").and_then(Value::as_str))
+        .map(|u| format!("![{name}]({u})\n\n"))
+        .unwrap_or_default();
     let mut out = if is_ai_photo_match {
         if is_en {
             format!(
-                "### Public Archive Match\n\n\
+                "### Public Archive Match\n\n{portrait_block}\
                  **Name:** {name}\n\
                  **Status:** Public Archive Match *(AI-assisted)*\n"
             )
         } else {
             format!(
-                "### Padanan Arkib Awam\n\n\
+                "### Padanan Arkib Awam\n\n{portrait_block}\
                  **Nama:** {name}\n\
                  **Status:** Padanan Arkib Awam *(berbantukan AI)*\n"
             )
         }
     } else if is_en {
         format!(
-            "### Public Archive Profile\n\n\
+            "### Public Archive Profile\n\n{portrait_block}\
              **Name:** {name}\n\
              **Status:** Public Archive\n"
         )
     } else {
         format!(
-            "### Profil Arkib Awam\n\n\
+            "### Profil Arkib Awam\n\n{portrait_block}\
              **Nama:** {name}\n\
              **Status:** Arkib Awam\n"
         )
@@ -2518,6 +2653,13 @@ pub fn prefers_english_for_image_prompt(prompt_only: &str) -> bool {
         || low.contains("identify")
         || low.contains("details of")
         || low.contains("search records")
+        || low.contains("search related")
+        || low.contains("public archive records")
+        || low.contains("related records")
+        || low.contains("linked records")
+        || low.contains("linked archival")
+        || low.contains("linked documents")
+        || low.contains("archive records")
         || low.contains("prepare archival")
         || low.contains("citation")
         || low.contains("curator")
@@ -8473,5 +8615,94 @@ mod tests {
         );
         let after_seq = GUEST_FACE_REF_SEQ.load(Ordering::Relaxed);
         assert_eq!(before_seq, after_seq, "Title generation must never increment AV-MMDD-NNNN sequence");
+    }
+
+    #[test]
+    fn test_public_portrait_fail_closed_and_related_records_english_lookup() {
+        // 1. Portrait Markdown included only when public_photo_url / staff_photo_url is present, never on denial cards
+        let profile_with_photo = json!({
+            "identity": "Lando Zawawi",
+            "notes": "Malaysian road safety activist.",
+            "guest_visibility": "public_archive",
+            "public_photo_url": "http://localhost:8005/public/profile-photo/lando_zawawi?v=123",
+            "staff_photo_url": "http://localhost:8005/admin/profile-images/lando_zawawi/lando_1.jpg?v=123",
+            "other_details": {
+                "umur": { "value": "67", "visibility": "public" }
+            }
+        });
+        let pub_card = format_guest_public_archive_card("Lando Zawawi", &profile_with_photo, false, true);
+        assert!(
+            pub_card.contains("![Lando Zawawi](http://localhost:8005/public/profile-photo/lando_zawawi?v=123)"),
+            "Public Archive Profile must include public portrait link: {pub_card}"
+        );
+        assert!(
+            !pub_card.contains("/admin/profile-images/"),
+            "Guest Public Archive card must never expose /admin/profile-images/ URL: {pub_card}"
+        );
+
+        let profile_no_photo = json!({
+            "identity": "No Photo Person",
+            "notes": "Public archive entry without portrait.",
+            "guest_visibility": "public_archive",
+            "public_photo_url": "",
+            "staff_photo_url": ""
+        });
+        let pub_no_photo = format_guest_public_archive_card("No Photo Person", &profile_no_photo, false, true);
+        assert!(!pub_no_photo.contains("!["), "Must omit portrait when no valid photo exists: {pub_no_photo}");
+
+        let denial_en = format_guest_face_card(GuestFaceStatus::NotPermitted, "AV-1223-0009", true);
+        assert!(!denial_en.contains("![") && !denial_en.contains("/public/profile-photo/"));
+
+        // 2. Bug A: "Search related public archive records for Lando Zawawi." stays in English
+        let q_related = "Search related public archive records for Lando Zawawi.";
+        assert!(
+            prefers_english_for_image_prompt(q_related),
+            "Option 1 related-records English query must detect English"
+        );
+
+        // 3. Bug B: search_related_archive_records filters out restricted records & returns real public matches
+        let tmp_root = std::env::temp_dir().join(format!("arkib_rel_rec_{}", unix_now_ms()));
+        let mut cfg = crate::config::AppConfig::load();
+        cfg.documents_dir = tmp_root.join("documents");
+        cfg.locations_dir = tmp_root.join("locations");
+        let pub_doc_dir = cfg.documents_dir.join("road_safety_2024");
+        let priv_doc_dir = cfg.documents_dir.join("confidential_brief");
+        std::fs::create_dir_all(&pub_doc_dir).unwrap();
+        std::fs::create_dir_all(&priv_doc_dir).unwrap();
+        std::fs::create_dir_all(&cfg.locations_dir).unwrap();
+        std::fs::write(
+            pub_doc_dir.join("metadata.json"),
+            serde_json::to_string(&json!({
+                "slug": "road_safety_2024",
+                "title": "Road Safety Campaign 2024",
+                "description": "Public report mentioning Lando Zawawi and Brotherhood Malaysia.",
+                "guest_visibility": "public_archive"
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        std::fs::write(
+            priv_doc_dir.join("metadata.json"),
+            serde_json::to_string(&json!({
+                "slug": "confidential_brief",
+                "title": "Internal Memo on Lando Zawawi",
+                "description": "Restricted staff-only notes.",
+                "guest_visibility": "restricted"
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+
+        let guest_hits = search_related_archive_records(&cfg, "Lando Zawawi", false);
+        assert_eq!(guest_hits.len(), 1, "Guest search must include public doc and exclude restricted doc: {guest_hits:?}");
+        assert_eq!(guest_hits[0].1, "Road Safety Campaign 2024");
+
+        let staff_hits = search_related_archive_records(&cfg, "Lando Zawawi", true);
+        assert_eq!(staff_hits.len(), 2, "Staff search sees both public and restricted docs: {staff_hits:?}");
+
+        let empty_hits = search_related_archive_records(&cfg, "Unlinked Person XYZ", false);
+        assert!(empty_hits.is_empty());
+
+        let _ = std::fs::remove_dir_all(&tmp_root);
     }
 }

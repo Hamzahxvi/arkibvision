@@ -1775,7 +1775,24 @@ body.ac-canvas-open main .overflow-y-auto > div:first-child {
   padding-bottom: 92px !important;
 }
 .sh-q-root.sh-q-inline {
-  margin-bottom: 18px !important;
+  margin-bottom: 34px !important;
+  padding-right: 20px !important;
+}
+/* Compact portrait thumbnail in ArkibVision profile cards */
+.agent-turn img[src*="/public/profile-photo/"],
+.agent-turn img[src*="/admin/profile-images/"],
+.arkib-reply-box img[src*="/public/profile-photo/"],
+.arkib-reply-box img[src*="/admin/profile-images/"] {
+  width: 140px !important;
+  max-width: 140px !important;
+  height: auto !important;
+  max-height: 180px !important;
+  object-fit: cover;
+  object-position: top center;
+  border-radius: 12px;
+  display: block;
+  margin: 10px 0 12px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
 }
 body.ac-canvas-resizing #root,
 body.ac-canvas-resizing #ac-drawer,

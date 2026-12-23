@@ -3615,6 +3615,48 @@ impl ArkibService {
                 .to_string()
         };
 
+        let guest_vis = crate::metadata::normalize_guest_visibility(
+            metadata.get("guest_visibility").and_then(Value::as_str),
+        );
+        let stored_primary = get_str("primary_photo");
+        let chosen_photo: Option<String> = if !stored_primary.is_empty()
+            && images
+                .iter()
+                .any(|im| im.get("filename").and_then(Value::as_str) == Some(stored_primary.as_str()))
+        {
+            Some(stored_primary.clone())
+        } else {
+            images
+                .first()
+                .and_then(|im| im.get("filename").and_then(Value::as_str))
+                .map(String::from)
+        };
+        let port = self.cfg.port;
+        let (public_photo_url, staff_photo_url) = if let Some(ref fname) = chosen_photo {
+            let ppath = images_dir.join(fname);
+            let ver = fs::metadata(&ppath)
+                .ok()
+                .and_then(|m| {
+                    let secs = m
+                        .modified()
+                        .ok()
+                        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                        .map(|d| d.as_secs())
+                        .unwrap_or(0);
+                    Some(format!("{}_{}", m.len(), secs))
+                })
+                .unwrap_or_else(|| "1".to_string());
+            let pub_url = if guest_vis == "public_archive" {
+                format!("http://localhost:{port}/public/profile-photo/{slug}?v={ver}")
+            } else {
+                String::new()
+            };
+            let stf_url = format!("http://localhost:{port}/admin/profile-images/{slug}/{fname}?v={ver}");
+            (pub_url, stf_url)
+        } else {
+            (String::new(), String::new())
+        };
+
         json!({
             "slug": slug,
             "identity": identity,
@@ -3627,9 +3669,10 @@ impl ArkibService {
             "time": get_str("time"),
             "address": get_str("address"),
             "notes": raw_notes,
-            "guest_visibility": crate::metadata::normalize_guest_visibility(
-                metadata.get("guest_visibility").and_then(Value::as_str),
-            ),
+            "guest_visibility": guest_vis,
+            "primary_photo": chosen_photo.unwrap_or_default(),
+            "public_photo_url": public_photo_url,
+            "staff_photo_url": staff_photo_url,
             "other_details": Value::Object(normalize_other_details(metadata.get("other_details"))),
             "vector_count": vector_count,
             "images": images,

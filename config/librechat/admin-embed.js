@@ -1659,6 +1659,14 @@
       '<option value="restricted"' + ((!profile || profile.guest_visibility !== 'public_archive') ? ' selected' : '') + '>Restricted — Staff Only (Terhad — Kakitangan Sahaja)</option>' +
       '<option value="public_archive"' + ((profile && profile.guest_visibility === 'public_archive') ? ' selected' : '') + '>Public Archive — Guest Allowed (Arkib Awam — Carian Tetamu Dibenarkan)</option>' +
       '</select></div>' +
+      (profile && Array.isArray(profile.images) && profile.images.length ? (
+        '<div class="rf-field arkib-field full"><label class="arkib-label" for="rf-p-primary">Primary / Public Portrait</label><select class="rf-select arkib-input" id="rf-p-primary">' +
+        '<option value=""' + (!profile.primary_photo ? ' selected' : '') + '>Auto (First Stored Photo)</option>' +
+        profile.images.map(function (im) {
+          return '<option value="' + esc(im.filename) + '"' + (profile.primary_photo === im.filename ? ' selected' : '') + '>' + esc(im.filename) + '</option>';
+        }).join('') +
+        '</select></div>'
+      ) : '') +
       (!profile ? '<div class="rf-field arkib-field full"><label class="arkib-label" for="rf-p-img">Face Photo (required)</label><input class="rf-input arkib-input" id="rf-p-img" type="file" accept=".jpg,.jpeg,.png,.webp,.bmp" required/></div>' : '') +
       (profile ? '<div class="rf-field full"><label>Stored Photos (click to view/edit details; hover for × delete)</label><div class="rf-gallery" id="rf-p-gal"></div>' +
         '<div id="rf-photo-meta" class="rf-box" style="display:none;margin-top:8px"></div>' +
@@ -1915,6 +1923,7 @@
               identity: document.getElementById('rf-p-name').value,
               group_slug: document.getElementById('rf-p-group').value,
               guest_visibility: document.getElementById('rf-p-vis').value,
+              primary_photo: document.getElementById('rf-p-primary') ? document.getElementById('rf-p-primary').value : undefined,
               address: document.getElementById('rf-p-addr').value,
               notes: document.getElementById('rf-p-notes').value,
               other_details: other
