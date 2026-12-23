@@ -206,13 +206,13 @@ pub fn next_guest_face_reference() -> String {
 }
 
 /// Threshold required before disclosing a `public_archive` profile to a consented Guest
-/// (`ARKIB_FACE_PUBLIC_GUEST_THRESHOLD`, default `0.92`, stricter than `0.88`).
+/// (`ARKIB_FACE_PUBLIC_GUEST_THRESHOLD`, default `0.88` matching `default_identify_threshold()`).
 pub fn guest_public_archive_threshold() -> f64 {
     std::env::var("ARKIB_FACE_PUBLIC_GUEST_THRESHOLD")
         .ok()
         .and_then(|s| s.trim().parse::<f64>().ok())
         .filter(|v| v.is_finite() && *v >= 0.50 && *v <= 1.0)
-        .unwrap_or(0.92)
+        .unwrap_or(0.88)
 }
 
 fn clean_profile_val(raw: Option<&str>) -> Option<&str> {
@@ -1393,9 +1393,9 @@ pub fn format_guest_public_archive_card(
 /// Bilingual consent notice returned in Guest Mode before any biometric/VLM processing.
 pub fn guest_consent_notice(is_en: bool) -> String {
     if is_en {
-        "This guest session may check whether a face matches a registered profile. It will not display identity details. Confirm consent before proceeding.".to_string()
+        "This guest session may check whether a face matches a registered profile. Only public archive profiles are shown; restricted profiles remain hidden. Confirm consent before proceeding.".to_string()
     } else {
-        "Sesi tetamu ini boleh menyemak sama ada wajah sepadan dengan profil berdaftar. Butiran identiti tidak akan dipaparkan. Sahkan persetujuan sebelum meneruskan.".to_string()
+        "Sesi tetamu ini boleh menyemak sama ada wajah sepadan dengan profil berdaftar. Hanya profil arkib awam dipaparkan; profil terhad kekal disembunyikan. Sahkan persetujuan sebelum meneruskan.".to_string()
     }
 }
 
@@ -9115,8 +9115,8 @@ mod tests {
         // 2. Bilingual consent notices
         let en_consent = guest_consent_notice(true);
         let bm_consent = guest_consent_notice(false);
-        assert!(en_consent.contains("will not display identity details") && en_consent.contains("Confirm consent"));
-        assert!(bm_consent.contains("Butiran identiti tidak akan dipaparkan") && bm_consent.contains("Sahkan persetujuan"));
+        assert!(en_consent.contains("Only public archive profiles are shown") && en_consent.contains("Confirm consent"));
+        assert!(bm_consent.contains("Hanya profil arkib awam dipaparkan") && bm_consent.contains("Sahkan persetujuan"));
 
         // 3. patch32_v1.onnx calibration guard: >= 0.88 without calibrated upper threshold -> POSSIBLE MATCH
         let (st_default, band_default) = classify_guest_match_status(0.965, 0.88, None);
@@ -9710,5 +9710,54 @@ mod tests {
         assert!(guest_pub.iter().all(|(n, _)| n != "Lando Norris"));
 
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_guest_consent_public_archive_match_vs_restricted_and_staff_bypass() {
+        // 1. Default public-archive Guest threshold aligns with 0.88 so an 89.9% public_archive match discloses safely
+        let pub_thresh = guest_public_archive_threshold();
+        assert!(0.899 >= pub_thresh, "89.9% match must clear default public_archive threshold ({pub_thresh})");
+
+        let lando_pub = json!({
+            "identity": "Lando Zawawi",
+            "group": "Public Figure",
+            "address": "Lot 12260 Jalan Rahsia",
+            "notes": "Malaysian road safety activist.",
+            "guest_visibility": "public_archive",
+            "public_photo_url": "http://localhost:8005/public/profile-photo/Lando_Zawawi?v=1",
+            "staff_photo_url": "http://localhost:8005/staff/profile-photo/Lando_Zawawi/01.jpg?exp=9999999999&sig=abc",
+            "vector_count": 6,
+            "images": [{}, {}],
+            "other_details": {
+                "umur": { "value": "67", "visibility": "public" },
+                "secret_id": { "value": "800101-14-9999", "visibility": "private" }
+            }
+        });
+
+        // Guest consented match on public_archive returns Public Archive Match card with NO private fields or % score
+        let guest_pub_card = format_guest_public_archive_card("Lando Zawawi", &lando_pub, true, true);
+        assert!(guest_pub_card.contains("### Public Archive Match"));
+        assert!(guest_pub_card.contains("![Lando Zawawi](http://localhost:8005/public/profile-photo/Lando_Zawawi?v=1)"));
+        assert!(guest_pub_card.contains("**Name:** Lando Zawawi"));
+        assert!(guest_pub_card.contains("67"));
+        assert!(!guest_pub_card.contains("800101-14-9999"), "Private data leaked: {guest_pub_card}");
+        assert!(!guest_pub_card.contains("Jalan Rahsia"), "Address leaked: {guest_pub_card}");
+        assert!(!guest_pub_card.contains("Public Figure"), "Group folder leaked: {guest_pub_card}");
+        assert!(!guest_pub_card.contains('%'), "Raw % confidence leaked to Guest: {guest_pub_card}");
+
+        // 2. Guest consented match on restricted profile stays strictly fail-closed: Possible match + AV- code, zero identity leak
+        let (st_rest, _) = classify_guest_match_status(0.899, 0.88, None);
+        assert_eq!(st_rest, GuestFaceStatus::PossibleMatch);
+        let ref_code = next_guest_face_reference();
+        let guest_rest_card = format_guest_face_card(st_rest, &ref_code, true);
+        assert!(guest_rest_card.contains("**Status:** Possible match"));
+        assert!(guest_rest_card.contains(&ref_code));
+        assert!(!guest_rest_card.contains("Lando") && !guest_rest_card.contains('%'));
+
+        // 3. Staff session bypasses Guest consent and returns full MATCHED identity + confidence %
+        let staff_card = format_staff_face_match_card("Lando Zawawi", Some(0.899), Some(&[71, 78, 222, 324]), &lando_pub, true);
+        assert!(staff_card.contains("### Registered Face Match — Lando Zawawi"));
+        assert!(staff_card.contains("89.9%"));
+        assert!(staff_card.contains("800101-14-9999"));
     }
 }

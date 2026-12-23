@@ -12963,7 +12963,37 @@
           cRes.style.display = 'block';
           cRes.style.borderColor = 'rgba(16, 163, 127, 0.35)';
           cRes.style.color = '';
-          cRes.textContent = replyTxt.replace(/\*\*/g, '').replace(/`/g, '').replace(/^###\s*/gm, '');
+          cRes.style.whiteSpace = 'normal';
+          var escMd = function (s) {
+            return String(s || '')
+              .replace(/&/g, '&amp;')
+              .replace(/</g, '&lt;')
+              .replace(/>/g, '&gt;')
+              .replace(/"/g, '&quot;')
+              .replace(/'/g, '&#39;');
+          };
+          // Omit trailing Next Steps list inside the compact inline consent result box
+          var trimmedReply = replyTxt.replace(/\n+(?:###\s*)?(?:Next Steps|Langkah Seterusnya)[\s\S]*$/i, '').trim();
+          var htmlLines = trimmedReply.split(/\r?\n/).map(function (rawLine) {
+            var line = rawLine.trim();
+            if (!line) return '<div style="height:6px"></div>';
+            var imgMatch = line.match(/^!\[([^\]]*)\]\((https?:\/\/[^\s)]+\/(?:public|staff)\/profile-photo\/[^\s)]+)\)$/);
+            if (imgMatch) {
+              return '<img src="' + escMd(imgMatch[2]) + '" alt="' + escMd(imgMatch[1]) + '" style="width:120px;max-width:120px;max-height:150px;object-fit:cover;object-position:top center;border-radius:10px;display:block;margin:6px 0 8px;border:1px solid rgba(255,255,255,0.12);" />';
+            }
+            var isHeading = /^###\s+/.test(line);
+            if (isHeading) line = line.replace(/^###\s+/, '');
+            var isBullet = /^-\s+/.test(line);
+            if (isBullet) line = line.replace(/^-\s+/, '');
+            var safe = escMd(line)
+              .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+              .replace(/`([^`]+)`/g, '<code style="font-size:0.85em;padding:1px 5px;border-radius:4px;background:rgba(255,255,255,0.08);">$1</code>')
+              .replace(/\*([^*]+)\*/g, '<em style="opacity:0.78;">$1</em>');
+            if (isHeading) return '<div style="font-weight:600;font-size:14px;margin:2px 0 6px;">' + safe + '</div>';
+            if (isBullet) return '<div style="padding-left:12px;">• ' + safe + '</div>';
+            return '<div>' + safe + '</div>';
+          });
+          cRes.innerHTML = htmlLines.join('');
         }
         btn.textContent = isEnConsent ? 'Consent Recorded' : 'Persetujuan Direkodkan';
       } catch (err) {
