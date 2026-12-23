@@ -9607,13 +9607,12 @@
 
   function prefersEnglishCancelPrompt(prompt) {
     var t = String(prompt || '').trim();
-    if (!t) return false;
+    if (!t) return true;
     var low = t.toLowerCase();
-    if (/\b(siapa|terangkan|jelaskan|huraikan|imej|gambar|foto|apakah|apa ini|ringkaskan|analisis|bahasa melayu|tulisan|kenal pasti|maklumat|cari rekod|pulihkan|tajamkan|baca|wajah|orang ini|lelaki ini|wanita ini|ini)\b/.test(low)) {
+    if (/\b(siapa|terangkan|jelaskan|huraikan|imej|gambar|foto|apakah|apa ini|ringkaskan|analisis|bahasa melayu|tulisan|kenal pasti|maklumat|cari rekod|pulihkan|tajamkan|baca|wajah|orang ini|lelaki ini|wanita ini|individu ini|semak|ini)\b/.test(low)) {
       return false;
     }
-    return /\b(who is|who's|identify|describe|what is|what does|explain|analyze|analyse|tell me|details|search|summarize|translate|restore|enhance|upscale|this person|this photo|this image|this picture|him|her|check|read|show me)\b/.test(low)
-      || /^[a-z0-9\s.,?!'"-]+$/i.test(t);
+    return true;
   }
 
   var CANCEL_ICO_SVG = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/></svg>';
@@ -12956,6 +12955,12 @@
         cRes.style.color = '';
       }
 
+      var completedOk = false;
+      var abortCtrl = (typeof AbortController === 'function') ? new AbortController() : null;
+      var timeoutId = setTimeout(function () {
+        if (abortCtrl) abortCtrl.abort();
+      }, 20000);
+
       try {
         var imgs = Array.prototype.slice.call(document.querySelectorAll('main img[src]')).filter(function (im) {
           var s = im.getAttribute('src') || '';
@@ -12973,7 +12978,7 @@
         if (src.indexOf('data:image/') === 0) {
           dataUri = src;
         } else {
-          var fResp = await fetch(src, { credentials: 'include' });
+          var fResp = await fetch(src, { credentials: 'include', signal: abortCtrl ? abortCtrl.signal : undefined });
           if (!fResp.ok) {
             throw new Error('Could not read uploaded image (HTTP ' + fResp.status + ')');
           }
@@ -12998,6 +13003,7 @@
         var r = await fetch(apiOrigin + '/v1/chat/completions', {
           method: 'POST',
           credentials: 'include',
+          signal: abortCtrl ? abortCtrl.signal : undefined,
           headers: {
             'Content-Type': 'application/json',
             'X-Arkib-Guest-Consent': 'true',
@@ -13012,14 +13018,21 @@
         if (!r.ok) {
           throw new Error('ArkibVision server returned HTTP ' + r.status);
         }
-        var j = await r.json();
+        var rawBody = await r.text();
+        var j = null;
+        try {
+          j = rawBody ? JSON.parse(rawBody) : null;
+        } catch (_parseErr) {
+          throw new Error(isEnConsent ? 'Unexpected non-JSON response from server.' : 'Respons tidak sah daripada pelayan.');
+        }
         var replyTxt = (j && j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content) || '';
         if (!replyTxt.trim()) {
           throw new Error(isEnConsent ? 'Empty verification response from server.' : 'Jawapan semakan kosong daripada pelayan.');
         }
+        var isZeroFace = /No human face detected|Tiada wajah manusia dikesan|No face detected|Tiada wajah dikesan/i.test(replyTxt);
         if (cRes) {
           cRes.style.display = 'block';
-          cRes.style.borderColor = 'rgba(16, 163, 127, 0.35)';
+          cRes.style.borderColor = isZeroFace ? 'rgba(245, 158, 11, 0.45)' : 'rgba(16, 163, 127, 0.35)';
           cRes.style.color = '';
           cRes.style.whiteSpace = 'normal';
           var escMd = function (s) {
@@ -13053,10 +13066,25 @@
           });
           cRes.innerHTML = htmlLines.join('');
         }
-        btn.textContent = isEnConsent ? 'Consent Recorded' : 'Persetujuan Direkodkan';
+        completedOk = true;
+        if (isZeroFace) {
+          btn.disabled = false;
+          btn.textContent = origLabel;
+        } else {
+          btn.textContent = isEnConsent ? 'Consent Recorded' : 'Persetujuan Direkodkan';
+        }
       } catch (err) {
-        var errMsg = (err && err.message) ? err.message : String(err || 'Unknown error');
+        var isTimeout = !!(err && err.name === 'AbortError');
+        var errMsg = isTimeout
+          ? (isEnConsent ? 'Request timed out. Please try again.' : 'Permintaan melebihi had masa. Sila cuba semula.')
+          : ((err && err.message) ? err.message : String(err || 'Unknown error'));
         showConsentError((isEnConsent ? 'Face check failed: ' : 'Semakan wajah gagal: ') + errMsg);
+      } finally {
+        clearTimeout(timeoutId);
+        if (!completedOk) {
+          btn.disabled = false;
+          btn.textContent = origLabel;
+        }
       }
     }, true);
   }

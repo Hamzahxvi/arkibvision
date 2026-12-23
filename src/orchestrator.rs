@@ -1644,6 +1644,33 @@ pub fn assess_face_crop_quality(img_path: &str, box_xywh: [i32; 4]) -> Result<()
     Ok(())
 }
 
+/// Formats an immediate bilingual zero-face response card for Guest consented face checks
+/// (never falls through to slow Ollama VLM on non-face images).
+pub fn format_guest_zero_face_card(is_en: bool) -> String {
+    if is_en {
+        "**Status:** No face detected\n\
+         **Detail:** No human face detected in this image.\n\
+         **Next step:** Upload a clear photo containing a visible human face to run a face check."
+            .to_string()
+    } else {
+        "**Status:** Tiada wajah dikesan\n\
+         **Butiran:** Tiada wajah manusia dikesan dalam gambar ini.\n\
+         **Langkah seterusnya:** Muat naik gambar yang jelas dengan wajah manusia yang kelihatan untuk semakan wajah."
+            .to_string()
+    }
+}
+
+/// Evaluates the zero-face short-circuit for a consented Guest face-match turn.
+/// Always returns `Some(card)` immediately when `faces_detected == 0` so non-face images
+/// never hang or fall through to Ollama.
+pub fn evaluate_guest_zero_face_response(faces_detected: u64, is_en: bool) -> Option<String> {
+    if faces_detected == 0 {
+        Some(format_guest_zero_face_card(is_en))
+    } else {
+        None
+    }
+}
+
 /// Centralized neat Guest Mode response card (strictly ONE next step, DBP ms-MY / EN,
 /// zero verbose compliance boilerplate, zero names, zero raw percentages).
 /// Escalation states (`NOT PERMITTED`, `POSSIBLE MATCH`, `NOT AVAILABLE`, `MATCHED`) include a muted
@@ -1733,7 +1760,7 @@ pub async fn evaluate_guest_face_turn(
     if ctx.role != AccessRole::Guest {
         return None;
     }
-    let is_en = prefers_english_for_image_prompt(prompt_only);
+    let is_en = prefers_english_for_guest_prompt(prompt_only);
     let base_dir = service.cfg.project_root.join("data");
     let sticky = ctx.prior_guest_face_turn || is_guest_session_face_sticky(&ctx.session_id_hash);
 
@@ -2128,37 +2155,28 @@ pub async fn evaluate_guest_face_turn(
     }
 
     let face_cnt = face_res.get("faces_detected").and_then(Value::as_u64).unwrap_or(0);
-    if face_cnt == 0 {
-        if !force_face_flow {
-            // Non-face photo (e.g. cat/document) -> allow normal pipeline
-            trace_update_last(
-                if is_en { "Face check complete" } else { "Semakan wajah selesai" },
-                if is_en { format!("No human face detected {q_dur}") } else { format!("Tiada wajah manusia dikesan {q_dur}") },
-                "done",
-            );
-            return None;
-        }
+    if let Some(zero_face_card) = evaluate_guest_zero_face_response(face_cnt, is_en) {
         let reference = next_guest_face_reference();
         trace_update_last(
             if is_en { "Face check complete · status only" } else { "Semakan wajah selesai · status sahaja" },
-            if is_en { format!("No clear face detected {q_dur}") } else { format!("Tiada wajah jelas dikesan {q_dur}") },
+            if is_en { format!("No human face detected {q_dur}") } else { format!("Tiada wajah manusia dikesan {q_dur}") },
             "done",
         );
         append_guest_face_audit(
             &base_dir,
             &GuestFaceAuditRecord {
-                reference: reference.clone(),
+                reference,
                 guest_session_id: ctx.session_id_hash.clone(),
                 role: "guest".to_string(),
-                status: GuestFaceStatus::LowQuality.as_en_label().to_string(),
+                status: "NO FACE DETECTED".to_string(),
                 confidence_band: ConfidenceBand::None.as_str().to_string(),
                 timestamp: chrono::Utc::now().to_rfc3339(),
-                policy_decision: "low_quality_rejected".to_string(),
+                policy_decision: "no_face_detected".to_string(),
                 consent_granted: true,
                 consent_version: ctx.consent_version.clone(),
             },
         );
-        return Some(format_guest_face_card(GuestFaceStatus::LowQuality, &reference, is_en));
+        return Some(zero_face_card);
     }
 
     // Face detected -> mark session sticky & ALWAYS short-circuit before VLM (closes description oracle!)
@@ -3400,15 +3418,18 @@ pub fn is_general_image_prompt(prompt_only: &str) -> bool {
         || low.contains("ringkaskan imej")
 }
 
-/// Returns true when an image prompt is explicitly written in English (otherwise defaults to DBP Bahasa Melayu Malaysia).
-pub fn prefers_english_for_image_prompt(prompt_only: &str) -> bool {
+/// Returns true when the prompt explicitly contains Bahasa Melayu (BM) keywords/phrases.
+/// Uses word-boundary checks for short tokens like `ini` so English words (`ministry`, `finish`, etc.)
+/// never false-positive as BM.
+pub fn has_malay_prompt_keywords(prompt_only: &str) -> bool {
     let t = prompt_only.trim();
     if t.is_empty() {
         return false;
     }
     let low = t.to_ascii_lowercase();
-    let has_malay = low.contains("terangkan")
+    let multi_word_or_distinct = low.contains("terangkan")
         || low.contains("jelaskan")
+        || low.contains("huraikan")
         || low.contains("imej")
         || low.contains("gambar")
         || low.contains("apakah")
@@ -3421,52 +3442,39 @@ pub fn prefers_english_for_image_prompt(prompt_only: &str) -> bool {
         || low.contains("kenal pasti")
         || low.contains("maklumat")
         || low.contains("cari rekod")
-        || low.contains("ini");
-    if has_malay {
+        || low.contains("pulihkan")
+        || low.contains("tajamkan")
+        || low.contains("tunjuk")
+        || low.contains("lihat semua")
+        || low.contains("wajah")
+        || low.contains("orang ini")
+        || low.contains("lelaki ini")
+        || low.contains("wanita ini")
+        || low.contains("individu ini")
+        || low.contains("semak foto")
+        || low.contains("semak gambar")
+        || low.contains("padankan");
+    if multi_word_or_distinct {
+        return true;
+    }
+    low.split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|w| matches!(w, "ini" | "foto" | "baca" | "semak" | "pakai" | "semua" | "dia" | "lelaki" | "wanita" | "individu" | "cam"))
+}
+
+/// Returns true for Guest Mode prompts unless Bahasa Melayu keywords are explicitly detected.
+/// Image-only uploads (empty prompt) and English prompts default to English.
+pub fn prefers_english_for_guest_prompt(prompt_only: &str) -> bool {
+    !has_malay_prompt_keywords(prompt_only)
+}
+
+/// Returns true when an image prompt is written in English (non-empty prompts without BM keywords
+/// default to English; empty prompts retain DBP BM for archival holistic breakdown).
+pub fn prefers_english_for_image_prompt(prompt_only: &str) -> bool {
+    let t = prompt_only.trim();
+    if t.is_empty() {
         return false;
     }
-    low.contains("who is")
-        || low.contains("who's")
-        || low.contains("describe")
-        || low.contains("what is")
-        || low.contains("what does")
-        || low.contains("explain")
-        || low.contains("analyze")
-        || low.contains("analyse")
-        || low.contains("tell me")
-        || low.contains("identify")
-        || low.contains("details of")
-        || low.contains("search records")
-        || low.contains("search related")
-        || low.contains("public archive records")
-        || low.contains("related records")
-        || low.contains("linked records")
-        || low.contains("linked archival")
-        || low.contains("linked documents")
-        || low.contains("archive records")
-        || low.contains("prepare archival")
-        || low.contains("citation")
-        || low.contains("curator")
-        || low.contains("this image")
-        || low.contains("this photo")
-        || low.contains("this picture")
-        || low.contains("show me")
-        || low.contains("show all photos")
-        || low.contains("view all public photos")
-        || low.contains("view all stored photos")
-        || low.contains("view all photos")
-        || low.contains("all public photos")
-        || low.contains("all stored photos")
-        || low.contains("all photos")
-        || low.contains("his photo")
-        || low.contains("her photo")
-        || low.contains("photo that")
-        || low.contains("wear ")
-        || low.contains("wearing")
-        || low.contains("summarize")
-        || low.contains("summary")
-        || low.contains("profile")
-        || low.contains("english")
+    !has_malay_prompt_keywords(t)
 }
 
 /// Builds the structured multimodal system & user prompts for `qwen3-vl` holistic image breakdown.
@@ -6716,9 +6724,9 @@ pub async fn execute_plan(
                             format!("### Keputusan Pengecaman Wajah ({cnt} wajah dikesan)\n\nTiada padanan wajah berdaftar dalam direktori arkib melepasi ambang keyakinan.\n\n*Anda boleh mendaftarkan individu ini dalam Direktori Wajah ArkibVision (Portal Admin) untuk padanan automatik pada masa hadapan.*")
                         }
                     } else if is_en {
-                        "### Face Recognition Result\n\nNo clear face was detected in the image.".to_string()
+                        "### Face Recognition Result\n\nNo human face detected in this image.".to_string()
                     } else {
-                        "### Keputusan Pengecaman Wajah\n\nTiada wajah yang jelas dikesan dalam imej ini.".to_string()
+                        "### Keputusan Pengecaman Wajah\n\nTiada wajah manusia dikesan dalam gambar ini.".to_string()
                     };
                     if let Some(link) = res.get("canvas_markdown_link").and_then(Value::as_str)
                         && !link.trim().is_empty()
@@ -8264,7 +8272,11 @@ pub async fn run_orchestrator_turn_with_context(
 ) -> String {
     let has_img = image_path.as_deref().is_some_and(|p| !p.is_empty());
     let (prompt_only, _) = split_prompt_and_attached_doc(user_text);
-    let is_en = prefers_english_for_image_prompt(&prompt_only);
+    let is_en = if ctx.role == AccessRole::Guest {
+        prefers_english_for_guest_prompt(&prompt_only)
+    } else {
+        prefers_english_for_image_prompt(&prompt_only)
+    };
     if has_img {
         trace_push(
             if ctx.role == AccessRole::Guest {
@@ -8406,7 +8418,7 @@ pub async fn run_orchestrator_turn_with_context(
     if ctx.role == AccessRole::Guest
         && plan.steps.iter().any(|s| s.agent == "face_biometrics")
     {
-        let is_en = prefers_english_for_image_prompt(&prompt_only);
+        let is_en = prefers_english_for_guest_prompt(&prompt_only);
         let reference = next_guest_face_reference();
         trace_update_last(
             if is_en { "Checking guest session policy" } else { "Menyemak dasar sesi tetamu" },
@@ -9987,5 +9999,43 @@ mod tests {
                 "Unexpected EN/BM detection for '{phrase}'"
             );
         }
+    }
+
+    #[test]
+    fn test_zero_face_consented_response_and_english_default_language() {
+        // 1. Consented Guest face-match on a non-face / zero-face image returns immediately
+        //    with clean bilingual status (never falls through to Ollama)
+        let en_zero = evaluate_guest_zero_face_response(0, true)
+            .expect("Zero-face consented check must return immediately in EN");
+        assert!(
+            en_zero.contains("No human face detected in this image."),
+            "Expected EN zero-face message, got: {en_zero}"
+        );
+        assert!(!en_zero.contains("AV-"), "Zero-face card must omit AV- escalation code");
+
+        let bm_zero = evaluate_guest_zero_face_response(0, false)
+            .expect("Zero-face consented check must return immediately in BM");
+        assert!(
+            bm_zero.contains("Tiada wajah manusia dikesan dalam gambar ini."),
+            "Expected BM zero-face message, got: {bm_zero}"
+        );
+        assert!(evaluate_guest_zero_face_response(1, true).is_none());
+
+        // 2. Image-only uploads and English prompts (including words containing 'ini' like 'ministry')
+        //    default to English in Guest Mode; BM prompts use BM.
+        assert!(prefers_english_for_guest_prompt(""), "Image-only Guest upload must default to EN");
+        assert!(prefers_english_for_guest_prompt("who is this"));
+        assert!(prefers_english_for_guest_prompt("check this ministry photo"));
+        assert!(prefers_english_for_image_prompt("check this ministry photo"));
+        assert!(!prefers_english_for_guest_prompt("siapa ini"));
+        assert!(!prefers_english_for_guest_prompt("kenal pasti orang ini"));
+        assert!(!prefers_english_for_guest_prompt("Semak foto ini"));
+
+        // 3. "who is this" with an attached image stays on the fast Layer 0 face path (zero Ollama)
+        let plan = plan_deterministic("who is this", true);
+        assert_eq!(plan.router_layer, "layer0_deterministic");
+        assert_eq!(plan.steps.len(), 1);
+        assert_eq!(plan.steps[0].agent, "face_biometrics");
+        assert_eq!(plan.steps[0].action, "identify_faces");
     }
 }
