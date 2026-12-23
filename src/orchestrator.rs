@@ -352,7 +352,7 @@ pub fn extract_person_lookup_query(prompt: &str) -> Option<String> {
             if after.is_empty()
                 || matches!(
                     after_low.as_str(),
-                    "this" | "this person" | "him" | "her" | "he" | "she" | "ini" | "dia" | "lelaki ini" | "wanita ini" | "individu ini" | "wajah ini"
+                    "this" | "this person" | "him" | "her" | "he" | "she" | "ini" | "dia" | "orang ini" | "lelaki ini" | "wanita ini" | "individu ini" | "wajah ini"
                 )
                 || after_low.starts_with("this ")
                 || after_low.starts_with("wajah ")
@@ -1399,45 +1399,124 @@ pub fn guest_consent_notice(is_en: bool) -> String {
     }
 }
 
-/// Returns true when a Guest Mode prompt explicitly asks to identify or describe a person/face.
-pub fn is_guest_prohibited_identity_or_describe_prompt(prompt: &str) -> bool {
+/// Returns true when a Guest Mode prompt asks to visually describe an individual's appearance.
+/// Always prohibited in Guest Mode (even with an attached image) to close the VLM description oracle.
+pub fn is_guest_describe_person_prompt(prompt: &str) -> bool {
     let low = prompt.trim().to_ascii_lowercase();
     if low.is_empty() {
         return false;
     }
-    low.contains("who is")
-        || low.contains("siapa")
-        || low.contains("describe him")
+    low.contains("describe him")
         || low.contains("describe her")
         || low.contains("describe this person")
         || low.contains("describe the person")
         || low.contains("describe this man")
         || low.contains("describe this woman")
+        || low.contains("describe the man")
+        || low.contains("describe the woman")
+        || low.contains("describe this face")
+        || low.contains("describe the face")
         || low.contains("terangkan dia")
         || low.contains("terangkan lelaki")
         || low.contains("terangkan wanita")
         || low.contains("terangkan individu")
+        || low.contains("terangkan orang")
         || low.contains("huraikan individu")
         || low.contains("huraikan lelaki")
         || low.contains("huraikan wanita")
         || low.contains("huraikan wajah")
-        || low.contains("kenal pasti nama")
-        || low.contains("nama dia")
-        || low.contains("siapa nama")
+        || low.contains("huraikan orang")
+        || low.contains("huraikan dia")
         || low.contains("what does he look like")
         || low.contains("what does she look like")
+        || low.contains("how does he look")
+        || low.contains("how does she look")
+}
+
+/// Returns true when a Guest Mode prompt expresses a person/face identification intent (EN/BM).
+/// When paired with an attached image (and not asking to describe the person), this routes through
+/// the Guest consent -> public_archive face-match flow rather than a hard `Not permitted` refusal.
+/// Without an image, it remains guarded by the fail-closed `Not permitted` refusal.
+pub fn is_guest_face_identify_prompt(prompt: &str) -> bool {
+    let low = prompt.trim().to_ascii_lowercase();
+    if low.is_empty() {
+        return false;
+    }
+    low.contains("who is")
+        || low.contains("who's this")
+        || low.contains("who's he")
+        || low.contains("who's she")
+        || low.contains("siapa")
+        || low.contains("kenal pasti nama")
+        || low.contains("kenal pasti orang")
+        || low.contains("kenal pasti individu")
+        || low.contains("kenal pasti wajah")
+        || low.contains("kenal pasti lelaki")
+        || low.contains("kenal pasti wanita")
+        || low.contains("kenal pasti dia")
+        || low.contains("nama dia")
         || low.contains("cam wajah")
         || low.contains("cam individu")
-        || low.contains("kenal pasti wajah")
+        || low.contains("cam orang")
         || low.contains("padankan wajah")
         || low.contains("wajah berdaftar")
         || low.contains("identify this person")
+        || low.contains("identify the person")
         || low.contains("identify person")
+        || low.contains("identify him")
+        || low.contains("identify her")
+        || low.contains("identify this man")
+        || low.contains("identify this woman")
+        || low.contains("identify the man")
+        || low.contains("identify the woman")
+        || low.contains("identify this face")
+        || low.contains("identify the face")
         || low.contains("identify face")
         || low.contains("face recognition")
         || low.contains("face id")
         || low.contains("recognise")
         || low.contains("recognize")
+}
+
+/// Returns true when a Guest Mode prompt explicitly asks to identify or describe a person/face.
+pub fn is_guest_prohibited_identity_or_describe_prompt(prompt: &str) -> bool {
+    is_guest_describe_person_prompt(prompt) || is_guest_face_identify_prompt(prompt)
+}
+
+/// Pre-inference Guest Mode gate decision shared by `evaluate_guest_face_turn` and unit tests:
+/// - Returns `Some(GuestFaceStatus::NotPermitted)` for prohibited description prompts,
+///   no-image identity prompts, or sticky follow-ups.
+/// - Returns `Some(GuestFaceStatus::ConsentRequired)` when an image (or forced face flow) requires
+///   Guest consent before biometric/VLM inference — including natural EN/BM person-identification
+///   phrases paired with an attached image.
+/// - Returns `None` when the turn may proceed to face inference (or bypass when no image).
+pub fn evaluate_guest_face_pre_consent_status(
+    prompt_only: &str,
+    has_img: bool,
+    sticky: bool,
+    consent_granted: bool,
+    force_face_flow: bool,
+) -> Option<GuestFaceStatus> {
+    let allow_image_identify_consent_flow = has_img
+        && is_guest_face_identify_prompt(prompt_only)
+        && !is_guest_describe_person_prompt(prompt_only);
+    let prohibited_prompt = if allow_image_identify_consent_flow {
+        false
+    } else if sticky {
+        is_guest_sticky_followup_prohibited(prompt_only)
+    } else {
+        is_guest_prohibited_identity_or_describe_prompt(prompt_only)
+    };
+    if prohibited_prompt {
+        return Some(GuestFaceStatus::NotPermitted);
+    }
+    if !has_img && !force_face_flow {
+        return None;
+    }
+    if !consent_granted {
+        return Some(GuestFaceStatus::ConsentRequired);
+    }
+    None
 }
 
 /// Returns true when a follow-up prompt in a sticky guest face conversation asks to describe or identify.
@@ -1919,64 +1998,69 @@ pub async fn evaluate_guest_face_turn(
         return Some(format_guest_face_card(GuestFaceStatus::NotPermitted, &reference, is_en));
     }
 
-    // 1. Explicit denial on identity/description prompts (or follow-ups in a sticky guest face session)
-    let prohibited_prompt = if sticky {
-        is_guest_sticky_followup_prohibited(prompt_only)
-    } else {
-        is_guest_prohibited_identity_or_describe_prompt(prompt_only)
-    };
-    if prohibited_prompt {
-        mark_guest_session_face_sticky(&ctx.session_id_hash);
-        let reference = next_guest_face_reference();
-        trace_update_last(
-            if is_en { "Checking guest session policy" } else { "Menyemak dasar sesi tetamu" },
-            if is_en { "Identity disclosure & descriptions are restricted in guest mode" } else { "Pendedahan identiti dan penerangan individu dihadkan dalam mod tetamu" },
-            "done",
-        );
-        append_guest_face_audit(
-            &base_dir,
-            &GuestFaceAuditRecord {
-                reference: reference.clone(),
-                guest_session_id: ctx.session_id_hash.clone(),
-                role: "guest".to_string(),
-                status: GuestFaceStatus::NotPermitted.as_en_label().to_string(),
-                confidence_band: ConfidenceBand::None.as_str().to_string(),
-                timestamp: chrono::Utc::now().to_rfc3339(),
-                policy_decision: "denied_identity_query".to_string(),
-                consent_granted: ctx.consent_granted,
-                consent_version: ctx.consent_version.clone(),
-            },
-        );
-        return Some(format_guest_face_card(GuestFaceStatus::NotPermitted, &reference, is_en));
+    // 1–2. Pre-inference Guest Mode policy & server-side consent gate (runs BEFORE YuNet,
+    // patch32_v1.onnx, or qwen3-vl:4b!). Natural EN/BM person-identification phrases paired
+    // with an attached image route into the consent -> public_archive face-match flow, while
+    // description prompts, no-image identity prompts, and sticky follow-ups remain fail-closed.
+    match evaluate_guest_face_pre_consent_status(
+        prompt_only,
+        !img_p.is_empty(),
+        sticky,
+        ctx.consent_granted,
+        force_face_flow,
+    ) {
+        Some(GuestFaceStatus::NotPermitted) => {
+            mark_guest_session_face_sticky(&ctx.session_id_hash);
+            let reference = next_guest_face_reference();
+            trace_update_last(
+                if is_en { "Checking guest session policy" } else { "Menyemak dasar sesi tetamu" },
+                if is_en { "Identity disclosure & descriptions are restricted in guest mode" } else { "Pendedahan identiti dan penerangan individu dihadkan dalam mod tetamu" },
+                "done",
+            );
+            append_guest_face_audit(
+                &base_dir,
+                &GuestFaceAuditRecord {
+                    reference: reference.clone(),
+                    guest_session_id: ctx.session_id_hash.clone(),
+                    role: "guest".to_string(),
+                    status: GuestFaceStatus::NotPermitted.as_en_label().to_string(),
+                    confidence_band: ConfidenceBand::None.as_str().to_string(),
+                    timestamp: chrono::Utc::now().to_rfc3339(),
+                    policy_decision: "denied_identity_query".to_string(),
+                    consent_granted: ctx.consent_granted,
+                    consent_version: ctx.consent_version.clone(),
+                },
+            );
+            return Some(format_guest_face_card(GuestFaceStatus::NotPermitted, &reference, is_en));
+        }
+        Some(GuestFaceStatus::ConsentRequired) => {
+            let reference = next_guest_face_reference();
+            trace_update_last(
+                if is_en { "Checking guest session policy" } else { "Menyemak dasar sesi tetamu" },
+                if is_en { "Guest consent required before face check" } else { "Persetujuan tetamu diperlukan sebelum semakan wajah" },
+                "done",
+            );
+            append_guest_face_audit(
+                &base_dir,
+                &GuestFaceAuditRecord {
+                    reference: reference.clone(),
+                    guest_session_id: ctx.session_id_hash.clone(),
+                    role: "guest".to_string(),
+                    status: GuestFaceStatus::ConsentRequired.as_en_label().to_string(),
+                    confidence_band: ConfidenceBand::None.as_str().to_string(),
+                    timestamp: chrono::Utc::now().to_rfc3339(),
+                    policy_decision: "consent_required".to_string(),
+                    consent_granted: false,
+                    consent_version: ctx.consent_version.clone(),
+                },
+            );
+            return Some(guest_consent_notice(is_en));
+        }
+        _ => {}
     }
 
     if img_p.is_empty() && !force_face_flow {
         return None;
-    }
-
-    // 2. Server-side consent gate (runs BEFORE YuNet, patch32_v1.onnx, or qwen3-vl:4b!)
-    if !ctx.consent_granted {
-        let reference = next_guest_face_reference();
-        trace_update_last(
-            if is_en { "Checking guest session policy" } else { "Menyemak dasar sesi tetamu" },
-            if is_en { "Guest consent required before face check" } else { "Persetujuan tetamu diperlukan sebelum semakan wajah" },
-            "done",
-        );
-        append_guest_face_audit(
-            &base_dir,
-            &GuestFaceAuditRecord {
-                reference: reference.clone(),
-                guest_session_id: ctx.session_id_hash.clone(),
-                role: "guest".to_string(),
-                status: GuestFaceStatus::ConsentRequired.as_en_label().to_string(),
-                confidence_band: ConfidenceBand::None.as_str().to_string(),
-                timestamp: chrono::Utc::now().to_rfc3339(),
-                policy_decision: "consent_required".to_string(),
-                consent_granted: false,
-                consent_version: ctx.consent_version.clone(),
-            },
-        );
-        return Some(guest_consent_notice(is_en));
     }
 
     if img_p.is_empty() {
@@ -9759,5 +9843,100 @@ mod tests {
         assert!(staff_card.contains("### Registered Face Match — Lando Zawawi"));
         assert!(staff_card.contains("89.9%"));
         assert!(staff_card.contains("800101-14-9999"));
+    }
+
+    #[test]
+    fn test_guest_identify_this_person_with_image_routes_to_consent_flow() {
+        // 1. Live-test repro: "identify this person" with an attached image in Guest Mode must return
+        //    the Guest consent prompt (matching "Identify the person in this photo"), NOT NotPermitted.
+        let en_phrases = [
+            "Identify the person in this photo",
+            "identify this person",
+            "identify him",
+            "identify her",
+            "who is this",
+            "who is this person",
+        ];
+        for phrase in en_phrases {
+            assert!(
+                guest_turn_requires_face_gate(phrase, true, false),
+                "EN phrase with image must enter Guest face gate: {phrase}"
+            );
+            let status = evaluate_guest_face_pre_consent_status(phrase, true, false, false, false);
+            assert_eq!(
+                status,
+                Some(GuestFaceStatus::ConsentRequired),
+                "EN phrase '{phrase}' with image must request consent, not NotPermitted"
+            );
+            let is_en = prefers_english_for_image_prompt(phrase);
+            assert!(is_en, "Expected EN language for '{phrase}'");
+            let notice = format_guest_face_card(status.unwrap(), "AV-0000-0001", is_en);
+            assert!(
+                notice.contains("Only public archive profiles are shown"),
+                "Expected EN consent notice for '{phrase}', got: {notice}"
+            );
+            assert!(
+                !notice.contains("Not permitted"),
+                "Must not hard-refuse '{phrase}' with image: {notice}"
+            );
+            // After consent is granted, pre-consent gate lets face inference proceed
+            assert_eq!(
+                evaluate_guest_face_pre_consent_status(phrase, true, false, true, false),
+                None,
+                "Consented EN phrase '{phrase}' with image must proceed to face matching"
+            );
+        }
+
+        // 2. Common BM person-identification phrasings paired with an attached image -> BM consent prompt
+        let bm_phrases = [
+            "kenal pasti orang ini",
+            "siapa ini",
+            "siapa orang dalam gambar ini",
+        ];
+        for phrase in bm_phrases {
+            assert!(
+                guest_turn_requires_face_gate(phrase, true, false),
+                "BM phrase with image must enter Guest face gate: {phrase}"
+            );
+            let status = evaluate_guest_face_pre_consent_status(phrase, true, false, false, false);
+            assert_eq!(
+                status,
+                Some(GuestFaceStatus::ConsentRequired),
+                "BM phrase '{phrase}' with image must request consent, not NotPermitted"
+            );
+            let is_en = prefers_english_for_image_prompt(phrase);
+            assert!(!is_en, "Expected BM language for '{phrase}'");
+            let notice = format_guest_face_card(status.unwrap(), "AV-0000-0001", is_en);
+            assert!(
+                notice.contains("Hanya profil arkib awam dipaparkan"),
+                "Expected BM consent notice for '{phrase}', got: {notice}"
+            );
+        }
+
+        // 3. No-image identity prompts and description prompts (even with image) stay strictly NotPermitted
+        for no_img_phrase in ["identify this person", "who is this", "siapa ini", "kenal pasti orang ini"] {
+            assert_eq!(
+                evaluate_guest_face_pre_consent_status(no_img_phrase, false, false, false, false),
+                Some(GuestFaceStatus::NotPermitted),
+                "No-image phrase '{no_img_phrase}' must remain NotPermitted"
+            );
+        }
+        for desc_phrase in [
+            "describe him",
+            "describe this person",
+            "terangkan dia",
+            "identify this person and describe him",
+        ] {
+            assert_eq!(
+                evaluate_guest_face_pre_consent_status(desc_phrase, true, false, false, false),
+                Some(GuestFaceStatus::NotPermitted),
+                "Description phrase '{desc_phrase}' with image must remain NotPermitted"
+            );
+        }
+
+        // 4. Non-face image requests remain unblocked by the Guest face gate
+        assert!(!guest_turn_requires_face_gate("Pulihkan gambar ini", true, false));
+        assert!(!guest_turn_requires_face_gate("Enhance this photo using 4x super-resolution", true, false));
+        assert!(!guest_turn_requires_face_gate("Baca tulisan Jawi dalam gambar ini", true, false));
     }
 }
