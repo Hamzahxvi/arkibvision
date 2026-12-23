@@ -1194,7 +1194,7 @@ pub fn build_holistic_image_prompt_for_type(
             };
             return (sys, usr, true);
         } else {
-            let sys = "Anda ialah Penganalisis Visual ArkibVision. Huraikan foto ini secara semula jadi dalam 1–2 perenggan ringkas dalam **Bahasa Melayu Malaysia standard (DBP)** sahaja (gunakan 'kabur' bukannya 'buram', 'perang' atau 'cokelat' bukannya 'coklat', 'ke arah kamera' bukannya 'ke arah penonton', 'kusut' bukannya 'berantakan', 'misai' bukannya 'kumis'/'kumur', 'konkrit' bukannya 'beton', 'bercorak petak' bukannya 'berpola kotak', 'memakai' bukannya 'mengenakan', 'pokok-pokok' bukannya 'pepohonan', utamakan 'tiada' bukannya 'tidak ada', utamakan 'namun' bukannya 'tetapi' yang berulang kecuali dalam binaan 'bukan ... tetapi' / 'tidak ... tetapi', elakkan 'polos', 'menatap', dan 'ekspresi' dalam huraian santai — gunakan 'kosong', 'merenung', dan 'riak wajah', serta SIFAR perkataan Indonesia seperti 'unduh', 'informasi', 'kantor', 'karena', 'bisa', 'terkait').\n\
+            let sys = "Anda ialah Penganalisis Visual ArkibVision. Huraikan foto ini secara semula jadi dalam 1–2 perenggan ringkas dalam **Bahasa Melayu Malaysia standard (DBP)** sahaja (gunakan 'kabur' bukannya 'buram', 'perang' atau 'cokelat' bukannya 'coklat', 'ke arah kamera' bukannya 'ke arah penonton', 'kusut' bukannya 'berantakan', 'misai' bukannya 'kumis'/'kumur', 'konkrit' bukannya 'beton', 'bercorak petak' bukannya 'berpola kotak', 'memakai' bukannya 'mengenakan', 'pokok-pokok' bukannya 'pepohonan', 'beg silang' / 'beg galas' bukannya 'tas selempang', 'kelihatan' bukannya 'terlihat', 'semula jadi' bukannya 'alami', utamakan 'tiada' bukannya 'tidak ada', utamakan 'namun' bukannya 'tetapi' yang berulang kecuali dalam binaan 'bukan ... tetapi' / 'tidak ... tetapi', elakkan 'polos', 'menatap', dan 'ekspresi' dalam huraian santai — gunakan 'kosong', 'merenung', dan 'riak wajah', serta SIFAR perkataan Indonesia seperti 'unduh', 'informasi', 'kantor', 'karena', 'bisa', 'terkait').\n\
                 Fokus kepada subjek utama, rupa/aksi, latar tempat, serta pencahayaan atau kualiti gambar.\n\
                 PERATURAN KETAT:\n\
                 1. Huraikan HANYA apa yang benar-benar kelihatan dalam foto—jangan reka butiran.\n\
@@ -1330,6 +1330,26 @@ fn apply_dbp_casual_phrasing_polish(text: &str) -> String {
             .replace("Berpola", "Bercorak")
             .replace("pepohonan", "pokok-pokok")
             .replace("Pepohonan", "Pokok-pokok")
+            .replace("tas selempang", "beg silang")
+            .replace("Tas selempang", "Beg silang")
+            .replace("tas ransel", "beg galas")
+            .replace("Tas ransel", "Beg galas")
+            .replace("tas bahu", "beg bahu")
+            .replace("Tas bahu", "Beg bahu")
+            .replace("tas tangan", "beg tangan")
+            .replace("Tas tangan", "Beg tangan")
+            .replace("sebuah tas ", "sebuah beg ")
+            .replace("Sebuah tas ", "Sebuah beg ")
+            .replace("terlihat", "kelihatan")
+            .replace("Terlihat", "Kelihatan")
+            .replace("pencahayaan alami", "pencahayaan semula jadi")
+            .replace("Pencahayaan alami", "Pencahayaan semula jadi")
+            .replace("cahaya alami", "cahaya semula jadi")
+            .replace("Cahaya alami", "Cahaya semula jadi")
+            .replace("warna alami", "warna semula jadi")
+            .replace("Warna alami", "Warna semula jadi")
+            .replace("secara alami", "secara semula jadi")
+            .replace("Secara alami", "Secara semula jadi")
             .replace("Tidak ada ", "Tiada ")
             .replace("tidak ada ", "tiada ")
     };
@@ -4752,9 +4772,9 @@ pub async fn execute_plan(
                                 "done",
                             );
                             face_match_banner = if is_en {
-                                format!("> **Registered Face Match:** {summary}\n\n")
+                                format!("**Registered Face Match:** {summary}\n\n")
                             } else {
-                                format!("> **Padanan Wajah Berdaftar:** {summary}\n\n")
+                                format!("**Padanan Wajah Berdaftar:** {summary}\n\n")
                             };
                         } else if face_cnt > 0 {
                             trace_update_last(
@@ -6601,15 +6621,20 @@ mod tests {
         assert_eq!(followup_plan.steps[0].agent, "face_biometrics");
         assert_eq!(followup_plan.steps[0].action, "identify_faces");
 
-        // 2. Quote-safe portrait DBP normalization (and gargle guardrail)
-        let raw = "Lelaki berjanggut dan kumur tipis serta kumis di depan dinding beton dengan baju berpola kotak di antara pepohonan. Dia berkumur selepas makan. Petikan \"dinding beton dan kumis\" dikekalkan.";
+        // 2. Quote-safe portrait DBP normalization (and gargle / di atas / mengalami guardrails)
+        let raw = "Lelaki berjanggut dan kumur tipis serta kumis di depan dinding beton dengan baju berpola kotak, membawa tas selempang di antara pepohonan. Dia terlihat tenang di bawah pencahayaan alami, duduk di atas meja yang mengalami kerosakan. Dia berkumur selepas makan. Petikan \"dinding beton, tas selempang, terlihat, pencahayaan alami\" dikekalkan.";
         let pol = apply_dbp_casual_phrasing_polish(raw);
         assert!(pol.contains("janggut dan misai"), "Expected janggut dan kumur -> janggut dan misai: {pol}");
         assert!(pol.contains("serta misai"), "Expected kumis -> misai: {pol}");
         assert!(pol.contains("dinding konkrit"), "Expected dinding beton -> dinding konkrit: {pol}");
         assert!(pol.contains("bercorak petak"), "Expected berpola kotak -> bercorak petak: {pol}");
+        assert!(pol.contains("beg silang"), "Expected tas selempang -> beg silang: {pol}");
         assert!(pol.contains("pokok-pokok"), "Expected pepohonan -> pokok-pokok: {pol}");
+        assert!(pol.contains("Dia kelihatan tenang"), "Expected terlihat -> kelihatan: {pol}");
+        assert!(pol.contains("pencahayaan semula jadi"), "Expected pencahayaan alami -> pencahayaan semula jadi: {pol}");
+        assert!(pol.contains("di atas meja"), "Guardrail 'di atas meja' must stay intact: {pol}");
+        assert!(pol.contains("mengalami kerosakan"), "Guardrail 'mengalami kerosakan' must stay intact: {pol}");
         assert!(pol.contains("berkumur selepas makan"), "Standalone 'berkumur' (gargle) must stay intact: {pol}");
-        assert!(pol.contains("\"dinding beton dan kumis\""), "Quoted archival text must stay intact: {pol}");
+        assert!(pol.contains("\"dinding beton, tas selempang, terlihat, pencahayaan alami\""), "Quoted archival text must stay intact: {pol}");
     }
 }
