@@ -11713,63 +11713,14 @@
         cWrap.style.cssText = 'margin-top:10px;display:flex;flex-direction:column;gap:8px;';
         var cBtn = document.createElement('button');
         cBtn.type = 'button';
-        cBtn.className = 'sh-q-btn-submit';
+        cBtn.className = 'sh-q-btn-submit arkib-guest-consent-btn';
+        cBtn.setAttribute('data-arkib-guest-consent', '1');
+        cBtn.setAttribute('data-arkib-consent-lang', isEnConsent ? 'en' : 'bm');
         cBtn.style.cssText = 'align-self:flex-start;padding:7px 14px;font-size:13px;';
         cBtn.textContent = isEnConsent ? 'I Consent — Check Face Match' : 'Saya Bersetuju — Semak Padanan Wajah';
         var cRes = document.createElement('div');
         cRes.className = 'arkib-guest-consent-result';
         cRes.style.cssText = 'display:none;padding:10px 12px;border-radius:8px;border:1px solid rgba(128,128,128,0.28);font-size:13px;line-height:1.55;white-space:pre-wrap;';
-        cBtn.onclick = async function () {
-          cBtn.disabled = true;
-          cBtn.textContent = isEnConsent ? 'Checking face status…' : 'Menyemak status wajah…';
-          try {
-            var imgs = Array.prototype.slice.call(document.querySelectorAll('main img[src]')).filter(function (im) {
-              var s = im.getAttribute('src') || '';
-              return s && !/favicon|avatar|icon|logo/i.test(s);
-            });
-            var lastImg = imgs.length ? imgs[imgs.length - 1] : null;
-            var dataUri = '';
-            if (lastImg) {
-              var src = lastImg.getAttribute('src') || '';
-              if (src.indexOf('data:image/') === 0) {
-                dataUri = src;
-              } else {
-                var fResp = await fetch(src);
-                var blob = await fResp.blob();
-                dataUri = await new Promise(function (resolve) {
-                  var fr = new FileReader();
-                  fr.onloadend = function () { resolve(fr.result || ''); };
-                  fr.readAsDataURL(blob);
-                });
-              }
-            }
-            var parts = [{ type: 'text', text: isEnConsent ? 'Check this photo' : 'Semak foto ini' }];
-            if (dataUri) parts.push({ type: 'image_url', image_url: { url: dataUri } });
-            var apiOrigin = (window.__arkibShared && window.__arkibShared.API_ORIGIN) || (window.location.protocol + '//' + window.location.hostname + ':8005');
-            var r = await fetch(apiOrigin + '/v1/chat/completions', {
-              method: 'POST',
-              credentials: 'include',
-              headers: {
-                'Content-Type': 'application/json',
-                'X-Arkib-Guest-Consent': 'true',
-                'X-Arkib-Consent-Version': 'v1'
-              },
-              body: JSON.stringify({
-                model: 'arkib-orchestrator',
-                stream: false,
-                messages: [{ role: 'user', content: parts }]
-              })
-            });
-            var j = await r.json();
-            var replyTxt = (j && j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content) || '';
-            cRes.style.display = 'block';
-            cRes.textContent = replyTxt.replace(/\*\*/g, '').replace(/`/g, '') || (isEnConsent ? 'Verification unavailable.' : 'Semakan tidak tersedia.');
-            cBtn.textContent = isEnConsent ? 'Consent Recorded' : 'Persetujuan Direkodkan';
-          } catch (_) {
-            cBtn.disabled = false;
-            cBtn.textContent = isEnConsent ? 'I Consent — Check Face Match' : 'Saya Bersetuju — Semak Padanan Wajah';
-          }
-        };
         cWrap.appendChild(cBtn);
         cWrap.appendChild(cRes);
         box.appendChild(cWrap);
@@ -12899,6 +12850,127 @@
         })(rows[r], r);
       }
     }
+  }
+
+  // ─── Single Delegated Click Listener for Guest Face-Match Consent Button ───
+  if (!window.__arkibGuestConsentDelegated) {
+    window.__arkibGuestConsentDelegated = true;
+    document.addEventListener('click', async function (ev) {
+      var btn = ev.target && ev.target.closest ? ev.target.closest('button') : null;
+      if (!btn || btn.disabled) return;
+      var btnTxt = (btn.textContent || '').replace(/\s+/g, ' ').trim();
+      var isConsentBtn = btn.getAttribute('data-arkib-guest-consent') === '1' ||
+        btn.classList.contains('arkib-guest-consent-btn') ||
+        (/I\s+Consent\s*[—-]\s*Check\s+Face\s+Match/i.test(btnTxt)) ||
+        (/Saya\s+Bersetuju\s*[—-]\s*Semak\s+Padanan\s+Wajah/i.test(btnTxt));
+      if (!isConsentBtn) return;
+
+      ev.preventDefault();
+      ev.stopPropagation();
+
+      var isEnConsent = btn.getAttribute('data-arkib-consent-lang') === 'en' || /I\s+Consent/i.test(btnTxt);
+      var origLabel = isEnConsent ? 'I Consent — Check Face Match' : 'Saya Bersetuju — Semak Padanan Wajah';
+      var wrap = btn.closest('.arkib-guest-consent-wrap') || btn.parentElement;
+      var cRes = wrap ? wrap.querySelector('.arkib-guest-consent-result') : null;
+      if (!cRes && wrap) {
+        cRes = document.createElement('div');
+        cRes.className = 'arkib-guest-consent-result';
+        cRes.style.cssText = 'display:none;padding:10px 12px;border-radius:8px;border:1px solid rgba(128,128,128,0.28);font-size:13px;line-height:1.55;white-space:pre-wrap;';
+        wrap.appendChild(cRes);
+      }
+
+      function showConsentError(msg) {
+        btn.disabled = false;
+        btn.textContent = origLabel;
+        if (cRes) {
+          cRes.style.display = 'block';
+          cRes.style.borderColor = 'rgba(239, 68, 68, 0.45)';
+          cRes.style.color = '#fca5a5';
+          cRes.textContent = msg;
+        }
+      }
+
+      btn.disabled = true;
+      btn.textContent = isEnConsent ? 'Checking face match…' : 'Menyemak padanan wajah…';
+      if (cRes) {
+        cRes.style.display = 'none';
+        cRes.style.borderColor = 'rgba(128,128,128,0.28)';
+        cRes.style.color = '';
+      }
+
+      try {
+        var imgs = Array.prototype.slice.call(document.querySelectorAll('main img[src]')).filter(function (im) {
+          var s = im.getAttribute('src') || '';
+          return s && !/favicon|avatar|icon|logo|\/public\/profile-photo\/|\/staff\/profile-photo\//i.test(s);
+        });
+        var lastImg = imgs.length ? imgs[imgs.length - 1] : null;
+        if (!lastImg) {
+          showConsentError(isEnConsent
+            ? 'No uploaded image was found in this conversation. Please re-attach the photo and try again.'
+            : 'Tiada imej muat naik ditemui dalam perbualan ini. Sila lampirkan semula foto dan cuba lagi.');
+          return;
+        }
+        var dataUri = '';
+        var src = lastImg.getAttribute('src') || '';
+        if (src.indexOf('data:image/') === 0) {
+          dataUri = src;
+        } else {
+          var fResp = await fetch(src, { credentials: 'include' });
+          if (!fResp.ok) {
+            throw new Error('Could not read uploaded image (HTTP ' + fResp.status + ')');
+          }
+          var blob = await fResp.blob();
+          dataUri = await new Promise(function (resolve, reject) {
+            var fr = new FileReader();
+            fr.onloadend = function () { resolve(fr.result || ''); };
+            fr.onerror = function () { reject(new Error('Failed to encode uploaded image')); };
+            fr.readAsDataURL(blob);
+          });
+        }
+        if (!dataUri) {
+          showConsentError(isEnConsent ? 'Could not read the uploaded image.' : 'Tidak dapat membaca imej yang dimuat naik.');
+          return;
+        }
+        var parts = [
+          { type: 'text', text: isEnConsent ? 'Check this photo' : 'Semak foto ini' },
+          { type: 'image_url', image_url: { url: dataUri } }
+        ];
+        var apiOrigin = (window.__arkibShared && window.__arkibShared.API_ORIGIN) ||
+          (window.location.protocol + '//' + window.location.hostname + ':8005');
+        var r = await fetch(apiOrigin + '/v1/chat/completions', {
+          method: 'POST',
+          credentials: 'include',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Arkib-Guest-Consent': 'true',
+            'X-Arkib-Consent-Version': 'v1'
+          },
+          body: JSON.stringify({
+            model: 'arkib-orchestrator',
+            stream: false,
+            messages: [{ role: 'user', content: parts }]
+          })
+        });
+        if (!r.ok) {
+          throw new Error('ArkibVision server returned HTTP ' + r.status);
+        }
+        var j = await r.json();
+        var replyTxt = (j && j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content) || '';
+        if (!replyTxt.trim()) {
+          throw new Error(isEnConsent ? 'Empty verification response from server.' : 'Jawapan semakan kosong daripada pelayan.');
+        }
+        if (cRes) {
+          cRes.style.display = 'block';
+          cRes.style.borderColor = 'rgba(16, 163, 127, 0.35)';
+          cRes.style.color = '';
+          cRes.textContent = replyTxt.replace(/\*\*/g, '').replace(/`/g, '').replace(/^###\s*/gm, '');
+        }
+        btn.textContent = isEnConsent ? 'Consent Recorded' : 'Persetujuan Direkodkan';
+      } catch (err) {
+        var errMsg = (err && err.message) ? err.message : String(err || 'Unknown error');
+        showConsentError((isEnConsent ? 'Face check failed: ' : 'Semakan wajah gagal: ') + errMsg);
+      }
+    }, true);
   }
 
   // ─── Minimalist Role-Aware Prompt Suggestions on Empty /c/new Chat (prompt-kit style) ───

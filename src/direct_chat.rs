@@ -65,6 +65,10 @@ pub fn apply_strict_cors_headers(
             && let Ok(hv) = HeaderValue::from_str(norm)
         {
             headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, hv);
+            headers.insert(
+                header::ACCESS_CONTROL_ALLOW_CREDENTIALS,
+                HeaderValue::from_static("true"),
+            );
             if is_preflight {
                 headers.insert(
                     header::ACCESS_CONTROL_ALLOW_METHODS,
@@ -72,7 +76,7 @@ pub fn apply_strict_cors_headers(
                 );
                 headers.insert(
                     header::ACCESS_CONTROL_ALLOW_HEADERS,
-                    HeaderValue::from_static("Content-Type, Authorization, x-arkib-api-key"),
+                    HeaderValue::from_static("Content-Type, Authorization, x-arkib-api-key, X-Arkib-Guest-Consent, X-Arkib-Consent-Version, X-LibreChat-User-Id"),
                 );
             }
         }
