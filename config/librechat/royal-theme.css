@@ -1897,29 +1897,44 @@ body.ac-canvas-open .arkib-photo-grid {
   grid-template-columns: 1fr;
 }
 .arkib-photo-row {
-  display: flex;
-  flex-direction: row;
-  align-items: flex-start;
+  display: grid !important;
+  grid-template-columns: 88px minmax(0, 1fr) !important;
+  align-items: start;
   gap: 12px;
   padding: 10px;
   border-radius: 12px;
   background: rgba(255, 255, 255, 0.03);
   border: 1px solid rgba(255, 255, 255, 0.08);
+  overflow: hidden;
 }
 .arkib-photo-thumb {
-  flex: 0 0 88px;
-  width: 88px;
-}
-.arkib-photo-thumb img {
   width: 88px !important;
+  min-width: 88px !important;
+  max-width: 88px !important;
+  flex-shrink: 0;
+  overflow: hidden;
+  border-radius: 8px;
+}
+.agent-turn .arkib-photo-row img,
+.agent-turn .arkib-photo-row img[src*="/public/profile-photo/"],
+.agent-turn .arkib-photo-row img[src*="/staff/profile-photo/"],
+.arkib-reply-box .arkib-photo-row img,
+.arkib-reply-box .arkib-photo-row img[src*="/public/profile-photo/"],
+.arkib-reply-box .arkib-photo-row img[src*="/staff/profile-photo/"],
+.arkib-photo-row img,
+.arkib-photo-row img[src*="/public/profile-photo/"],
+.arkib-photo-row img[src*="/staff/profile-photo/"] {
+  width: 88px !important;
+  min-width: 88px !important;
   max-width: 88px !important;
   height: 104px !important;
   max-height: 104px !important;
+  flex-shrink: 0 !important;
   object-fit: cover !important;
   object-position: top center !important;
   border-radius: 8px !important;
   margin: 0 !important;
-  display: block;
+  display: block !important;
   border: 1px solid rgba(255, 255, 255, 0.12);
 }
 .arkib-photo-body {
@@ -1927,16 +1942,18 @@ body.ac-canvas-open .arkib-photo-grid {
   min-width: 0;
   font-size: 0.83rem;
   line-height: 1.42;
+  overflow-wrap: anywhere;
 }
 .arkib-photo-body code {
   display: inline-block;
   font-size: 0.72rem;
   padding: 1px 6px;
-  margin: 2px 3px 2px 0;
+  margin: 2px 4px 2px 0;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.07);
   color: rgba(236, 236, 236, 0.78);
   border: 1px solid rgba(255, 255, 255, 0.08);
+  vertical-align: middle;
 }
 .arkib-photo-muted {
   font-size: 0.78rem;
