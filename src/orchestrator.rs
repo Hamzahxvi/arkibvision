@@ -1815,11 +1815,11 @@ pub fn format_zero_face_nonhuman_card(
     let Some(a) = analysis.filter(|x| !x.description.trim().is_empty()) else {
         return if is_en {
             "### No Human Face Detected\n\n\
-             No human face was detected in this image. Automatic visual description is temporarily unavailable — please click **I Consent — Check Face Match** to retry or type any custom question about this image in the chat."
+             No human face was detected in this image. Automatic visual description is temporarily unavailable — please click **Retry** or type any custom question about this image in the chat."
                 .to_string()
         } else {
             "### Tiada Wajah Manusia Dikesan\n\n\
-             Tiada wajah manusia dikesan dalam gambar ini. Penerangan visual automatik tidak tersedia buat masa ini — sila klik **Saya Bersetuju — Semak Padanan Wajah** untuk cuba semula atau taip sebarang soalan tentang gambar ini dalam ruangan sembang."
+             Tiada wajah manusia dikesan dalam gambar ini. Penerangan visual automatik tidak tersedia buat masa ini — sila klik **Cuba Semula** atau taip sebarang soalan tentang gambar ini dalam ruangan sembang."
                 .to_string()
         };
     };
@@ -1907,59 +1907,81 @@ async fn describe_zero_face_image_with_vlm(
         ]
     });
     let t0 = Instant::now();
-    let resp = match service
-        .http
-        .post(&service.cfg.ollama_url)
-        .timeout(std::time::Duration::from_secs(60))
-        .json(&body)
-        .send()
-        .await
-    {
-        Ok(r) => r,
-        Err(e) => {
+    let total_budget = Duration::from_secs(60);
+    for attempt in 1..=2u8 {
+        let elapsed = t0.elapsed();
+        if elapsed >= total_budget {
+            break;
+        }
+        let rem = total_budget.saturating_sub(elapsed);
+        let req_timeout = if attempt == 1 {
+            rem.min(Duration::from_secs(36))
+        } else {
+            rem.max(Duration::from_secs(15))
+        };
+        let resp = match service
+            .http
+            .post(&service.cfg.ollama_url)
+            .timeout(req_timeout)
+            .json(&body)
+            .send()
+            .await
+        {
+            Ok(r) => r,
+            Err(e) => {
+                eprintln!(
+                    "[ArkibVision][zero_face_vlm] attempt {attempt} failed ({} @ {}, {:.1}s): {e}",
+                    service.cfg.vision_model,
+                    service.cfg.ollama_url,
+                    t0.elapsed().as_secs_f64()
+                );
+                if attempt == 1 && t0.elapsed() < Duration::from_secs(44) {
+                    tokio::time::sleep(Duration::from_millis(500)).await;
+                    continue;
+                }
+                return None;
+            }
+        };
+        let status = resp.status();
+        if !status.is_success() {
+            let err_body = resp.text().await.unwrap_or_default();
+            let snippet: String = err_body.chars().take(240).collect();
             eprintln!(
-                "[ArkibVision][zero_face_vlm] Ollama request failed ({} @ {}, {:.1}s): {e}",
+                "[ArkibVision][zero_face_vlm] attempt {attempt} HTTP {status} ({}, {:.1}s): {snippet}",
                 service.cfg.vision_model,
-                service.cfg.ollama_url,
                 t0.elapsed().as_secs_f64()
             );
+            if attempt == 1 && status.is_server_error() && t0.elapsed() < Duration::from_secs(44) {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                continue;
+            }
             return None;
         }
-    };
-    let status = resp.status();
-    if !status.is_success() {
-        let err_body = resp.text().await.unwrap_or_default();
-        let snippet: String = err_body.chars().take(240).collect();
-        eprintln!(
-            "[ArkibVision][zero_face_vlm] Ollama HTTP {status} ({}, {:.1}s): {snippet}",
-            service.cfg.vision_model,
-            t0.elapsed().as_secs_f64()
-        );
-        return None;
-    }
-    let v = match resp.json::<Value>().await {
-        Ok(val) => val,
-        Err(e) => {
-            eprintln!("[ArkibVision][zero_face_vlm] failed parsing Ollama JSON: {e}");
+        let v = match resp.json::<Value>().await {
+            Ok(val) => val,
+            Err(e) => {
+                eprintln!("[ArkibVision][zero_face_vlm] failed parsing Ollama JSON: {e}");
+                return None;
+            }
+        };
+        let Some(raw) = v
+            .pointer("/message/content")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            eprintln!("[ArkibVision][zero_face_vlm] Ollama returned empty message.content");
             return None;
-        }
-    };
-    let Some(raw) = v
-        .pointer("/message/content")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    else {
-        eprintln!("[ArkibVision][zero_face_vlm] Ollama returned empty message.content");
-        return None;
-    };
-    match parse_zero_face_vision_analysis(raw, is_en) {
-        Some(parsed) => Some(parsed),
-        None => {
-            eprintln!("[ArkibVision][zero_face_vlm] could not parse non-empty description from raw VLM output");
-            None
-        }
+        };
+        return match parse_zero_face_vision_analysis(raw, is_en) {
+            Some(parsed) => Some(parsed),
+            None => {
+                eprintln!("[ArkibVision][zero_face_vlm] could not parse non-empty description from raw VLM output");
+                None
+            }
+        };
     }
+    None
 }
 
 /// Evaluates the zero-face short-circuit for a consented Guest face-match turn.

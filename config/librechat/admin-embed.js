@@ -13051,22 +13051,61 @@
 
       function showConsentError(msg) {
         btn.disabled = false;
-        btn.textContent = origLabel;
+        btn.textContent = isEnConsent ? 'Retry' : 'Cuba Semula';
+        btn.style.opacity = '';
+        btn.style.background = '';
+        btn.style.border = '';
+        btn.style.color = '';
         if (cRes) {
           cRes.style.display = 'block';
           cRes.style.borderColor = 'rgba(239, 68, 68, 0.45)';
           cRes.style.color = '#fca5a5';
+          cRes.style.whiteSpace = 'normal';
           cRes.textContent = msg;
         }
       }
 
-      btn.disabled = true;
-      btn.textContent = isEnConsent ? 'Checking face match…' : 'Menyemak padanan wajah…';
-      if (cRes) {
-        cRes.style.display = 'none';
-        cRes.style.borderColor = 'rgba(128,128,128,0.28)';
-        cRes.style.color = '';
+      if (!document.getElementById('arkib-consent-pulse-style')) {
+        var pStyle = document.createElement('style');
+        pStyle.id = 'arkib-consent-pulse-style';
+        pStyle.textContent = '@keyframes arkibConsentPulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:0.35;transform:scale(0.82)}}';
+        document.head.appendChild(pStyle);
       }
+
+      btn.disabled = true;
+      btn.style.opacity = '';
+      btn.style.background = '';
+      btn.style.border = '';
+      btn.style.color = '';
+      btn.textContent = isEnConsent ? 'Checking face match…' : 'Menyemak padanan wajah…';
+
+      var checkStartedAt = Date.now();
+      function renderConsentLoading(elapsedSec) {
+        if (!cRes) return;
+        cRes.style.display = 'block';
+        cRes.style.borderColor = 'rgba(148, 163, 184, 0.35)';
+        cRes.style.color = '';
+        cRes.style.whiteSpace = 'normal';
+        var titleTxt = elapsedSec >= 2
+          ? (isEnConsent
+              ? ('Still working… (' + elapsedSec + 's) — generating a visual description locally.')
+              : ('Masih memproses… (' + elapsedSec + 's) — menjana penerangan visual secara tempatan.'))
+          : (isEnConsent ? 'Checking your image…' : 'Menyemak gambar anda…');
+        var subTxt = isEnConsent
+          ? 'Step 1: Scanning for a human face against public archive records. If no human face is found, local AI will describe the image instead (first check can take ~10–30s on CPU).'
+          : 'Langkah 1: Mengimbas wajah manusia berbanding rekod arkib awam. Jika tiada wajah manusia dikesan, AI tempatan akan menerangkan gambar ini (semakan pertama mungkin mengambil masa ~10–30s pada CPU).';
+        cRes.innerHTML =
+          '<div style="display:flex;align-items:center;gap:8px;font-weight:600;font-size:13px;margin-bottom:4px;">' +
+            '<span style="width:8px;height:8px;border-radius:999px;background:#38bdf8;display:inline-block;flex-shrink:0;animation:arkibConsentPulse 1.2s ease-in-out infinite;"></span>' +
+            '<span>' + titleTxt + '</span>' +
+          '</div>' +
+          '<div style="font-size:12px;opacity:0.8;line-height:1.45;">' + subTxt + '</div>';
+      }
+      renderConsentLoading(0);
+      var progressTimer = setInterval(function () {
+        var sec = Math.max(1, Math.floor((Date.now() - checkStartedAt) / 1000));
+        renderConsentLoading(sec);
+      }, 1000);
 
       var completedOk = false;
       var abortCtrl = (typeof AbortController === 'function') ? new AbortController() : null;
@@ -13143,6 +13182,7 @@
           throw new Error(isEnConsent ? 'Empty verification response from server.' : 'Jawapan semakan kosong daripada pelayan.');
         }
         var isZeroFace = /No human face detected|Tiada wajah manusia dikesan|No face detected|Tiada wajah dikesan/i.test(replyTxt);
+        var isVlmFallback = /temporarily unavailable|tidak tersedia buat masa ini/i.test(replyTxt);
         if (cRes) {
           cRes.style.display = 'block';
           cRes.style.borderColor = isZeroFace ? 'rgba(245, 158, 11, 0.45)' : 'rgba(16, 163, 127, 0.35)';
@@ -13182,7 +13222,14 @@
             return '<div>' + safe + '</div>';
           });
           cRes.innerHTML = htmlLines.join('');
-          if (isZeroFace) {
+          if (isVlmFallback) {
+            var warmNote = document.createElement('div');
+            warmNote.style.cssText = 'margin-top:6px;font-size:12px;opacity:0.8;font-style:italic;';
+            warmNote.textContent = isEnConsent
+              ? 'Local vision model may still be warming up — try clicking Retry in a few seconds.'
+              : 'Model penglihatan tempatan mungkin masih memanas — cuba klik Cuba Semula dalam beberapa saat.';
+            cRes.appendChild(warmNote);
+          } else if (isZeroFace) {
             var dynamicLabels = parseZeroFaceActionLabelsFromMarkdown(replyTxt);
             if (dynamicLabels.length) {
               cRes.appendChild(buildZeroFaceActionChips(isEnConsent, dynamicLabels));
@@ -13190,23 +13237,31 @@
           }
         }
         completedOk = true;
-        if (isZeroFace) {
+        if (isVlmFallback) {
           btn.disabled = false;
-          btn.textContent = origLabel;
+          btn.textContent = isEnConsent ? 'Retry' : 'Cuba Semula';
+        } else if (isZeroFace) {
+          btn.disabled = false;
+          btn.textContent = isEnConsent ? 'Check Again' : 'Semak Semula';
+          btn.style.opacity = '0.82';
+          btn.style.background = 'rgba(148, 163, 184, 0.16)';
+          btn.style.border = '1px solid rgba(148, 163, 184, 0.35)';
+          btn.style.color = 'inherit';
         } else {
           btn.textContent = isEnConsent ? 'Consent Recorded' : 'Persetujuan Direkodkan';
         }
       } catch (err) {
         var isTimeout = !!(err && err.name === 'AbortError');
         var errMsg = isTimeout
-          ? (isEnConsent ? 'Request timed out. Please try again.' : 'Permintaan melebihi had masa. Sila cuba semula.')
+          ? (isEnConsent ? 'Request timed out. Local vision model may still be warming up — try clicking Retry in a few seconds.' : 'Permintaan melebihi had masa. Model penglihatan tempatan mungkin masih memanas — cuba klik Cuba Semula dalam beberapa saat.')
           : ((err && err.message) ? err.message : String(err || 'Unknown error'));
         showConsentError((isEnConsent ? 'Face check failed: ' : 'Semakan wajah gagal: ') + errMsg);
       } finally {
+        clearInterval(progressTimer);
         clearTimeout(timeoutId);
         if (!completedOk) {
           btn.disabled = false;
-          btn.textContent = origLabel;
+          btn.textContent = isEnConsent ? 'Retry' : 'Cuba Semula';
         }
       }
     }, true);
