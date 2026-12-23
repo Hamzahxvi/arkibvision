@@ -478,6 +478,14 @@ pub fn admin_router(state: AdminState) -> Result<Router, String> {
             get(public_profile_photo),
         )
         .route(
+            "/public/profile-photo/{profile_slug}/{*filename}",
+            get(public_profile_tagged_photo),
+        )
+        .route(
+            "/admin/api/profile/photo-tags",
+            post(admin_auto_tag_profile_photo),
+        )
+        .route(
             "/staff/profile-photo/{profile_slug}/{*filename}",
             get(staff_profile_photo),
         )
@@ -1072,6 +1080,210 @@ async fn public_profile_photo(
             (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
         ],
         bytes,
+    )
+        .into_response()
+}
+
+/// Fail-closed helper for serving a specific named photo on a `public_archive` profile.
+/// Allowed ONLY when `guest_visibility == "public_archive"` AND (`filename == primary_photo`
+/// OR `photo_meta[filename].guest_visible == true`). Otherwise returns `None` (-> `404`).
+pub fn load_public_profile_named_photo_bytes_in_dir(
+    profile_dir: &std::path::Path,
+    slug: &str,
+    filename: &str,
+) -> Option<Vec<u8>> {
+    let clean_slug = slug.trim();
+    if clean_slug.is_empty()
+        || clean_slug.contains('/')
+        || clean_slug.contains('\\')
+        || clean_slug.contains("..")
+    {
+        return None;
+    }
+    let clean_name = safe_filename(filename)?;
+    let pdir = profile_dir.join(clean_slug);
+    let meta_raw = std::fs::read_to_string(pdir.join("metadata.json")).ok()?;
+    let meta: Value = serde_json::from_str(&meta_raw).ok()?;
+    let vis = crate::metadata::normalize_guest_visibility(
+        meta.get("guest_visibility").and_then(Value::as_str),
+    );
+    if vis != "public_archive" {
+        return None;
+    }
+    let primary_match = meta
+        .get("primary_photo")
+        .and_then(Value::as_str)
+        .and_then(safe_filename)
+        == Some(clean_name);
+    let photo_meta_map = meta
+        .as_object()
+        .map(crate::service::parse_photo_meta_map)
+        .unwrap_or_default();
+    let explicitly_guest_visible = photo_meta_map
+        .get(clean_name)
+        .map(|pm| pm.guest_visible)
+        .unwrap_or(false);
+    if !primary_match && !explicitly_guest_visible {
+        return None;
+    }
+    let path = pdir.join("images").join(clean_name);
+    if !path.is_file() {
+        return None;
+    }
+    let img = image::open(&path).ok()?;
+    let (w, h) = (img.width(), img.height());
+    let resized = if w.max(h) > 600 {
+        img.resize(600, 600, image::imageops::FilterType::Lanczos3)
+    } else {
+        img
+    };
+    let rgb = resized.to_rgb8();
+    let mut out = std::io::Cursor::new(Vec::new());
+    let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 85);
+    enc.encode_image(&rgb).ok()?;
+    Some(out.into_inner())
+}
+
+async fn public_profile_tagged_photo(
+    State(state): State<AdminState>,
+    AxumPath((slug, filename)): AxumPath<(String, String)>,
+) -> Response {
+    let svc = state.service.clone();
+    let bytes_opt = tokio::task::spawn_blocking(move || {
+        if svc.admin_profile_identity(slug.trim()).is_none() {
+            return None;
+        }
+        load_public_profile_named_photo_bytes_in_dir(&svc.cfg.profile_dir, &slug, &filename)
+    })
+    .await
+    .ok()
+    .flatten();
+    let Some(bytes) = bytes_opt else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    (
+        StatusCode::OK,
+        [
+            (header::CONTENT_TYPE, "image/jpeg"),
+            (header::CACHE_CONTROL, "public, max-age=300"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        ],
+        bytes,
+    )
+        .into_response()
+}
+
+#[derive(Deserialize)]
+struct AutoTagPhotoPayload {
+    slug: String,
+    #[serde(default)]
+    filename: String,
+}
+
+async fn admin_auto_tag_profile_photo(
+    State(state): State<AdminState>,
+    Json(payload): Json<AutoTagPhotoPayload>,
+) -> Response {
+    let slug = payload.slug.trim().to_string();
+    let Some(identity) = state.service.admin_profile_identity(&slug) else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "ok": false, "reason": "Profile not found." })),
+        )
+            .into_response();
+    };
+    let rec = state.service.admin_profile_record(&identity);
+    let images = rec
+        .get("images")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let target_raw = payload.filename.trim();
+    let targets: Vec<String> = if target_raw.is_empty() || target_raw.eq_ignore_ascii_case("all") {
+        images
+            .iter()
+            .filter_map(|im| {
+                let fn_str = im.get("filename").and_then(Value::as_str)?;
+                let has_tags = im
+                    .get("tags")
+                    .and_then(Value::as_array)
+                    .map(|a| !a.is_empty())
+                    .unwrap_or(false);
+                if target_raw.eq_ignore_ascii_case("all") && has_tags {
+                    None
+                } else {
+                    Some(fn_str.to_string())
+                }
+            })
+            .collect()
+    } else if let Some(clean) = safe_filename(target_raw) {
+        vec![clean.to_string()]
+    } else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "reason": "Invalid filename." })),
+        )
+            .into_response();
+    };
+
+    let pdir = state.service.cfg.profile_dir.join(&slug);
+    let meta_file = pdir.join("metadata.json");
+    let mut metadata: Map<String, Value> = fs::read_to_string(&meta_file)
+        .ok()
+        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default();
+    let mut pm_map = crate::service::parse_photo_meta_map(&metadata);
+
+    let mut tagged = Vec::new();
+    let mut warnings = Vec::new();
+    for fname in targets {
+        let img_path = pdir.join("images").join(&fname);
+        if !img_path.is_file() {
+            warnings.push(format!("{fname}: file not found"));
+            continue;
+        }
+        match state.service.auto_tag_profile_photo(&img_path).await {
+            Ok(mut pm) => {
+                if let Some(existing) = pm_map.get(&fname) {
+                    pm.guest_visible = existing.guest_visible;
+                }
+                tagged.push(json!({
+                    "filename": fname,
+                    "tags": pm.tags,
+                    "caption_ms": pm.caption_ms,
+                    "caption_en": pm.caption_en,
+                    "guest_visible": pm.guest_visible,
+                    "tagged_at": pm.tagged_at,
+                }));
+                pm_map.insert(fname, pm);
+            }
+            Err(err) => {
+                warnings.push(format!("{fname}: {err}"));
+            }
+        }
+    }
+
+    if !tagged.is_empty() {
+        metadata.insert(
+            "photo_meta".to_string(),
+            serde_json::to_value(&pm_map).unwrap_or_else(|_| json!({})),
+        );
+        let _ = fs::write(
+            &meta_file,
+            serde_json::to_string_pretty(&Value::Object(metadata)).unwrap_or_default(),
+        );
+    }
+
+    let updated_profile = state.service.admin_profile_record(&identity);
+    (
+        StatusCode::OK,
+        Json(json!({
+            "ok": !tagged.is_empty() || warnings.is_empty(),
+            "tagged": tagged,
+            "warnings": warnings,
+            "profile": updated_profile,
+        })),
     )
         .into_response()
 }
@@ -1836,6 +2048,23 @@ async fn admin_update_profile(
         metadata.insert("other_details".to_string(), Value::Object(other.clone()));
         metadata.insert("_replace_other".to_string(), Value::Bool(true));
     }
+    if let Some(Value::Object(pm_raw)) = payload.get("photo_meta") {
+        let mut clean_pm = Map::new();
+        for (fname, val) in pm_raw {
+            if let Some(clean_fn) = safe_filename(fname)
+                && let Ok(mut pm) = serde_json::from_value::<crate::service::PhotoMeta>(val.clone())
+            {
+                pm.tags = crate::service::normalize_photo_tags(&pm.tags);
+                pm.caption_ms = pm.caption_ms.trim().to_string();
+                pm.caption_en = pm.caption_en.trim().to_string();
+                pm.tagged_at = pm.tagged_at.trim().to_string();
+                if let Ok(v) = serde_json::to_value(&pm) {
+                    clean_pm.insert(clean_fn.to_string(), v);
+                }
+            }
+        }
+        metadata.insert("photo_meta".to_string(), Value::Object(clean_pm));
+    }
 
     let svc = state.service.clone();
     let (status, body) = tokio::task::spawn_blocking(move || {
@@ -2121,6 +2350,43 @@ async fn admin_update_profile_image(
         images_list.push(Value::Object(entry));
     }
     metadata.insert("images".to_string(), Value::Array(images_list));
+    let has_photo_meta_fields = payload.contains_key("tags")
+        || payload.contains_key("caption_ms")
+        || payload.contains_key("caption_en")
+        || payload.contains_key("guest_visible");
+    if has_photo_meta_fields {
+        let mut pm_map = crate::service::parse_photo_meta_map(&metadata);
+        let entry = pm_map.entry(clean_name.to_string()).or_default();
+        if let Some(tags_val) = payload.get("tags") {
+            let raw_tags: Vec<String> = if let Some(arr) = tags_val.as_array() {
+                arr.iter()
+                    .filter_map(Value::as_str)
+                    .map(String::from)
+                    .collect()
+            } else if let Some(s) = tags_val.as_str() {
+                s.split(',').map(|x| x.trim().to_string()).collect()
+            } else {
+                Vec::new()
+            };
+            entry.tags = crate::service::normalize_photo_tags(&raw_tags);
+            if entry.tagged_at.is_empty() && !entry.tags.is_empty() {
+                entry.tagged_at = chrono::Utc::now().to_rfc3339();
+            }
+        }
+        if let Some(cm) = payload.get("caption_ms").and_then(Value::as_str) {
+            entry.caption_ms = cm.trim().to_string();
+        }
+        if let Some(ce) = payload.get("caption_en").and_then(Value::as_str) {
+            entry.caption_en = ce.trim().to_string();
+        }
+        if let Some(gv) = payload.get("guest_visible").and_then(Value::as_bool) {
+            entry.guest_visible = gv;
+        }
+        metadata.insert(
+            "photo_meta".to_string(),
+            serde_json::to_value(&pm_map).unwrap_or_else(|_| json!({})),
+        );
+    }
     if let Ok(pretty) = serde_json::to_string_pretty(&Value::Object(metadata)) {
         let _ = fs::write(&meta_file, pretty);
     }
@@ -4338,6 +4604,27 @@ mod tests {
         assert!(!verify_staff_profile_photo_token("secret-key", "other_person", "secret_01.png", future_exp, &sig));
         assert!(!verify_staff_profile_photo_token("wrong-key", "restricted_person", "secret_01.png", future_exp, &sig));
         assert!(!verify_staff_profile_photo_token("secret-key", "restricted_person", "secret_01.png", future_exp, ""));
+
+        // 5. Named public photo route strictly requires BOTH public_archive AND (primary_photo OR guest_visible: true)
+        sample_img.save(pub_dir.join("extra_private.png")).unwrap();
+        sample_img.save(pub_dir.join("extra_public.png")).unwrap();
+        std::fs::write(
+            tmp.join("public_person").join("metadata.json"),
+            serde_json::to_string(&json!({
+                "identity": "Public Person",
+                "guest_visibility": "public_archive",
+                "primary_photo": "portrait_01.png",
+                "photo_meta": {
+                    "extra_private.png": { "tags": ["songkok"], "guest_visible": false },
+                    "extra_public.png": { "tags": ["batik"], "guest_visible": true }
+                }
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(load_public_profile_named_photo_bytes_in_dir(&tmp, "public_person", "extra_public.png").is_some());
+        assert!(load_public_profile_named_photo_bytes_in_dir(&tmp, "public_person", "extra_private.png").is_none());
+        assert!(load_public_profile_named_photo_bytes_in_dir(&tmp, "restricted_person", "secret_01.png").is_none());
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

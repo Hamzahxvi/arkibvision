@@ -1668,7 +1668,7 @@
         '</select></div>'
       ) : '') +
       (!profile ? '<div class="rf-field arkib-field full"><label class="arkib-label" for="rf-p-img">Face Photo (required)</label><input class="rf-input arkib-input" id="rf-p-img" type="file" accept=".jpg,.jpeg,.png,.webp,.bmp" required/></div>' : '') +
-      (profile ? '<div class="rf-field full"><label>Stored Photos (click to view/edit details; hover for × delete)</label><div class="rf-gallery" id="rf-p-gal"></div>' +
+      (profile ? '<div class="rf-field full"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px"><label style="margin:0">Stored Photos (click to view/edit details; hover for × delete)</label><button type="button" class="rf-btn rf-btn-sm" id="rf-p-autotag-all" title="Auto-tag all untagged photos with local Vision AI">' + RF_ICONS.sparkles + '<span>Auto-Tag All</span></button></div><div class="rf-gallery" id="rf-p-gal"></div>' +
         '<div id="rf-photo-meta" class="rf-box" style="display:none;margin-top:8px"></div>' +
         '<input class="rf-input" id="rf-p-addimg" type="file" accept=".jpg,.jpeg,.png,.webp,.bmp" style="margin-top:8px"/></div>' : '') +
       '<div class="rf-field full"><label>Address</label><input class="rf-input" id="rf-p-addr" value="' + esc(profile ? profile.address || '' : '') + '"/></div>' +
@@ -1735,10 +1735,16 @@
           box.innerHTML =
             '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px"><b>Photo: ' + esc(fn) + '</b>' +
             '<div style="display:flex;gap:6px;flex-wrap:wrap">' +
+            '<button type="button" class="rf-btn rf-btn-sm" id="rf-pm-autotag-btn" title="Generate structured visual tags & captions with Vision AI">' + RF_ICONS.sparkles + '<span>Auto-Tag with AI</span></button>' +
             '<button type="button" class="rf-btn rf-btn-sm" id="rf-pm-ai-btn" title="Generate AI description from image">' + RF_ICONS.sparkles + '<span>AI Suggest</span></button>' +
             '<button type="button" class="rf-btn rf-btn-sm" id="rf-pm-zoom">' + RF_ICONS.search + '<span>Enlarge</span></button>' +
             '<button type="button" class="rf-btn rf-btn-ok rf-btn-sm" id="rf-pm-save">Save photo details</button></div></div>' +
             '<div class="rf-form-grid">' +
+            '<div class="rf-field arkib-field full"><label class="arkib-label" for="rf-pm-tags">Visual Tags (comma-separated, e.g. songkok, green_shirt, batik)</label>' +
+            '<input class="rf-input arkib-input" id="rf-pm-tags" placeholder="e.g. male, portrait, songkok, green_shirt, batik" value="' + esc(Array.isArray(im.tags) ? im.tags.join(', ') : '') + '"/></div>' +
+            '<div class="rf-field arkib-field"><label class="arkib-label" for="rf-pm-cap-ms">Caption (BM · DBP)</label><input class="rf-input arkib-input" id="rf-pm-cap-ms" placeholder="Keterangan ringkas Bahasa Melayu…" value="' + esc(im.caption_ms || '') + '"/></div>' +
+            '<div class="rf-field arkib-field"><label class="arkib-label" for="rf-pm-cap-en">Caption (EN)</label><input class="rf-input arkib-input" id="rf-pm-cap-en" placeholder="Concise English caption…" value="' + esc(im.caption_en || '') + '"/></div>' +
+            '<div class="rf-field arkib-field full" style="display:flex;align-items:center;gap:8px;padding:4px 0"><input type="checkbox" id="rf-pm-guest-vis"' + (im.guest_visible ? ' checked' : '') + ' style="width:16px;height:16px;accent-color:#10a37f;cursor:pointer"/><label class="arkib-label" for="rf-pm-guest-vis" style="margin:0;cursor:pointer">Guest Visible (allow this photo in Guest public-archive tag searches when profile is Public Archive)</label></div>' +
             '<div class="rf-field arkib-field full"><label class="arkib-label" for="rf-pm-desc">Description</label>' +
             '<input class="rf-input arkib-input" id="rf-pm-desc" placeholder="Describe this photo (or use AI Suggest)…" value="' + esc(im.description || '') + '"/>' +
             '<div id="rf-pm-ai-slot"></div></div>' +
@@ -1747,6 +1753,43 @@
             '<div class="rf-field arkib-field"><label class="arkib-label" for="rf-pm-date">Date</label><input class="rf-input arkib-input" id="rf-pm-date" type="date" value="' + esc(im.date || '') + '"/></div>' +
             '<div class="rf-field arkib-field"><label class="arkib-label" for="rf-pm-time">Time</label><input class="rf-input arkib-input" id="rf-pm-time" type="time" value="' + esc(im.time || '') + '"/></div>' +
             '</div>';
+
+          var autoTagBtn = document.getElementById('rf-pm-autotag-btn');
+          if (autoTagBtn) {
+            autoTagBtn.onclick = async function () {
+              autoTagBtn.disabled = true;
+              var origHtml = autoTagBtn.innerHTML;
+              autoTagBtn.innerHTML = RF_ICONS.sparkles + '<span>Tagging…</span>';
+              try {
+                var tr = await api('/admin/api/profile/photo-tags', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ slug: cur.slug, filename: fn })
+                });
+                if (state.selectedPhoto !== fn) return;
+                if (tr.ok && tr.data && Array.isArray(tr.data.tagged) && tr.data.tagged.length) {
+                  var item = tr.data.tagged[0];
+                  var tagsEl = document.getElementById('rf-pm-tags');
+                  var capMsEl = document.getElementById('rf-pm-cap-ms');
+                  var capEnEl = document.getElementById('rf-pm-cap-en');
+                  if (tagsEl && Array.isArray(item.tags)) tagsEl.value = item.tags.join(', ');
+                  if (capMsEl && item.caption_ms) capMsEl.value = item.caption_ms;
+                  if (capEnEl && item.caption_en) capEnEl.value = item.caption_en;
+                  if (tr.data.profile) cur = tr.data.profile;
+                  toast('AI tags generated & saved (' + (item.tags ? item.tags.length : 0) + ' tags)');
+                  refreshAll(false);
+                } else {
+                  var warnMsg = (tr.data && tr.data.warnings && tr.data.warnings[0]) || (tr.data && tr.data.reason) || 'Ollama vision auto-tagging unavailable — you can still enter tags manually.';
+                  toast(warnMsg, false);
+                }
+              } catch (err) {
+                toast('Auto-Tag failed (you can enter tags manually): ' + err.message, false);
+              } finally {
+                autoTagBtn.disabled = false;
+                autoTagBtn.innerHTML = origHtml;
+              }
+            };
+          }
 
           async function fetchAiPhotoDesc() {
             var slot = document.getElementById('rf-pm-ai-slot');
@@ -1830,7 +1873,11 @@
                 photograph_by: document.getElementById('rf-pm-by').value,
                 location: document.getElementById('rf-pm-loc').value,
                 date: document.getElementById('rf-pm-date').value,
-                time: document.getElementById('rf-pm-time').value
+                time: document.getElementById('rf-pm-time').value,
+                tags: (document.getElementById('rf-pm-tags') ? document.getElementById('rf-pm-tags').value : ''),
+                caption_ms: (document.getElementById('rf-pm-cap-ms') ? document.getElementById('rf-pm-cap-ms').value : ''),
+                caption_en: (document.getElementById('rf-pm-cap-en') ? document.getElementById('rf-pm-cap-en').value : ''),
+                guest_visible: !!(document.getElementById('rf-pm-guest-vis') && document.getElementById('rf-pm-guest-vis').checked)
               })
             });
             if (r.ok && r.data.profile) {
@@ -1871,6 +1918,42 @@
 
     if (profile) {
       renderGal(profile);
+      var autoTagAllBtn = document.getElementById('rf-p-autotag-all');
+      if (autoTagAllBtn) {
+        autoTagAllBtn.onclick = async function () {
+          autoTagAllBtn.disabled = true;
+          var origHtml = autoTagAllBtn.innerHTML;
+          autoTagAllBtn.innerHTML = RF_ICONS.sparkles + '<span>Tagging all…</span>';
+          try {
+            var tr = await api('/admin/api/profile/photo-tags', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ slug: profile.slug, filename: 'all' })
+            });
+            if (tr.ok && tr.data && tr.data.profile) {
+              profile = tr.data.profile;
+              renderGal(profile);
+              var nTagged = Array.isArray(tr.data.tagged) ? tr.data.tagged.length : 0;
+              var warns = Array.isArray(tr.data.warnings) ? tr.data.warnings : [];
+              if (nTagged > 0) {
+                toast('Auto-tagged ' + nTagged + ' photo(s)' + (warns.length ? ' (' + warns.length + ' warning(s))' : ''));
+              } else if (warns.length) {
+                toast(warns[0], false);
+              } else {
+                toast('All photos already have tags');
+              }
+              refreshAll(false);
+            } else {
+              toast((tr.data && tr.data.reason) || 'Auto-Tag All failed (Ollama may be offline)', false);
+            }
+          } catch (err) {
+            toast('Auto-Tag All error: ' + err.message, false);
+          } finally {
+            autoTagAllBtn.disabled = false;
+            autoTagAllBtn.innerHTML = origHtml;
+          }
+        };
+      }
       document.getElementById('rf-p-addimg').onchange = async function (e) {
         if (!e.target.files[0]) return;
         var fd = new FormData();

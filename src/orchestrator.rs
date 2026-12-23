@@ -406,6 +406,300 @@ pub fn find_enrolled_profile_by_name(
     None
 }
 
+/// Extracts normalized bilingual (EN/BM) visual attribute tokens from a photo-search query.
+pub fn extract_photo_tag_query_tokens(prompt: &str) -> Vec<String> {
+    let low = prompt.trim().to_ascii_lowercase();
+    if low.is_empty() {
+        return Vec::new();
+    }
+    let synonym_rules: &[(&[&str], &str)] = &[
+        (&["songkok", "kopiah"], "songkok"),
+        (&["baju melayu", "baju_melayu"], "baju_melayu"),
+        (&["baju kurung", "baju_kurung"], "baju_kurung"),
+        (&["batik"], "batik"),
+        (&["rambut panjang", "long hair", "long_hair"], "long_hair"),
+        (&["rambut pendek", "short hair", "short_hair"], "short_hair"),
+        (&["rambut hitam", "black hair", "black_hair"], "black_hair"),
+        (&["latar putih", "white background", "white_background"], "white_background"),
+        (&["cermin mata", "eyeglasses", "spectacles", "glasses", "spek"], "glasses"),
+        (&["tudung", "hijab", "headscarf"], "tudung"),
+        (&["topi", "cap", "hat"], "cap"),
+        (&["misai", "mustache", "moustache"], "mustache"),
+        (&["janggut", "beard"], "beard"),
+        (&["goatee"], "goatee"),
+        (&["hijau", "green"], "green"),
+        (&["hitam", "black"], "black"),
+        (&["putih", "white"], "white"),
+        (&["merah", "red"], "red"),
+        (&["biru", "blue"], "blue"),
+        (&["kuning", "yellow"], "yellow"),
+        (&["kemeja", "shirt", "baju"], "shirt"),
+        (&["jaket", "jacket"], "jacket"),
+        (&["suit", "kot", "blazer"], "suit"),
+        (&["lelaki", "male"], "male"),
+        (&["perempuan", "wanita", "female"], "female"),
+        (&["potret", "portrait"], "portrait"),
+    ];
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut matched_phrases = Vec::new();
+    for &(phrases, canonical) in synonym_rules {
+        for &ph in phrases {
+            let hit = if ph.contains(' ') || ph.contains('_') {
+                low.contains(ph)
+            } else {
+                low.split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                    .any(|w| w == ph)
+            };
+            if hit {
+                let already_covered = (canonical == "white" && matched_phrases.contains(&"white_background"))
+                    || (canonical == "black" && matched_phrases.contains(&"black_hair"))
+                    || (canonical == "shirt"
+                        && (matched_phrases.contains(&"baju_melayu")
+                            || matched_phrases.contains(&"baju_kurung")));
+                if !already_covered && seen.insert(canonical.to_string()) {
+                    out.push(canonical.to_string());
+                    matched_phrases.push(canonical);
+                }
+                break;
+            }
+        }
+    }
+    out
+}
+
+/// Returns true when the prompt is asking to find/show photos matching visual attributes.
+pub fn is_photo_attribute_search_prompt(prompt: &str) -> bool {
+    let low = prompt.trim().to_ascii_lowercase();
+    let has_photo_cue = low.contains("photo")
+        || low.contains("picture")
+        || low.contains("image")
+        || low.contains("gambar")
+        || low.contains("foto")
+        || low.contains("tunjuk")
+        || low.contains("show me")
+        || low.contains("wearing")
+        || low.contains("wear ")
+        || low.contains("pakai")
+        || low.contains("bersongkok");
+    has_photo_cue && !extract_photo_tag_query_tokens(&low).is_empty()
+}
+
+/// Pure fast tag-based photo matcher (zero Ollama calls).
+/// When `guest_only == true`, strictly requires `profile["guest_visibility"] == "public_archive"`
+/// AND `image["guest_visible"] == true`.
+pub fn match_profile_photos_by_tags(
+    profile: &Value,
+    query_tokens: &[String],
+    guest_only: bool,
+) -> Vec<(String, Vec<String>, String)> {
+    if query_tokens.is_empty() {
+        return Vec::new();
+    }
+    if guest_only {
+        let vis = crate::metadata::normalize_guest_visibility(
+            profile.get("guest_visibility").and_then(Value::as_str),
+        );
+        if vis != "public_archive" {
+            return Vec::new();
+        }
+    }
+    let Some(images) = profile.get("images").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let mut matches = Vec::new();
+    for im in images {
+        if guest_only && !im.get("guest_visible").and_then(Value::as_bool).unwrap_or(false) {
+            continue;
+        }
+        let Some(fname) = im.get("filename").and_then(Value::as_str) else {
+            continue;
+        };
+        let tags: Vec<String> = im
+            .get("tags")
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(Value::as_str)
+                    .map(|s| s.to_ascii_lowercase())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let cap_en = im.get("caption_en").and_then(Value::as_str).unwrap_or("");
+        let cap_ms = im.get("caption_ms").and_then(Value::as_str).unwrap_or("");
+        let desc = im.get("description").and_then(Value::as_str).unwrap_or("");
+        let hay = format!(
+            "{} {} {} {}",
+            tags.join(" "),
+            cap_en.to_ascii_lowercase(),
+            cap_ms.to_ascii_lowercase(),
+            desc.to_ascii_lowercase()
+        );
+        let all_match = query_tokens.iter().all(|tok| {
+            let t = tok.as_str();
+            let direct = tags.iter().any(|tg| tg == t || tg.contains(t)) || hay.contains(t);
+            if direct {
+                return true;
+            }
+            match t {
+                "cap" => tags.iter().any(|tg| tg.contains("hat") || tg.contains("cap")) || hay.contains("hat") || hay.contains("topi"),
+                "songkok" => hay.contains("kopiah"),
+                "tudung" => hay.contains("hijab") || hay.contains("headscarf"),
+                "glasses" => hay.contains("cermin mata") || hay.contains("spek"),
+                "mustache" => hay.contains("misai") || hay.contains("moustache"),
+                "beard" => hay.contains("janggut"),
+                "long_hair" => hay.contains("long hair") || hay.contains("rambut panjang"),
+                "short_hair" => hay.contains("short hair") || hay.contains("rambut pendek"),
+                "white_background" => hay.contains("white background") || hay.contains("latar putih"),
+                "baju_melayu" => hay.contains("baju melayu"),
+                "baju_kurung" => hay.contains("baju kurung"),
+                "green" => hay.contains("hijau"),
+                "black" => hay.contains("hitam"),
+                "white" => hay.contains("putih"),
+                "red" => hay.contains("merah"),
+                "blue" => hay.contains("biru"),
+                "shirt" => hay.contains("baju") || hay.contains("kemeja"),
+                _ => false,
+            }
+        });
+        if all_match {
+            let caption = if !cap_en.is_empty() {
+                cap_en.to_string()
+            } else if !cap_ms.is_empty() {
+                cap_ms.to_string()
+            } else {
+                String::new()
+            };
+            matches.push((fname.to_string(), tags, caption));
+        }
+    }
+    matches
+}
+
+/// Finds an enrolled profile referenced inside a photo-attribute search prompt (or falls back to
+/// `fallback_name` from recent conversation history).
+pub fn resolve_profile_for_photo_tag_search(
+    service: &ArkibService,
+    prompt: &str,
+    fallback_name: Option<&str>,
+) -> Option<(String, Value)> {
+    let low = prompt.trim().to_ascii_lowercase();
+    if let Ok(entries) = std::fs::read_dir(&service.cfg.profile_dir) {
+        let mut best: Option<(usize, String)> = None;
+        for entry in entries.flatten() {
+            let meta_path = entry.path().join("metadata.json");
+            if let Ok(raw) = std::fs::read_to_string(&meta_path)
+                && let Ok(v) = serde_json::from_str::<Value>(&raw)
+                && let Some(id) = v.get("identity").and_then(Value::as_str)
+            {
+                let clean = id.trim();
+                let id_low = clean.to_ascii_lowercase();
+                if id_low.len() >= 3 && low.contains(&id_low) {
+                    let score = id_low.len();
+                    if best.as_ref().map(|(s, _)| score > *s).unwrap_or(true) {
+                        best = Some((score, clean.to_string()));
+                    }
+                }
+            }
+        }
+        if let Some((_, name)) = best {
+            return Some((name.clone(), service.admin_profile_record(&name)));
+        }
+    }
+    if let Some(fb) = fallback_name {
+        return find_enrolled_profile_by_name(service, fb);
+    }
+    None
+}
+
+/// Formats fast tag-search results for Staff (signed `/staff/profile-photo/...`) or Guest
+/// (strictly approved `/public/profile-photo/{slug}/{filename}` only).
+pub fn format_tagged_photo_search_card(
+    cfg: &crate::config::AppConfig,
+    name: &str,
+    profile: &Value,
+    query_tokens: &[String],
+    matches: &[(String, Vec<String>, String)],
+    is_staff: bool,
+    is_en: bool,
+) -> String {
+    let slug = profile
+        .get("slug")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let port = cfg.port;
+    let query_disp = query_tokens.join(", ");
+    let mut out = if is_staff {
+        if is_en {
+            format!("### Matching Profile Photos — {name}\n\n**Filter:** `{query_disp}`\n\n")
+        } else {
+            format!("### Foto Profil Sepadan — {name}\n\n**Penapis:** `{query_disp}`\n\n")
+        }
+    } else if is_en {
+        format!("### Public Archive Photos — {name}\n\n**Filter:** `{query_disp}`\n\n")
+    } else {
+        format!("### Foto Arkib Awam — {name}\n\n**Penapis:** `{query_disp}`\n\n")
+    };
+
+    if matches.is_empty() {
+        if is_staff {
+            if is_en {
+                out.push_str(&format!(
+                    "No tagged photos matched `{query_disp}` for **{name}**.\n\n\
+                     *Tip: Open **Admin Portal → People → Edit Person → Stored Photos** and click **Auto-Tag with AI** (or edit tags manually) to index all reference photos.*"
+                ));
+            } else {
+                out.push_str(&format!(
+                    "Tiada foto bertag yang sepadan dengan `{query_disp}` bagi **{name}**.\n\n\
+                     *Petua: Buka **Portal Admin → People → Edit Person → Stored Photos** dan klik **Auto-Tag with AI** (atau sunting tag secara manual) untuk mengindeks semua foto rujukan.*"
+                ));
+            }
+        }
+        return out.trim_end().to_string();
+    }
+
+    let exp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+        + 900;
+    for (fname, tags, caption) in matches.iter().take(6) {
+        let url = if is_staff {
+            let sig = crate::admin::sign_staff_profile_photo_token(
+                &cfg.admin_key,
+                slug,
+                fname,
+                exp,
+            );
+            format!("http://localhost:{port}/staff/profile-photo/{slug}/{fname}?exp={exp}&sig={sig}")
+        } else {
+            format!("http://localhost:{port}/public/profile-photo/{slug}/{fname}")
+        };
+        out.push_str(&format!("![{name}]({url})\n"));
+        if !caption.is_empty() {
+            out.push_str(&format!("{caption}\n"));
+        }
+        if !tags.is_empty() {
+            let tag_str = tags
+                .iter()
+                .take(10)
+                .map(|t| format!("`{t}`"))
+                .collect::<Vec<_>>()
+                .join(" ");
+            out.push_str(&format!("**{}:** {tag_str}\n", if is_en { "Tags" } else { "Tag" }));
+        }
+        out.push('\n');
+    }
+    if !is_staff {
+        if is_en {
+            out.push_str("*Only public-archive photos explicitly approved for guest viewing are shown.*");
+        } else {
+            out.push_str("*Hanya foto arkib awam yang diluluskan secara rasmi untuk paparan tetamu dipaparkan.*");
+        }
+    }
+    out.trim_end().to_string()
+}
+
 /// Returns true when a Guest follow-up asks for restricted attributes (Private Data, street Address,
 /// or VLM visual appearance description of an uploaded photo).
 pub fn is_guest_restricted_attribute_query(prompt: &str) -> bool {
@@ -1140,6 +1434,68 @@ pub async fn evaluate_guest_face_turn(
     let sticky = ctx.prior_guest_face_turn || is_guest_session_face_sticky(&ctx.session_id_hash);
 
     let img_p = image_path.unwrap_or("").trim();
+
+    // 0a-pre. Guest fast tag-based photo search (ONLY when profile is `public_archive` AND matching photo has `guest_visible == true`)
+    if img_p.is_empty() && is_photo_attribute_search_prompt(prompt_only) {
+        let tokens = extract_photo_tag_query_tokens(prompt_only);
+        if let Some((matched_name, profile)) =
+            resolve_profile_for_photo_tag_search(service, prompt_only, ctx.disclosed_public_profile.as_deref())
+        {
+            let pub_matches = match_profile_photos_by_tags(&profile, &tokens, true);
+            if !pub_matches.is_empty() {
+                let reference = next_guest_face_reference();
+                trace_update_last(
+                    if is_en { "Public archive photo search complete" } else { "Carian foto arkib awam selesai" },
+                    if is_en { "Matched approved guest-visible public archive photos" } else { "Foto arkib awam yang diluluskan ditemui" },
+                    "done",
+                );
+                append_guest_face_audit(
+                    &base_dir,
+                    &GuestFaceAuditRecord {
+                        reference,
+                        guest_session_id: ctx.session_id_hash.clone(),
+                        role: "guest".to_string(),
+                        status: "PUBLIC ARCHIVE PHOTOS".to_string(),
+                        confidence_band: ConfidenceBand::None.as_str().to_string(),
+                        timestamp: chrono::Utc::now().to_rfc3339(),
+                        policy_decision: "public_archive_disclosed".to_string(),
+                        consent_granted: ctx.consent_granted,
+                        consent_version: ctx.consent_version.clone(),
+                    },
+                );
+                return Some(format_tagged_photo_search_card(
+                    &service.cfg,
+                    &matched_name,
+                    &profile,
+                    &tokens,
+                    &pub_matches,
+                    false,
+                    is_en,
+                ));
+            }
+        }
+        let reference = next_guest_face_reference();
+        trace_update_last(
+            if is_en { "Checking guest session policy" } else { "Menyemak dasar sesi tetamu" },
+            if is_en { "No guest-visible public photos matched this request" } else { "Tiada foto awam yang dibenarkan untuk tetamu sepadan dengan permintaan ini" },
+            "done",
+        );
+        append_guest_face_audit(
+            &base_dir,
+            &GuestFaceAuditRecord {
+                reference: reference.clone(),
+                guest_session_id: ctx.session_id_hash.clone(),
+                role: "guest".to_string(),
+                status: GuestFaceStatus::NotPermitted.as_en_label().to_string(),
+                confidence_band: ConfidenceBand::None.as_str().to_string(),
+                timestamp: chrono::Utc::now().to_rfc3339(),
+                policy_decision: "denied_identity_query".to_string(),
+                consent_granted: ctx.consent_granted,
+                consent_version: ctx.consent_version.clone(),
+            },
+        );
+        return Some(format_guest_face_card(GuestFaceStatus::NotPermitted, &reference, is_en));
+    }
 
     // 0a. Sticky follow-up carve-out for previously disclosed `public_archive` profiles
     if img_p.is_empty()
@@ -7542,7 +7898,8 @@ pub async fn run_orchestrator_turn_with_context(
         let sticky = ctx.prior_guest_face_turn || is_guest_session_face_sticky(&ctx.session_id_hash);
         let should_gate = guest_turn_requires_face_gate(user_text, has_img, sticky)
             || ctx.disclosed_public_profile.is_some()
-            || extract_person_lookup_query(&prompt_only).is_some();
+            || extract_person_lookup_query(&prompt_only).is_some()
+            || (!has_img && is_photo_attribute_search_prompt(&prompt_only));
         if should_gate
             && let Some(guest_reply) = evaluate_guest_face_turn(
                 service,
@@ -7556,6 +7913,36 @@ pub async fn run_orchestrator_turn_with_context(
             return guest_reply;
         }
     }
+    // Staff fast tag-based photo search (zero live Ollama vision calls!)
+    if ctx.role == AccessRole::Staff
+        && !has_img
+        && is_photo_attribute_search_prompt(&prompt_only)
+        && let Some((matched_name, profile)) =
+            resolve_profile_for_photo_tag_search(service, &prompt_only, ctx.disclosed_public_profile.as_deref())
+    {
+        let is_en = prefers_english_for_image_prompt(&prompt_only);
+        let tokens = extract_photo_tag_query_tokens(&prompt_only);
+        let hits = match_profile_photos_by_tags(&profile, &tokens, false);
+        trace_update_last(
+            if is_en { "Photo tag search complete" } else { "Carian tag foto selesai" },
+            if is_en {
+                format!("Matched {} tagged photo(s) for {matched_name}", hits.len())
+            } else {
+                format!("{} foto bertag sepadan ditemui bagi {matched_name}", hits.len())
+            },
+            "done",
+        );
+        return format_tagged_photo_search_card(
+            &service.cfg,
+            &matched_name,
+            &profile,
+            &tokens,
+            &hits,
+            true,
+            is_en,
+        );
+    }
+
     if let Some(meta_reply) = try_handle_meta_command(service, user_text, image_path.as_deref()).await {
         trace_update_last("Menyemak permintaan...", "Selesai", "done");
         return meta_reply;
@@ -8784,5 +9171,87 @@ mod tests {
         assert!(empty_hits.is_empty());
 
         let _ = std::fs::remove_dir_all(&tmp_root);
+    }
+
+    #[test]
+    fn test_photo_meta_defaults_bilingual_tag_search_and_guest_visibility_gate() {
+        // 1. Missing photo_meta deserializes cleanly and guest_visible defaults strictly to false
+        let legacy_meta: serde_json::Map<String, Value> = serde_json::from_value(json!({
+            "identity": "Legacy Person"
+        }))
+        .unwrap();
+        assert!(crate::service::parse_photo_meta_map(&legacy_meta).is_empty());
+
+        let partial_pm: crate::service::PhotoMeta =
+            serde_json::from_value(json!({ "tags": ["Songkok", "Green Shirt", "songkok"] })).unwrap();
+        assert!(!partial_pm.guest_visible, "guest_visible must default strictly to false");
+        assert_eq!(
+            crate::service::normalize_photo_tags(&partial_pm.tags),
+            vec!["songkok".to_string(), "green_shirt".to_string()]
+        );
+
+        // 2. Bilingual EN & BM tag matching (zero Ollama calls)
+        let en_tokens = extract_photo_tag_query_tokens("show me lando zawawi wearing songkok and green shirt");
+        assert!(en_tokens.contains(&"songkok".to_string()) && en_tokens.contains(&"green".to_string()) && en_tokens.contains(&"shirt".to_string()));
+        let bm_tokens = extract_photo_tag_query_tokens("tunjuk gambar lando zawawi pakai songkok baju hijau");
+        assert!(bm_tokens.contains(&"songkok".to_string()) && bm_tokens.contains(&"green".to_string()) && bm_tokens.contains(&"shirt".to_string()));
+        assert!(is_photo_attribute_search_prompt("tunjuk gambar lando zawawi pakai songkok"));
+        assert!(prefers_english_for_image_prompt("show me lando zawawi wearing songkok"));
+        assert!(!prefers_english_for_image_prompt("tunjuk gambar lando zawawi pakai songkok"));
+
+        // 3. Staff sees all tagged photos; Guest ONLY sees photos where BOTH guest_visibility == public_archive AND guest_visible == true
+        let pub_profile = json!({
+            "slug": "Lando_Zawawi",
+            "identity": "Lando Zawawi",
+            "guest_visibility": "public_archive",
+            "images": [
+                {
+                    "filename": "photo_songkok.jpg",
+                    "tags": ["male", "adult", "songkok", "green_shirt", "portrait"],
+                    "caption_en": "Portrait wearing a black songkok and green shirt.",
+                    "caption_ms": "Potret memakai songkok hitam dan baju hijau.",
+                    "guest_visible": false
+                },
+                {
+                    "filename": "photo_batik_public.jpg",
+                    "tags": ["male", "batik", "songkok", "portrait"],
+                    "caption_en": "Public archive portrait wearing batik and songkok.",
+                    "caption_ms": "Potret arkib awam memakai batik dan songkok.",
+                    "guest_visible": true
+                }
+            ]
+        });
+
+        let staff_hits = match_profile_photos_by_tags(&pub_profile, &["songkok".to_string()], false);
+        assert_eq!(staff_hits.len(), 2, "Staff must see both songkok photos");
+
+        let staff_green = match_profile_photos_by_tags(&pub_profile, &en_tokens, false);
+        assert_eq!(staff_green.len(), 1);
+        assert_eq!(staff_green[0].0, "photo_songkok.jpg");
+
+        let guest_hits = match_profile_photos_by_tags(&pub_profile, &["songkok".to_string()], true);
+        assert_eq!(guest_hits.len(), 1, "Guest must ONLY see guest_visible == true photo");
+        assert_eq!(guest_hits[0].0, "photo_batik_public.jpg");
+
+        // Guest searching for green_shirt (guest_visible: false) returns empty -> fails closed to Not permitted
+        let guest_green = match_profile_photos_by_tags(&pub_profile, &en_tokens, true);
+        assert!(guest_green.is_empty(), "Guest must NOT see guest_visible == false photo");
+
+        // Restricted profile returns empty for Guest even if a photo had guest_visible: true
+        let mut restricted_profile = pub_profile.clone();
+        restricted_profile["guest_visibility"] = json!("restricted");
+        assert!(
+            match_profile_photos_by_tags(&restricted_profile, &["songkok".to_string()], true).is_empty(),
+            "Restricted profile must fail closed for Guest"
+        );
+
+        // 4. Staff card emits signed /staff/profile-photo/ URL; Guest card emits /public/profile-photo/ URL
+        let cfg = crate::config::AppConfig::load();
+        let staff_card = format_tagged_photo_search_card(&cfg, "Lando Zawawi", &pub_profile, &en_tokens, &staff_green, true, true);
+        assert!(staff_card.contains("/staff/profile-photo/Lando_Zawawi/photo_songkok.jpg?exp=") && staff_card.contains("&sig="));
+
+        let guest_card = format_tagged_photo_search_card(&cfg, "Lando Zawawi", &pub_profile, &["songkok".to_string()], &guest_hits, false, true);
+        assert!(guest_card.contains("/public/profile-photo/Lando_Zawawi/photo_batik_public.jpg"));
+        assert!(!guest_card.contains("/staff/profile-photo/") && !guest_card.contains("photo_songkok.jpg"));
     }
 }

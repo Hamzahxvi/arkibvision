@@ -56,6 +56,65 @@ struct CacheEntry {
     cached_from: String,
 }
 
+/// Per-photo structured visual metadata stored in `metadata.json["photo_meta"][filename]`.
+/// Fail-closed: `guest_visible` defaults strictly to `false` when absent.
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+pub struct PhotoMeta {
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub caption_ms: String,
+    #[serde(default)]
+    pub caption_en: String,
+    #[serde(default)]
+    pub guest_visible: bool,
+    #[serde(default)]
+    pub tagged_at: String,
+}
+
+/// Normalizes raw tag strings to lowercase `snake_case`, stripping punctuation and deduplicating.
+pub fn normalize_photo_tags<S: AsRef<str>>(raw: &[S]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    for item in raw {
+        let mut s = String::new();
+        let mut prev_us = false;
+        for ch in item.as_ref().trim().to_ascii_lowercase().chars() {
+            if ch.is_ascii_alphanumeric() {
+                s.push(ch);
+                prev_us = false;
+            } else if matches!(ch, ' ' | '-' | '_' | '/') {
+                if !s.is_empty() && !prev_us {
+                    s.push('_');
+                    prev_us = true;
+                }
+            }
+        }
+        let clean = s.trim_matches('_').to_string();
+        if clean.len() >= 2 && seen.insert(clean.clone()) {
+            out.push(clean);
+        }
+    }
+    out
+}
+
+/// Parses optional `photo_meta` map from profile `metadata.json` (backward compatible when absent).
+pub fn parse_photo_meta_map(metadata: &Map<String, Value>) -> BTreeMap<String, PhotoMeta> {
+    let mut out = BTreeMap::new();
+    if let Some(obj) = metadata.get("photo_meta").and_then(Value::as_object) {
+        for (fname, val) in obj {
+            if let Ok(mut pm) = serde_json::from_value::<PhotoMeta>(val.clone()) {
+                pm.tags = normalize_photo_tags(&pm.tags);
+                pm.caption_ms = pm.caption_ms.trim().to_string();
+                pm.caption_en = pm.caption_en.trim().to_string();
+                pm.tagged_at = pm.tagged_at.trim().to_string();
+                out.insert(fname.clone(), pm);
+            }
+        }
+    }
+    out
+}
+
 pub struct ArkibService {
     pub cfg: AppConfig,
     pub engine: Arc<FaceEngine>,
@@ -3550,6 +3609,7 @@ impl ArkibService {
             }
         }
 
+        let photo_meta_map = parse_photo_meta_map(&metadata);
         let mut images = Vec::new();
         let images_dir = pdir.join("images");
         if let Ok(entries) = fs::read_dir(&images_dir) {
@@ -3579,6 +3639,7 @@ impl ArkibService {
                     .unwrap_or("")
                     .to_string();
                 let img_meta = meta_images_by_name.get(&fname);
+                let pmeta = photo_meta_map.get(&fname).cloned().unwrap_or_default();
                 let field = |k: &str| -> String {
                     img_meta
                         .and_then(|m| m.get(k))
@@ -3595,6 +3656,11 @@ impl ArkibService {
                     "location": field("location"),
                     "date": field("date"),
                     "time": field("time"),
+                    "tags": pmeta.tags,
+                    "caption_ms": pmeta.caption_ms,
+                    "caption_en": pmeta.caption_en,
+                    "guest_visible": pmeta.guest_visible,
+                    "tagged_at": pmeta.tagged_at,
                 }));
             }
         }
@@ -3686,9 +3752,124 @@ impl ArkibService {
             "primary_photo": chosen_photo.unwrap_or_default(),
             "public_photo_url": public_photo_url,
             "staff_photo_url": staff_photo_url,
+            "photo_meta": serde_json::to_value(&photo_meta_map).unwrap_or_else(|_| json!({})),
             "other_details": Value::Object(normalize_other_details(metadata.get("other_details"))),
             "vector_count": vector_count,
             "images": images,
+        })
+    }
+
+    /// Calls local Ollama vision model (`qwen3-vl:4b`) with structured JSON schema output
+    /// (`temperature: 0`) to generate normalized snake_case visual tags plus concise BM (DBP) & EN captions.
+    pub async fn auto_tag_profile_photo(&self, image_path: &Path) -> Result<PhotoMeta, String> {
+        let p = image_path.to_path_buf();
+        let b64 = tokio::task::spawn_blocking(move || -> Result<String, String> {
+            let img = image::open(&p).map_err(|e| format!("Failed to open image: {e}"))?;
+            let (w, h) = (img.width(), img.height());
+            let resized = if w.max(h) > 768 {
+                img.resize(768, 768, image::imageops::FilterType::Lanczos3)
+            } else {
+                img
+            };
+            let rgb = resized.to_rgb8();
+            let mut buf = std::io::Cursor::new(Vec::new());
+            let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut buf, 82);
+            enc.encode_image(&rgb)
+                .map_err(|e| format!("JPEG encode failed: {e}"))?;
+            use base64::Engine as _;
+            Ok(base64::engine::general_purpose::STANDARD.encode(buf.into_inner()))
+        })
+        .await
+        .map_err(|e| format!("Image prep task failed: {e}"))??;
+
+        let schema = json!({
+            "type": "object",
+            "properties": {
+                "tags": {
+                    "type": "array",
+                    "items": { "type": "string" }
+                },
+                "caption_ms": { "type": "string" },
+                "caption_en": { "type": "string" }
+            },
+            "required": ["tags", "caption_ms", "caption_en"]
+        });
+
+        let prompt = "Analyze this archival portrait photo and return JSON with:\n\
+            1. \"tags\": 6-14 concise lowercase snake_case visual tags describing only clearly visible attributes: gender/age group if apparent (e.g. male, female, adult), headwear (songkok, tudung, cap, hat), clothing type and color (batik, baju_melayu, green_shirt, black_shirt, suit, jacket), hair length/color (long_hair, short_hair, black_hair), facial hair (mustache, goatee, beard), eyewear (glasses), framing (portrait, headshot, full_body), and background/setting (white_background, outdoor, indoor).\n\
+            2. \"caption_ms\": one concise factual sentence in standard Bahasa Melayu Malaysia (DBP, no Indonesian words).\n\
+            3. \"caption_en\": one concise factual sentence in English.\n\
+            Do not guess names or unseen attributes.";
+
+        let body = json!({
+            "model": self.cfg.vision_model,
+            "stream": false,
+            "think": false,
+            "keep_alive": "30m",
+            "format": schema,
+            "options": {
+                "temperature": 0,
+                "num_predict": 512,
+                "num_ctx": 4096
+            },
+            "messages": [{
+                "role": "user",
+                "content": prompt,
+                "images": [b64],
+            }],
+        });
+
+        let resp = self
+            .http
+            .post(&self.cfg.ollama_url)
+            .timeout(std::time::Duration::from_secs(180))
+            .json(&body)
+            .send()
+            .await
+            .map_err(|e| format!("Ollama vision request failed (is Ollama running?): {e}"))?;
+        if !resp.status().is_success() {
+            return Err(format!("Ollama returned HTTP {}", resp.status()));
+        }
+        let data: Value = resp
+            .json()
+            .await
+            .map_err(|e| format!("Invalid Ollama response JSON: {e}"))?;
+        let raw_content = data
+            .get("message")
+            .and_then(|m| m.get("content"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim();
+        let parsed: Value = serde_json::from_str(raw_content)
+            .map_err(|e| format!("Failed to parse structured tag JSON: {e}"))?;
+        let raw_tags: Vec<String> = parsed
+            .get("tags")
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(Value::as_str)
+                    .map(String::from)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let caption_ms = parsed
+            .get("caption_ms")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let caption_en = parsed
+            .get("caption_en")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        Ok(PhotoMeta {
+            tags: normalize_photo_tags(&raw_tags),
+            caption_ms,
+            caption_en,
+            guest_visible: false,
+            tagged_at: chrono::Utc::now().to_rfc3339(),
         })
     }
 
