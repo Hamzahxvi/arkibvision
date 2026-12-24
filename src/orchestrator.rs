@@ -7359,6 +7359,80 @@ pub fn resolve_translation_source_text(
     }
 }
 
+fn is_malay_target_language(target_language: &str) -> bool {
+    let t = target_language.trim().to_ascii_lowercase();
+    t.is_empty()
+        || t == "ms"
+        || t.starts_with("ms-")
+        || t.starts_with("ms_")
+        || t == "bm"
+        || t.contains("malay")
+        || t.contains("melayu")
+        || t.contains("dbp")
+}
+
+fn preserve_case_replacement(matched: &str, replacement: &str) -> String {
+    if matched.chars().any(char::is_alphabetic)
+        && matched.chars().all(|c| !c.is_alphabetic() || c.is_uppercase())
+    {
+        return replacement.to_uppercase();
+    }
+    if matched.chars().next().is_some_and(char::is_uppercase) {
+        let mut chars = replacement.chars();
+        if let Some(first) = chars.next() {
+            return format!("{}{}", first.to_uppercase(), chars.as_str());
+        }
+    }
+    replacement.to_string()
+}
+
+/// Deterministic DBP `ms-MY` post-processing pass applied to `dbp_translator` output
+/// when translating into Bahasa Malaysia so local LLM output never leaks common Indonesianisms
+/// or an unlocalized English `Translation of Document` heading.
+pub fn postprocess_dbp_malay_output(text: &str, target_language: &str) -> String {
+    if text.is_empty() || !is_malay_target_language(target_language) {
+        return text.to_string();
+    }
+
+    static DBP_POSTPROCESS_RULES: OnceLock<Vec<(regex::Regex, &'static str)>> = OnceLock::new();
+    let rules = DBP_POSTPROCESS_RULES.get_or_init(|| {
+        let raw_rules: &[(&str, &'static str)] = &[
+            (r"(?i)\bTranslation of Document\b", "Terjemahan Dokumen"),
+            (r"(?i)\bpribadi\b", "peribadi"),
+            (r"(?i)\bproyek\b", "projek"),
+            (r"(?i)\breferensi\b", "rujukan"),
+            (r"(?i)\bperusahaan\b", "syarikat"),
+            (r"(?i)\blayanan\b", "perkhidmatan"),
+            (r"(?i)\botomatis\b", "automatik"),
+            (r"(?i)\bjuni\b", "Jun"),
+            (r"(?i)\bagustus\b", "Ogos"),
+            (r"(?i)\barsip\b", "arkib"),
+            (r"(?i)\bpublik\b", "awam"),
+            (r"(?i)\binformasi\b", "maklumat"),
+            (r"(?i)\bpencarian\b", "carian"),
+        ];
+        raw_rules
+            .iter()
+            .map(|&(pattern, replacement)| {
+                (
+                    regex::Regex::new(pattern).expect("valid DBP post-process regex"),
+                    replacement,
+                )
+            })
+            .collect()
+    });
+
+    let mut out = text.to_string();
+    for (re, replacement) in rules {
+        out = re
+            .replace_all(&out, |caps: &regex::Captures| {
+                preserve_case_replacement(&caps[0], replacement)
+            })
+            .into_owned();
+    }
+    out
+}
+
 /// Local Ollama VLM OCR fallback (`qwen3-vl`) used only when `arkib_ocr_document` completes
 /// without an external PaddleOCR/Kraken text extraction (e.g., `TrackAPrintedRumi` with
 /// `ARKIB_PADDLEOCR_URL` unset). Strictly transcribes visible printed text and returns `None`
@@ -8442,7 +8516,7 @@ pub async fn execute_plan(
                     "Applying official DBP terminology & anti-Indonesian filter",
                     "tool",
                 );
-                let res = call_tool(
+                let mut res = call_tool(
                     service,
                     "arkib_translate_dbp",
                     json!({ "text": payload_text, "target_language": target }),
@@ -8451,12 +8525,16 @@ pub async fn execute_plan(
                 if let Some(tr) = res.get("translated_text").and_then(Value::as_str)
                     && !tr.trim().is_empty()
                 {
-                    let clean_tr = tr
+                    let stripped_tr = tr
                         .trim()
                         .trim_start_matches("Terjemahan:")
                         .trim_start_matches("Translation:")
                         .trim();
-                    current_text = clean_tr.to_string();
+                    let clean_tr = postprocess_dbp_malay_output(stripped_tr, target);
+                    if let Some(obj) = res.as_object_mut() {
+                        obj.insert("translated_text".to_string(), Value::String(clean_tr.clone()));
+                    }
+                    current_text = clean_tr.clone();
                     if preceding_ocr_ran {
                         let heading = if target == "en" {
                             "### English Translation"
@@ -8467,7 +8545,7 @@ pub async fn execute_plan(
                         };
                         sections.push(format!("{heading}\n\n{clean_tr}"));
                     } else {
-                        sections.push(clean_tr.to_string());
+                        sections.push(clean_tr);
                     }
                 }
                 bus_msg.payload = res;
@@ -13033,5 +13111,38 @@ mod tests {
             text_only.as_deref(),
             Some("The National Archives preserves historical records.")
         );
+    }
+
+    #[test]
+    fn test_postprocess_dbp_malay_output_normalizes_indonesianisms_and_heading() {
+        let raw = "### Translation of Document\n\
+                   Rekod pribadi bagi proyek ini mempunyai referensi dari perusahaan dan layanan otomatis.\n\
+                   Tarikh: 12 juni 1957 dan 31 agustus 1957 di arsip publik untuk informasi dan pencarian.\n\
+                   Tajuk: Pribadi, PROYEK, Referensi, PERUSAHAAN, Layanan, OTOMATIS, Juni, AGUSTUS, Arsip, PUBLIK, Informasi, PENCARIAN.\n\
+                   Sempadan kata: junior, republik, bioinformasi.";
+
+        let out = postprocess_dbp_malay_output(raw, "ms");
+        assert!(out.contains("### Terjemahan Dokumen"));
+        assert!(!out.contains("Translation of Document"));
+
+        // Lowercase / month proper-noun replacements
+        assert!(out.contains("Rekod peribadi bagi projek ini mempunyai rujukan dari syarikat dan perkhidmatan automatik."));
+        assert!(out.contains("Tarikh: 12 Jun 1957 dan 31 Ogos 1957 di arkib awam untuk maklumat dan carian."));
+
+        // Case-preserving Title Case and ALL CAPS replacements
+        assert!(out.contains("Tajuk: Peribadi, PROJEK, Rujukan, SYARIKAT, Perkhidmatan, AUTOMATIK, Jun, OGOS, Arkib, AWAM, Maklumat, CARIAN."));
+
+        // Word-boundary safety: substrings inside other words must NOT be altered
+        assert!(out.contains("Sempadan kata: junior, republik, bioinformasi."));
+
+        // ALL CAPS heading localization
+        assert_eq!(
+            postprocess_dbp_malay_output("TRANSLATION OF DOCUMENT", "ms-MY"),
+            "TERJEMAHAN DOKUMEN"
+        );
+
+        // Non-Malay target language (e.g. English) must remain untouched
+        let en_sample = "Translation of Document: arsip publik pribadi proyek.";
+        assert_eq!(postprocess_dbp_malay_output(en_sample, "en"), en_sample);
     }
 }
