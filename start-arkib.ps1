@@ -2,10 +2,13 @@
 .SYNOPSIS
     One-click demo startup and health check for ArkibVision (2en Apps handover).
 .DESCRIPTION
-    Checks http://127.0.0.1:8005/health. If not returning HTTP 200, launches
-    target\release\arkib-server.exe in the background and waits up to 15s for
-    /health to return 200. Also checks LibreChat (:3080) and Ollama (:11434)
-    and prints a clean green/red status summary.
+    Ensures a user-level Windows Scheduled Task ("ArkibVisionServer") is
+    configured to run target\release\arkib-server.exe at logon with unlimited
+    execution time and restart-on-failure. Checks http://127.0.0.1:8005/health
+    and, if not returning HTTP 200, starts the scheduled task (fully detached
+    from the calling shell's Job Object) and waits up to 15s for HTTP 200.
+    Also checks LibreChat (:3080) and Ollama (:11434) and prints a clean
+    green/red status summary.
 #>
 
 [CmdletBinding()]
@@ -15,6 +18,7 @@ $ErrorActionPreference = 'Stop'
 
 $ScriptDir   = Split-Path -Parent $MyInvocation.MyCommand.Path
 $ServerExe   = Join-Path $ScriptDir 'target\release\arkib-server.exe'
+$TaskName    = 'ArkibVisionServer'
 $ArkibUrl    = 'http://127.0.0.1:8005/health'
 $LibreUrl    = 'http://localhost:3080'
 $OllamaUrl   = 'http://127.0.0.1:11434/api/tags'
@@ -43,33 +47,57 @@ function Test-HttpEndpoint {
     }
 }
 
+function Ensure-ArkibScheduledTask {
+    param(
+        [Parameter(Mandatory)][string]$Name,
+        [Parameter(Mandatory)][string]$Executable,
+        [Parameter(Mandatory)][string]$WorkingDirectory
+    )
+    $currentUser = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
+    $action = New-ScheduledTaskAction -Execute $Executable -WorkingDirectory $WorkingDirectory
+    $trigger = New-ScheduledTaskTrigger -AtLogOn -User $currentUser
+    $principal = New-ScheduledTaskPrincipal -UserId $currentUser -LogonType Interactive -RunLevel Limited
+    $settings = New-ScheduledTaskSettingsSet `
+        -ExecutionTimeLimit ([TimeSpan]::Zero) `
+        -AllowStartIfOnBatteries `
+        -DontStopIfGoingOnBatteries `
+        -RestartCount 3 `
+        -RestartInterval (New-TimeSpan -Minutes 1) `
+        -MultipleInstances IgnoreNew `
+        -StartWhenAvailable
+
+    Register-ScheduledTask `
+        -TaskName $Name `
+        -Action $action `
+        -Trigger $trigger `
+        -Principal $principal `
+        -Settings $settings `
+        -Description 'ArkibVision HTTP server (auto-starts at user logon and persists outside shells).' `
+        -Force | Out-Null
+}
+
 Write-Host ''
 Write-Host '=== ArkibVision Demo Startup & Health Check ===' -ForegroundColor Cyan
 
-# 1. Check ArkibVision server (:8005/health); launch only if not already HTTP 200
+# 1. Ensure Scheduled Task is configured; start via Task Scheduler if :8005/health is not HTTP 200
 $arkib = Test-HttpEndpoint -Url $ArkibUrl -TimeoutSec 2 -Require200
-if ($arkib.Ok) {
-    $arkibNote = "already healthy ($($arkib.Detail))"
-} else {
-    if (-not (Test-Path -Path $ServerExe)) {
-        $arkibNote = "binary not found at $ServerExe (run: cargo build --release)"
+if (-not (Test-Path -Path $ServerExe)) {
+    if ($arkib.Ok) {
+        $arkibNote = "already healthy ($($arkib.Detail)), binary missing at $ServerExe"
     } else {
-        Write-Host "Starting arkib-server.exe in the background..." -ForegroundColor Yellow
-        $startedDetached = $false
+        $arkibNote = "binary not found at $ServerExe (run: cargo build --release)"
+    }
+} else {
+    Ensure-ArkibScheduledTask -Name $TaskName -Executable $ServerExe -WorkingDirectory $ScriptDir
+
+    if ($arkib.Ok) {
+        $arkibNote = "already healthy ($($arkib.Detail))"
+    } else {
+        Write-Host "Starting $TaskName via Windows Task Scheduler..." -ForegroundColor Yellow
         try {
-            $cmdLine = '"{0}"' -f $ServerExe
-            $res = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{
-                CommandLine      = $cmdLine
-                CurrentDirectory = $ScriptDir
-            } -ErrorAction Stop
-            if ($res -and $res.ReturnValue -eq 0) {
-                $startedDetached = $true
-            }
+            Start-ScheduledTask -TaskName $TaskName -ErrorAction Stop
         } catch {
-            $startedDetached = $false
-        }
-        if (-not $startedDetached) {
-            Start-Process -FilePath $ServerExe -WorkingDirectory $ScriptDir -WindowStyle Hidden | Out-Null
+            & schtasks.exe /run /tn $TaskName | Out-Null
         }
 
         $deadline = (Get-Date).AddSeconds(15)
@@ -83,7 +111,7 @@ if ($arkib.Ok) {
             }
         }
         if ($started) {
-            $arkibNote = "started ($($arkib.Detail))"
+            $arkibNote = "started via Task Scheduler ($($arkib.Detail))"
         } else {
             $arkibNote = "timed out after 15s waiting for HTTP 200"
         }
