@@ -714,6 +714,21 @@ pub fn entity_match_aliases(display_name: &str) -> Vec<String> {
     if low.contains("formation of arkib negara malaysia") {
         aliases.push("arkib negara malaysia".to_string());
         aliases.push("formation of arkib negara".to_string());
+        aliases.push("penubuhan arkib negara malaysia".to_string());
+        aliases.push("penubuhan arkib negara".to_string());
+    }
+    if low.contains("federation of malaya agreement") {
+        aliases.push("perjanjian persekutuan tanah melayu".to_string());
+        aliases.push("perjanjian persekutuan".to_string());
+    }
+    if low.contains("independence agreement") {
+        aliases.push("perjanjian kemerdekaan".to_string());
+    }
+    if low.contains("proclamation of independence") {
+        aliases.push("pemasyhuran kemerdekaan".to_string());
+    }
+    if low.contains("padang kelab selangor") {
+        aliases.push("dataran merdeka".to_string());
     }
     aliases.sort_by(|a, b| b.len().cmp(&a.len()));
     aliases.dedup();

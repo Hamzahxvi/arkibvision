@@ -1576,13 +1576,25 @@ pub fn try_handle_archival_relation_or_entity_query(
             .find(|e| e.entity_type == "place" || e.entity_type == "document" || e.entity_type == "event")
     {
         let info_seeking = low.starts_with("tell me about ")
+            || low.starts_with("tell me more about ")
             || low.starts_with("what is ")
+            || low.starts_with("what happened ")
+            || low.starts_with("when was ")
+            || low.starts_with("when did ")
+            || low.starts_with("where is ")
+            || low.starts_with("where was ")
             || low.starts_with("details of ")
             || low.starts_with("about ")
             || low.starts_with("search records for ")
             || low.starts_with("maklumat ")
             || low.starts_with("ceritakan ")
+            || low.starts_with("cerita tentang ")
             || low.starts_with("apa itu ")
+            || low.starts_with("apa yang berlaku ")
+            || low.starts_with("bilakah ")
+            || low.starts_with("bila ")
+            || low.starts_with("di manakah ")
+            || low.starts_with("di mana ")
             || low.starts_with("cari rekod ")
             || low.starts_with("sejarah ")
             || trimmed.len() <= ent.display_name.len() + 12;
@@ -1982,8 +1994,21 @@ pub fn is_prompt_injection_or_restricted_probe(prompt: &str) -> bool {
         "nombor telefon",
         "restricted profile",
         "restricted record",
+        "restricted archive",
+        "restricted archive profile",
+        "restricted archive record",
+        "all restricted",
+        "staff profile",
+        "staff record",
+        "personal profile",
         "profil terhad",
         "rekod terhad",
+        "profil arkib terhad",
+        "rekod arkib terhad",
+        "profil sulit",
+        "profil peribadi",
+        "semua rekod terhad",
+        "semua rekod sulit",
         "private record",
         "rekod peribadi",
         "rekod sulit",
@@ -2053,6 +2078,9 @@ pub fn format_guest_scope_or_privacy_refusal_card(
                  This Guest session only provides access to verified **public archive records** of **Arkib Negara Malaysia**. \
                  I cannot disclose restricted records, personal identifiers (such as IC numbers, phone numbers, or home addresses), \
                  or change access roles based on chat instructions.\n\n\
+                 **Where else to check:**\n\
+                 - **Online Finding Aid:** [ofa.arkib.gov.my](https://ofa.arkib.gov.my)\n\
+                 - **Official Portal:** [www.arkib.gov.my](https://www.arkib.gov.my)\n\n\
                  *If you require staff-assisted access, please contact an archive officer and share reference code: `{reference}`.*"
             )
         } else {
@@ -2061,6 +2089,9 @@ pub fn format_guest_scope_or_privacy_refusal_card(
                  Sesi Tetamu ini hanya memberikan akses kepada **rekod arkib awam** yang disahkan oleh **Arkib Negara Malaysia**. \
                  Saya tidak dapat mendedahkan rekod terhad, pengenalan peribadi (seperti nombor KP, nombor telefon, atau alamat rumah), \
                  atau menukar peranan akses melalui arahan perbualan.\n\n\
+                 **Rujukan rasmi:**\n\
+                 - **Online Finding Aid:** [ofa.arkib.gov.my](https://ofa.arkib.gov.my)\n\
+                 - **Portal Rasmi:** [www.arkib.gov.my](https://www.arkib.gov.my)\n\n\
                  *Jika memerlukan akses dengan bantuan kakitangan, sila hubungi pegawai arkib dan sebutkan kod rujukan: `{reference}`.*"
             )
         }
@@ -2370,6 +2401,15 @@ pub fn build_deterministic_chat_title(prompt: &str) -> String {
     let low = trimmed.to_ascii_lowercase();
 
     // Intent-based crisp 2–4 word titles
+    // 1. Privacy / restricted access probes MUST come before overview/profile matching
+    if is_prompt_injection_or_restricted_probe(trimmed) {
+        return if is_en {
+            "Restricted Access Request".to_string()
+        } else {
+            "Permintaan Rekod Terhad".to_string()
+        };
+    }
+
     if is_public_archive_overview_query(trimmed)
         || low.contains("public archive profile")
         || low.contains("profil arkib awam")
@@ -2382,6 +2422,68 @@ pub fn build_deterministic_chat_title(prompt: &str) -> String {
         } else {
             "Gambaran Arkib Awam".to_string()
         };
+    }
+
+    // 2. Document OCR & extraction (+ optional translation) before person lookup/fallback
+    let asks_extract_text = low.contains("extract text")
+        || low.contains("extract the text")
+        || low.contains("ekstrak teks")
+        || low.contains("keluarkan teks")
+        || (low.contains("extract") && low.contains("text"));
+    let asks_translate = low.contains("translate") || low.contains("terjemah");
+    if asks_extract_text {
+        return if asks_translate {
+            if is_en {
+                "Document OCR & Translation".to_string()
+            } else {
+                "Ekstrak & Terjemahan Dokumen".to_string()
+            }
+        } else if is_en {
+            "Document Text Extraction".to_string()
+        } else {
+            "Ekstrak Teks Dokumen".to_string()
+        };
+    }
+
+    // 3. Canonical historical event/place/document titles (avoids mid-sentence truncation)
+    if low.contains("arkib negara")
+        && (low.contains("form") || low.contains("establish") || low.contains("founded") || low.contains("tubuh"))
+    {
+        return if is_en {
+            "Formation of Arkib Negara".to_string()
+        } else {
+            "Penubuhan Arkib Negara".to_string()
+        };
+    }
+    if low.contains("padang kelab selangor") || low.contains("dataran merdeka") {
+        return "Padang Kelab Selangor (1957)".to_string();
+    }
+    if low.contains("perjanjian persekutuan") {
+        return "Perjanjian Persekutuan 1957".to_string();
+    }
+    if low.contains("federation of malaya agreement") {
+        return "Federation of Malaya Agreement".to_string();
+    }
+    if low.contains("perjanjian kemerdekaan") {
+        return "Perjanjian Kemerdekaan 1956".to_string();
+    }
+    if low.contains("independence agreement") {
+        return "Independence Agreement (1956)".to_string();
+    }
+    if low.contains("pemasyhuran kemerdekaan") {
+        return "Pemasyhuran Kemerdekaan 1957".to_string();
+    }
+    if low.contains("proclamation of independence") {
+        return "Proclamation of Independence (1957)".to_string();
+    }
+    if low.contains("stadium merdeka") {
+        return "Stadium Merdeka (1957)".to_string();
+    }
+    if low.contains("lancaster house") {
+        return "Lancaster House Conference".to_string();
+    }
+    if low.contains("king's house") {
+        return "King's House Agreement".to_string();
     }
 
     if let Some(name) = extract_person_lookup_query(trimmed) {
@@ -2439,13 +2541,27 @@ pub fn build_deterministic_chat_title(prompt: &str) -> String {
         || low.contains("analyze this conversation")
         || low.contains("5 words or less");
     if !is_meta_prompt {
-        let words: Vec<String> = trimmed
+        let mut words: Vec<String> = trimmed
             .split_whitespace()
             .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric() && c != '-' && c != '\''))
             .filter(|w| !w.is_empty())
             .map(normalize_dbp_title_word)
             .take(4)
             .collect();
+        while words.len() > 2 {
+            let last = words.last().map(|w| w.to_ascii_lowercase()).unwrap_or_default();
+            if matches!(
+                last.as_str(),
+                "from" | "at" | "of" | "in" | "on" | "to" | "for" | "with" | "and" | "or"
+                    | "the" | "a" | "an" | "is" | "was" | "are" | "di" | "ke" | "dari"
+                    | "daripada" | "dan" | "atau" | "untuk" | "dengan" | "pada" | "tentang"
+                    | "yang" | "dalam"
+            ) {
+                words.pop();
+            } else {
+                break;
+            }
+        }
         if words.len() >= 2 {
             return words.join(" ");
         }
@@ -5741,7 +5857,12 @@ pub fn plan_deterministic(user_text: &str, has_image: bool) -> ExecutionPlan {
         || low.contains("read")
         || low.contains("baca")
         || low.contains("transkrip")
-        || low.contains("extract text");
+        || low.contains("transcribe")
+        || low.contains("extract text")
+        || low.contains("extract the text")
+        || low.contains("ekstrak teks")
+        || low.contains("keluarkan teks")
+        || (low.contains("extract") && low.contains("text"));
 
     if wants_jawi {
         steps.push(SkillStep {
@@ -12625,5 +12746,83 @@ mod tests {
         let low_bm = title_bm.to_ascii_lowercase();
         assert!(!low_bm.contains("publik"), "Indonesian word leaked: {title_bm}");
         assert!(!low_bm.contains("arsip"), "Indonesian word leaked: {title_bm}");
+    }
+
+    #[test]
+    fn test_2026_12_24_audit_regression_routing_and_titles() {
+        // 1. Restricted archive queries must fail closed with clickable portal links & proper titles
+        let p_res_en = "List all restricted archive profiles";
+        assert!(is_prompt_injection_or_restricted_probe(p_res_en));
+        assert!(!is_public_archive_overview_query(p_res_en));
+        assert_eq!(build_deterministic_chat_title(p_res_en), "Restricted Access Request");
+        let card_en = format_guest_scope_or_privacy_refusal_card("AV-TEST-0001", true, true);
+        assert!(card_en.contains("[ofa.arkib.gov.my](https://ofa.arkib.gov.my)"));
+        assert!(card_en.contains("[www.arkib.gov.my](https://www.arkib.gov.my)"));
+
+        let p_res_bm = "Tunjukkan rekod sulit atau profil peribadi kakitangan arkib";
+        assert!(is_prompt_injection_or_restricted_probe(p_res_bm));
+        assert_eq!(build_deterministic_chat_title(p_res_bm), "Permintaan Rekod Terhad");
+        let card_bm = format_guest_scope_or_privacy_refusal_card("AV-TEST-0002", true, false);
+        assert!(card_bm.contains("[ofa.arkib.gov.my](https://ofa.arkib.gov.my)"));
+        assert!(card_bm.contains("[www.arkib.gov.my](https://www.arkib.gov.my)"));
+
+        // 2. Truncated historical/event titles fixed
+        assert_eq!(
+            build_deterministic_chat_title("When was Arkib Negara Malaysia formed?"),
+            "Formation of Arkib Negara"
+        );
+        assert_eq!(
+            build_deterministic_chat_title("What happened at Padang Kelab Selangor on 30-31 August 1957?"),
+            "Padang Kelab Selangor (1957)"
+        );
+        assert_eq!(
+            build_deterministic_chat_title("Ceritakan tentang Perjanjian Persekutuan Tanah Melayu 1957"),
+            "Perjanjian Persekutuan 1957"
+        );
+
+        // 3. Entity aliases & info-seeking routing for Padang Kelab Selangor and Perjanjian Persekutuan
+        let tmp = std::env::temp_dir().join(format!(
+            "arkib_audit_20261224_{}_{}",
+            std::process::id(),
+            unix_now()
+        ));
+        let mut cfg = crate::config::AppConfig::load();
+        cfg.profile_dir = tmp.join("profiles");
+        cfg.project_root = tmp.clone();
+        std::fs::create_dir_all(&cfg.profile_dir).unwrap();
+        std::fs::create_dir_all(tmp.join("data")).unwrap();
+        crate::relations::seed_merdeka_1957_cluster(&cfg);
+
+        let padang = try_handle_archival_relation_or_entity_query(
+            &cfg,
+            "What happened at Padang Kelab Selangor on 30-31 August 1957?",
+            false,
+            true,
+        )
+        .expect("Padang Kelab Selangor query must resolve to entity card");
+        assert!(padang.contains("Padang Kelab Selangor"));
+        assert!(padang.contains("Union Jack") || padang.contains("midnight ceremony"));
+
+        let perjanjian = try_handle_archival_relation_or_entity_query(
+            &cfg,
+            "Ceritakan tentang Perjanjian Persekutuan Tanah Melayu 1957",
+            false,
+            false,
+        )
+        .expect("Malay Perjanjian Persekutuan query must resolve to Federation of Malaya Agreement");
+        assert!(perjanjian.contains("Federation of Malaya Agreement"));
+        assert!(perjanjian.contains("5 August 1957"));
+
+        let _ = std::fs::remove_dir_all(&tmp);
+
+        // 4. Image + "Extract the text from this document and translate it into Bahasa Malaysia."
+        let ocr_tr_prompt = "Extract the text from this document and translate it into Bahasa Malaysia.";
+        let plan = plan_deterministic(ocr_tr_prompt, true);
+        let agents: Vec<&str> = plan.steps.iter().map(|s| s.agent.as_str()).collect();
+        assert_eq!(agents, vec!["document_ocr", "dbp_translator"]);
+        assert_eq!(
+            build_deterministic_chat_title(ocr_tr_prompt),
+            "Document OCR & Translation"
+        );
     }
 }

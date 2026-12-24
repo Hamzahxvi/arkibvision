@@ -2005,21 +2005,45 @@ pub fn guest_face_fixed_title_if_applicable(
         return None;
     }
     let (user_text, asst_text, _) = parse_title_conversation_parts(messages);
-    let asst_has_guest_face = asst_text.contains("AV-")
-        || asst_text.contains("GST-FR-")
+    let user_low = user_text.to_ascii_lowercase();
+    let is_img = messages_look_like_image_chat(messages, &asst_text);
+    // Disclosed public archive profile cards get a clean fixed title without leaking face-check labels.
+    if asst_text.contains("Public Archive Profile") || asst_text.contains("Profil Arkib Awam") {
+        let is_en = asst_text.contains("Public Archive Profile")
+            || crate::orchestrator::prefers_english_for_image_prompt(&user_text);
+        return Some(if is_en {
+            "Public Archive Profile".to_string()
+        } else {
+            "Profil Arkib Awam".to_string()
+        });
+    }
+    // Only treat as a Guest face check when an image/face-specific query or actual face-check card
+    // is present — NEVER for text-only person lookups ("Who is Tunku Abdul Rahman?", "Siapa ...?").
+    let asst_has_guest_face_card = asst_text.contains("GST-FR-")
         || asst_text.contains("Padanan Arkib Awam")
         || asst_text.contains("Public Archive Match")
-        || asst_text.contains("**Status:** Tidak dibenarkan")
-        || asst_text.contains("**Status:** Not permitted")
         || asst_text.contains("**Status:** Padanan mungkin")
         || asst_text.contains("**Status:** Possible match")
         || asst_text.contains("This guest session may check whether a face matches")
         || asst_text.contains("Sesi tetamu ini boleh menyemak sama ada wajah sepadan")
         || asst_text.contains("Padanan Wajah Berdaftar")
         || asst_text.contains("Registered Face Match");
-    let user_is_face_query =
-        crate::orchestrator::is_guest_prohibited_identity_or_describe_prompt(&user_text);
-    if asst_has_guest_face || user_is_face_query || messages_have_prior_guest_face_card(messages) {
+    let user_is_explicit_face_query = user_low.contains("this person")
+        || user_low.contains("this face")
+        || user_low.contains("who is this")
+        || user_low.contains("siapa ini")
+        || user_low.contains("face recognition")
+        || user_low.contains("face id")
+        || user_low.contains("cam wajah")
+        || user_low.contains("padankan wajah")
+        || user_low.contains("wajah berdaftar")
+        || user_low.contains("identify this")
+        || user_low.contains("kenal pasti wajah")
+        || (is_img && crate::orchestrator::is_guest_prohibited_identity_or_describe_prompt(&user_text));
+    let prior_has_face_card = messages_have_prior_guest_face_card(messages)
+        && !asst_text.is_empty()
+        && asst_has_guest_face_card;
+    if asst_has_guest_face_card || user_is_explicit_face_query || prior_has_face_card {
         let is_en = asst_text.contains("Public Archive Profile")
             || asst_text.contains("Public Archive Match")
             || asst_text.contains("**Next step:**")
@@ -3523,5 +3547,39 @@ mod tests {
         assert!(!doc.contains("summarize, list key dates"), "Prompt must NEVER leak into doc body: {doc}");
         assert!(doc.contains("12 Januari 2025"));
         assert!(doc.contains("28 Februari 2025"));
+    }
+
+    #[test]
+    fn test_text_only_person_lookups_never_get_face_check_title() {
+        let role = crate::orchestrator::AccessRole::Guest;
+        let default_sys = "Analyze this conversation and provide a concise title in the detected language (5 words or less, no punctuation).";
+
+        for (prompt, expected) in [
+            ("Who is Tunku Abdul Rahman?", "Profile: Tunku Abdul Rahman"),
+            ("Siapa Tun Abdul Razak Hussein?", "Profil: Tun Abdul Razak"),
+            ("Who is Ahmad bin Abdullah?", "Profile: Ahmad bin Abdullah"),
+        ] {
+            let msgs = vec![
+                json!({ "role": "system", "content": default_sys }),
+                json!({ "role": "user", "content": format!("User: {prompt}\nAI: Lookup reply.") }),
+            ];
+            let title = generate_conversation_title(&msgs, role);
+            assert_eq!(title, expected, "prompt={prompt}");
+            assert!(!title.contains("Face Check"));
+            assert!(!title.contains("Semakan Wajah"));
+        }
+
+        // Also ensure a non-public refusal card with AV- ref code does NOT become Face Check (Guest)
+        let ahmad_msgs = vec![
+            json!({ "role": "system", "content": default_sys }),
+            json!({
+                "role": "user",
+                "content": "User: Who is Ahmad bin Abdullah?\nAssistant: I'm sorry, I can't provide details for that name here. Reference: `AV-1224-0003`."
+            }),
+        ];
+        assert_eq!(
+            generate_conversation_title(&ahmad_msgs, role),
+            "Profile: Ahmad bin Abdullah"
+        );
     }
 }
