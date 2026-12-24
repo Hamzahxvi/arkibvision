@@ -2248,11 +2248,11 @@ pub fn format_public_archive_overview_with_limit(
             let remaining = total - shown;
             if is_en {
                 s.push_str(&format!(
-                    "...and {remaining} more — refine by name, year, or keyword, or browse ofa.arkib.gov.my\n"
+                    "...and {remaining} more — refine by name, year, or keyword, or browse [ofa.arkib.gov.my](https://ofa.arkib.gov.my)\n"
                 ));
             } else {
                 s.push_str(&format!(
-                    "...dan {remaining} lagi — perhalusi mengikut nama, tahun atau kata kunci, atau layari ofa.arkib.gov.my\n"
+                    "...dan {remaining} lagi — perhalusi mengikut nama, tahun atau kata kunci, atau layari [ofa.arkib.gov.my](https://ofa.arkib.gov.my)\n"
                 ));
             }
         }
@@ -3311,8 +3311,8 @@ pub fn format_guest_text_lookup_out_of_scope_card(reference: &str, is_en: bool) 
              - `Who is Tunku Abdul Rahman?`\n\
              - `Archive photos of Merdeka 1957`\n\n\
              **Where else to check:**\n\
-             - **Online Finding Aid:** `ofa.arkib.gov.my`\n\
-             - **Official Portal:** `www.arkib.gov.my`\n\n\
+             - **Online Finding Aid:** [ofa.arkib.gov.my](https://ofa.arkib.gov.my)\n\
+             - **Official Portal:** [www.arkib.gov.my](https://www.arkib.gov.my)\n\n\
              If you need staff-assisted verification, please contact an archive officer and share reference code: `{reference}`."
         )
     } else {
@@ -3322,8 +3322,8 @@ pub fn format_guest_text_lookup_out_of_scope_card(reference: &str, is_en: bool) 
              - `Siapa Tunku Abdul Rahman?`\n\
              - `Foto arkib Merdeka 1957`\n\n\
              **Rujukan rasmi lain:**\n\
-             - **Online Finding Aid:** `ofa.arkib.gov.my`\n\
-             - **Portal Rasmi:** `www.arkib.gov.my`\n\n\
+             - **Online Finding Aid:** [ofa.arkib.gov.my](https://ofa.arkib.gov.my)\n\
+             - **Portal Rasmi:** [www.arkib.gov.my](https://www.arkib.gov.my)\n\n\
              Jika anda memerlukan pengesahan dengan bantuan kakitangan, sila hubungi pegawai arkib dan sebutkan kod rujukan: `{reference}`."
         )
     }
@@ -12303,8 +12303,8 @@ mod tests {
             assert!(reply.contains("National Archives of Malaysia (Arkib Negara Malaysia)"));
             assert!(reply.contains("Who is Tunku Abdul Rahman?"));
             assert!(reply.contains("Archive photos of Merdeka 1957"));
-            assert!(reply.contains("ofa.arkib.gov.my"));
-            assert!(reply.contains("www.arkib.gov.my"));
+            assert!(reply.contains("[ofa.arkib.gov.my](https://ofa.arkib.gov.my)"));
+            assert!(reply.contains("[www.arkib.gov.my](https://www.arkib.gov.my)"));
             assert!(reply.contains("AV-"), "Must retain AV- reference code: {reply}");
         }
 
@@ -12326,8 +12326,8 @@ mod tests {
             assert!(reply.contains("Arkib Negara Malaysia"));
             assert!(reply.contains("Siapa Tunku Abdul Rahman?"));
             assert!(reply.contains("Foto arkib Merdeka 1957"));
-            assert!(reply.contains("ofa.arkib.gov.my"));
-            assert!(reply.contains("www.arkib.gov.my"));
+            assert!(reply.contains("[ofa.arkib.gov.my](https://ofa.arkib.gov.my)"));
+            assert!(reply.contains("[www.arkib.gov.my](https://www.arkib.gov.my)"));
             assert!(reply.contains("AV-"), "Must retain AV- reference code: {reply}");
             for id_word in ["informasi", "kantor", "karena", "bisa", "terkait", "unduh"] {
                 assert!(!reply.to_ascii_lowercase().contains(id_word), "Indonesian leak '{id_word}' in BM card: {reply}");
@@ -12521,7 +12521,7 @@ mod tests {
         assert!(en.contains("Public Person 1"), "Missing first profile: {en}");
         assert!(!en.contains("Public Person 6"), "Should truncate after 5 items: {en}");
         assert!(
-            en.contains("...and 2 more — refine by name, year, or keyword, or browse ofa.arkib.gov.my"),
+            en.contains("...and 2 more — refine by name, year, or keyword, or browse [ofa.arkib.gov.my](https://ofa.arkib.gov.my)"),
             "Missing EN overflow line: {en}"
         );
         assert!(!en.contains("### Next Steps"), "Overview must not include Next Steps: {en}");
@@ -12531,7 +12531,7 @@ mod tests {
         let bm = format_public_archive_overview(&cfg, false, false);
         assert!(bm.contains("**Tokoh** (memaparkan 5 daripada 7)"), "Missing BM count heading: {bm}");
         assert!(
-            bm.contains("...dan 2 lagi — perhalusi mengikut nama, tahun atau kata kunci, atau layari ofa.arkib.gov.my"),
+            bm.contains("...dan 2 lagi — perhalusi mengikut nama, tahun atau kata kunci, atau layari [ofa.arkib.gov.my](https://ofa.arkib.gov.my)"),
             "Missing BM overflow line: {bm}"
         );
         assert!(!bm.contains("### Langkah Seterusnya"), "Overview BM must not include Langkah Seterusnya: {bm}");
