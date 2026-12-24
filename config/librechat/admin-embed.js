@@ -11935,11 +11935,12 @@
 
       var isGuestRestrictedCard = isGuestConsentNotice || /AV-\d{4}-\d{4}|GST-FR-[A-Z0-9]+|Identiti:\s*Terhad|Identity:\s*Restricted|Status:\s*(Tidak dibenarkan|Not permitted|Padanan mungkin|Possible match|Tiada padanan|No match|Kualiti rendah|Low quality|Tidak tersedia|Not available)/i.test(txt);
       var isProfileDisambig = !isGuestRestrictedCard && /Multiple (?:public archive|enrolled) profiles matched|Beberapa profil (?:arkib awam|berdaftar) sepadan/i.test(txt);
-      var isDisclosedPublicArchiveCard = !isGuestRestrictedCard && !isProfileDisambig && /Public Archive Profile|Profil Arkib Awam|Public Archive Match|Padanan Arkib Awam/i.test(txt);
-      var isStaffProfileCard = !isGuestRestrictedCard && !isProfileDisambig && !isDisclosedPublicArchiveCard && /Registered Face Match\s*[—-]|Padanan Wajah Berdaftar\s*[—-]|Staff Profile Record\s*[—-]|Rekod Profil Kakitangan\s*[—-]/i.test(txt);
+      var isWelcomeCard = !isGuestRestrictedCard && !isProfileDisambig && /(?:Hello! I'm|Saya)\s+ArkibVision/i.test(txt) && /(?:What would you like help with today\?|Apakah yang boleh saya bantu hari ini\?)/i.test(txt);
+      var isDisclosedPublicArchiveCard = !isGuestRestrictedCard && !isProfileDisambig && !isWelcomeCard && /Public Archive Profile|Profil Arkib Awam|Public Archive Match|Padanan Arkib Awam/i.test(txt);
+      var isStaffProfileCard = !isGuestRestrictedCard && !isProfileDisambig && !isWelcomeCard && !isDisclosedPublicArchiveCard && /Registered Face Match\s*[—-]|Padanan Wajah Berdaftar\s*[—-]|Staff Profile Record\s*[—-]|Rekod Profil Kakitangan\s*[—-]/i.test(txt);
       var isPureTranslate = /Glossary Locks|Indonesian leakage|kebocoran Indonesia|terjemahan rasmi/i.test(txt);
       var chatHasImage = !!document.querySelector('main img[src*="/images/"], main img[src*="/uploads/"], main img[src*="/media/"], main img[src*="/api/files/"], main img[src^="blob:"], main img[src^="data:image/"]');
-      if (isGuestRestrictedCard || isPureTranslate || (!chatHasImage && !isProfileDisambig && !isDisclosedPublicArchiveCard && !isStaffProfileCard)) return;
+      if (isGuestRestrictedCard || isPureTranslate || (!chatHasImage && !isWelcomeCard && !isProfileDisambig && !isDisclosedPublicArchiveCard && !isStaffProfileCard)) return;
       var isSceneSignEnhanced = /Isolated Signboard ROI|Scene Photo Preserved|Original Quality Preserved|Cropped Signboard ROI|papan tanda/i.test(txt) || !!box.querySelector('[data-a2ui-signboard-card="1"]');
       var isGeneralEnhanced = /Before\s*·\s*Original|After\s*·\s*Enhanced|Sebelum\s*·\s*Asal|Selepas\s*·\s*Dipertingkat|Pemulihan imej selesai|Conservation & Integrity/i.test(txt) || !!box.querySelector('[data-a2ui-ba-grid="1"]');
       var isForensicReply = /fraud_risk|Forensic Verdict|Verdict:\s*(LOW|MEDIUM|HIGH)|Error Level Analysis|\bELA\b|Copy-Move|Double JPEG|Skor Ketulenan|C2PA Manifest/i.test(txt);
@@ -11949,12 +11950,31 @@
       var isObjectScene = /\b(car|motorcycle|building|house|tree|flower|food|object|toy|kereta|motosikal|bangunan|objek)\b/i.test(txtNoUnknownTag);
       var isHuman = /\b(person|people|man|woman|boy|girl|child|human|face|faces|selfie|group photo|portrait|potret|individu|orang|lelaki|wanita|kanak-kanak|wajah|muka|Padanan Wajah Berdaftar)\b/i.test(txtNoUnknownTag) && !isAnimal && !hasOcrText;
       var hasHumanOrObj = isHuman || isAnimal || isObjectScene || (!hasOcrText && /\b(photo|foto|image|gambar|blurry|kabur)\b/i.test(txtNoUnknownTag));
-      if (!isForensicReply && (isProfileDisambig || isDisclosedPublicArchiveCard || isStaffProfileCard || isSceneSignEnhanced || isGeneralEnhanced || hasOcrText || hasHumanOrObj)) {
+      if (!isForensicReply && (isWelcomeCard || isProfileDisambig || isDisclosedPublicArchiveCard || isStaffProfileCard || isSceneSignEnhanced || isGeneralEnhanced || hasOcrText || hasHumanOrObj)) {
         var qChoices = [];
         var qIsEn = false;
         var qTitleOverride = '';
         var qDescOverride = '';
-        if (isProfileDisambig) {
+        if (isWelcomeCard) {
+          qIsEn = /What would you like help with today\?/i.test(txt);
+          qTitleOverride = qIsEn ? 'Get Started' : 'Mula di Sini';
+          qDescOverride = qIsEn ? 'Choose a starter question or attach a document/photo:' : 'Pilih soalan permulaan atau muat naik dokumen/foto:';
+          if (qIsEn) {
+            qChoices = [
+              { key: '1', label: 'List all public archive profiles', sub: 'Browse verified historical people, places, documents, and events', prompt: 'List all public archive profiles' },
+              { key: '2', label: 'Who is Tunku Abdul Rahman?', sub: 'View verified public archive profile and related records', prompt: 'Who is Tunku Abdul Rahman?' },
+              { key: '3', label: 'When was Arkib Negara Malaysia formed?', sub: 'Explore historical records and founding milestones', prompt: 'When was Arkib Negara Malaysia formed?' },
+              { key: '4', label: 'How to upload a Jawi document or archival photo', sub: 'Quick guide for OCR/Jawi reading, DBP translation, and photo restoration', prompt: 'How to upload a Jawi document or archival photo' }
+            ];
+          } else {
+            qChoices = [
+              { key: '1', label: 'Senaraikan semua profil arkib awam', sub: 'Lihat senarai tokoh, tempat, dokumen dan peristiwa yang disahkan', prompt: 'Senaraikan semua profil arkib awam' },
+              { key: '2', label: 'Siapa Tun Abdul Razak Hussein?', sub: 'Semak profil tokoh arkib awam dan rekod berkaitan', prompt: 'Siapa Tun Abdul Razak Hussein?' },
+              { key: '3', label: 'Ceritakan tentang Perjanjian Persekutuan Tanah Melayu 1957', sub: 'Teroka dokumen dan peristiwa bersejarah 1957', prompt: 'Ceritakan tentang Perjanjian Persekutuan Tanah Melayu 1957' },
+              { key: '4', label: 'Cara muat naik dokumen Jawi atau foto arkib', sub: 'Panduan ringkas bacaan OCR/Jawi, terjemahan DBP, dan pemulihan foto', prompt: 'Cara muat naik dokumen Jawi atau foto arkib' }
+            ];
+          }
+        } else if (isProfileDisambig) {
           qIsEn = /Multiple (?:public archive|enrolled) profiles matched/i.test(txt);
           var matchedNames = [];
           box.querySelectorAll('li').forEach(function (li) {
@@ -12079,7 +12099,7 @@
         var sel = 0;
         var qTitleTxt = qTitleOverride || (qIsEn ? 'Next Steps' : 'Langkah Seterusnya');
         var qDescTxt = qDescOverride || (qIsEn ? 'Choose a follow-up action for this image:' : 'Pilih tindakan susulan yang sesuai untuk gambar ini:');
-        var qSubmitTxt = qIsEn ? 'Run Action' : 'Jalankan Tindakan';
+        var qSubmitTxt = isWelcomeCard ? (qIsEn ? 'Send' : 'Hantar') : (qIsEn ? 'Run Action' : 'Jalankan Tindakan');
         // Avoid double-rendering the backend's plain-text Next Steps list when the interactive card mounts
         if (isDisclosedPublicArchiveCard || isStaffProfileCard) {
           box.querySelectorAll('p, h3, h4').forEach(function (pEl) {

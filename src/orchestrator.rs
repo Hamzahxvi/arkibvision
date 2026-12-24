@@ -2154,11 +2154,6 @@ pub fn format_welcome_card(kind: GreetingKind) -> String {
         GreetingKind::En => "Hello! I'm **ArkibVision**, the AI assistant for **[Arkib Negara Malaysia](https://www.arkib.gov.my)**.\n\
 I can help with **verified public archive records, Jawi & document OCR, Bahasa Malaysia translation, and archival photo restoration**.\n\n\
 What would you like help with today?\n\n\
-You can ask me about:\n\
-- `List all public archive profiles`\n\
-- `Who is Tunku Abdul Rahman?`\n\
-- `When was Arkib Negara Malaysia formed?`\n\
-- Attach a Jawi manuscript, document, or archival photo to read, translate, or restore it.\n\n\
 *Official portal: [www.arkib.gov.my](https://www.arkib.gov.my) | Online Finding Aid: [ofa.arkib.gov.my](https://ofa.arkib.gov.my)*"
             .to_string(),
         GreetingKind::Ms | GreetingKind::MsSalam => {
@@ -2171,11 +2166,6 @@ You can ask me about:\n\
                 "{opener} Saya **ArkibVision**, pembantu AI untuk **[Arkib Negara Malaysia](https://www.arkib.gov.my)**.\n\
 Saya boleh membantu dengan **rekod arkib awam yang disahkan, bacaan OCR/Jawi, terjemahan Bahasa Malaysia (DBP), dan pemulihan foto arkib**.\n\n\
 Apakah yang boleh saya bantu hari ini?\n\n\
-Anda boleh mencuba:\n\
-- `Senaraikan semua profil arkib awam`\n\
-- `Siapa Tun Abdul Razak Hussein?`\n\
-- `Ceritakan tentang Perjanjian Persekutuan Tanah Melayu 1957`\n\
-- Muat naik manuskrip Jawi, dokumen, atau foto arkib untuk dibaca, diterjemah, atau dipulihkan.\n\n\
 *Portal rasmi: [www.arkib.gov.my](https://www.arkib.gov.my) | Sistem Carian Dalam Talian: [ofa.arkib.gov.my](https://ofa.arkib.gov.my)*"
             )
         }
@@ -13447,7 +13437,9 @@ mod tests {
         let en_reply = format_welcome_card(en_kind);
         assert!(en_reply.starts_with("Hello! I'm **ArkibVision**"));
         assert!(en_reply.contains("[Arkib Negara Malaysia](https://www.arkib.gov.my)"));
-        assert!(en_reply.contains("`List all public archive profiles`"));
+        assert!(en_reply.contains("What would you like help with today?"));
+        assert!(!en_reply.contains("`List all public archive profiles`"));
+        assert!(!en_reply.contains("### Next Steps"));
         assert!(en_reply.contains("ofa.arkib.gov.my"));
         assert_eq!(
             build_deterministic_chat_title("hello"),
@@ -13464,7 +13456,9 @@ mod tests {
         let bm_reply = format_welcome_card(bm_kind);
         assert!(bm_reply.starts_with("Salam sejahtera! Saya **ArkibVision**"));
         assert!(bm_reply.contains("Bahasa Malaysia (DBP)"));
-        assert!(bm_reply.contains("`Senaraikan semua profil arkib awam`"));
+        assert!(bm_reply.contains("Apakah yang boleh saya bantu hari ini?"));
+        assert!(!bm_reply.contains("`Senaraikan semua profil arkib awam`"));
+        assert!(!bm_reply.contains("### Langkah Seterusnya"));
         assert!(!bm_reply.to_ascii_lowercase().contains("publik"));
         assert!(!bm_reply.to_ascii_lowercase().contains("arsip"));
         assert_eq!(
@@ -13478,6 +13472,8 @@ mod tests {
         assert_eq!(salam_kind, GreetingKind::MsSalam);
         let salam_reply = format_welcome_card(salam_kind);
         assert!(salam_reply.starts_with("Waalaikumussalam! Saya **ArkibVision**"));
+        assert!(salam_reply.contains("Apakah yang boleh saya bantu hari ini?"));
+        assert!(!salam_reply.contains("### Langkah Seterusnya"));
         assert!(salam_reply.contains("Sistem Carian Dalam Talian"));
         assert_eq!(
             build_deterministic_chat_title("assalamualaikum"),
