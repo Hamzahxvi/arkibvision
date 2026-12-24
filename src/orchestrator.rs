@@ -2129,13 +2129,62 @@ pub fn is_public_archive_overview_query(prompt: &str) -> bool {
     )
 }
 
+/// Default maximum items displayed per category in public archive overview lists.
+pub const MAX_OVERVIEW_ITEMS: usize = 5;
+/// Expanded cap when the user explicitly requests profiles only.
+pub const MAX_OVERVIEW_PROFILES_ONLY: usize = 10;
+
+/// Returns true when a browse prompt explicitly asks for profiles only (allowing a 10-item cap).
+fn is_profiles_only_overview_query(prompt: &str) -> bool {
+    let low = prompt.to_ascii_lowercase();
+    let mentions_profile = low.contains("profile") || low.contains("profil");
+    let mentions_other = low.contains("record")
+        || low.contains("rekod")
+        || low.contains("place")
+        || low.contains("tempat")
+        || low.contains("document")
+        || low.contains("dokumen")
+        || low.contains("event")
+        || low.contains("peristiwa");
+    mentions_profile && !mentions_other
+}
+
 /// Formats a clean EN/BM overview of authorized `public_archive` People, Places, and Documents & Events.
 /// Strictly excludes `restricted` records when `include_restricted == false`.
+/// Never attaches the single-profile `Next Steps` interactive menu.
 pub fn format_public_archive_overview(
     cfg: &crate::config::AppConfig,
     include_restricted: bool,
     is_en: bool,
 ) -> String {
+    format_public_archive_overview_with_limit(cfg, include_restricted, is_en, MAX_OVERVIEW_ITEMS)
+}
+
+/// Formats a public archive overview using `MAX_OVERVIEW_PROFILES_ONLY` when the user asks for
+/// profiles only, otherwise `MAX_OVERVIEW_ITEMS`.
+pub fn format_public_archive_overview_for_prompt(
+    cfg: &crate::config::AppConfig,
+    prompt: &str,
+    include_restricted: bool,
+    is_en: bool,
+) -> String {
+    let limit = if is_profiles_only_overview_query(prompt) {
+        MAX_OVERVIEW_PROFILES_ONLY
+    } else {
+        MAX_OVERVIEW_ITEMS
+    };
+    format_public_archive_overview_with_limit(cfg, include_restricted, is_en, limit)
+}
+
+/// Formats a capped EN/BM overview of authorized `public_archive` People, Places, and Documents & Events.
+/// Shows per-category counts (`showing X of Y`) and omits single-profile `Next Steps` actions.
+pub fn format_public_archive_overview_with_limit(
+    cfg: &crate::config::AppConfig,
+    include_restricted: bool,
+    is_en: bool,
+    max_per_category: usize,
+) -> String {
+    let cap = max_per_category.max(1);
     let mut entities = crate::relations::list_authorized_entities(cfg, include_restricted);
     if !include_restricted {
         entities.retain(|e| e.visibility == "public_archive");
@@ -2179,14 +2228,32 @@ pub fn format_public_archive_overview(
         if items.is_empty() {
             return String::new();
         }
-        let mut s = format!("**{title}**\n");
-        for item in items.iter().take(20) {
+        let total = items.len();
+        let shown = total.min(cap);
+        let mut s = if is_en {
+            format!("**{title}** (showing {shown} of {total})\n")
+        } else {
+            format!("**{title}** (memaparkan {shown} daripada {total})\n")
+        };
+        for item in items.iter().take(cap) {
             let desc: String = item.summary.trim().chars().take(120).collect();
             if desc.is_empty() {
                 s.push_str(&format!("- **{}**\n", item.display_name));
             } else {
                 let ellipsis = if item.summary.trim().chars().count() > 120 { "…" } else { "" };
                 s.push_str(&format!("- **{}** — {desc}{ellipsis}\n", item.display_name));
+            }
+        }
+        if total > shown {
+            let remaining = total - shown;
+            if is_en {
+                s.push_str(&format!(
+                    "...and {remaining} more — refine by name, year, or keyword, or browse ofa.arkib.gov.my\n"
+                ));
+            } else {
+                s.push_str(&format!(
+                    "...dan {remaining} lagi — perhalusi mengikut nama, tahun atau kata kunci, atau layari ofa.arkib.gov.my\n"
+                ));
             }
         }
         s.push('\n');
@@ -2201,11 +2268,161 @@ pub fn format_public_archive_overview(
     ));
 
     out.push_str(if is_en {
-        "*Only verified public archive records are shown. Try: `Who is Tunku Abdul Rahman?` or `Summarize the public archive profile for Tunku Abdul Rahman Putra Al-Haj.`*"
+        "*Only verified public archive records are shown. Try: `Who is Tunku Abdul Rahman?` or refine by name, year, or keyword.*"
     } else {
-        "*Hanya rekod arkib awam yang disahkan dipaparkan. Cuba: `Siapa Tunku Abdul Rahman?` atau `Sediakan petikan arkib untuk Tunku Abdul Rahman Putra Al-Haj.`*"
+        "*Hanya rekod arkib awam yang disahkan dipaparkan. Cuba: `Siapa Tunku Abdul Rahman?` atau perhalusi mengikut nama, tahun atau kata kunci.*"
     });
     out.trim_end().to_string()
+}
+
+/// Returns true if `prompt` is a LibreChat background conversation title-generation request.
+pub fn is_chat_title_generation_prompt(prompt: &str) -> bool {
+    let low = prompt.to_ascii_lowercase();
+    low.contains("write a concise title")
+        || low.contains("provide a concise title")
+        || low.contains("concise title for this conversation")
+        || low.contains("concise title for the conversation")
+        || low.contains("5 words or less")
+        || low.contains("2-5 word title")
+        || low.contains("3-5 word title")
+        || low.contains("summarize this conversation into a title")
+        || low.contains("tajuk ringkas untuk perbualan")
+        || (low.contains("title")
+            && (low.contains("conversation:") || (low.contains("user:") && low.contains("assistant:")))
+            && low.contains("title:"))
+}
+
+/// Extracts the original user message from a LibreChat title-generation prompt when present.
+fn extract_title_source_user_message(prompt: &str) -> String {
+    let low = prompt.to_ascii_lowercase();
+    for marker in ["user:", "pengguna:"] {
+        if let Some(pos) = low.find(marker) {
+            let after = &prompt[pos + marker.len()..];
+            let end = after
+                .find('\n')
+                .or_else(|| after.to_ascii_lowercase().find("assistant:"))
+                .or_else(|| after.to_ascii_lowercase().find("pembantu:"))
+                .unwrap_or(after.len());
+            let snippet = after[..end].trim();
+            if !snippet.is_empty() {
+                return snippet.to_string();
+            }
+        }
+    }
+    if let Some(pos) = low.find("conversation:") {
+        let after = prompt[pos + "conversation:".len()..].trim();
+        let line = after.lines().find(|l| !l.trim().is_empty()).unwrap_or(after).trim();
+        if !line.is_empty() {
+            return line.to_string();
+        }
+    }
+    prompt.trim().to_string()
+}
+
+/// Replaces stray Indonesian title words with standard DBP `ms-MY` equivalents.
+fn normalize_dbp_title_word(word: &str) -> String {
+    match word.to_ascii_lowercase().as_str() {
+        "publik" => "Awam".to_string(),
+        "arsip" => "Arkib".to_string(),
+        "informasi" => "Maklumat".to_string(),
+        "pencarian" => "Carian".to_string(),
+        "halaman" => "Laman".to_string(),
+        _ => word.to_string(),
+    }
+}
+
+/// Produces a fast, deterministic 2–5 word conversation title in the user's language
+/// (English for EN prompts, DBP `ms-MY` for BM prompts — never `Publik` or `Arsip`).
+pub fn build_deterministic_chat_title(prompt: &str) -> String {
+    let user_msg = extract_title_source_user_message(prompt);
+    let trimmed = user_msg.trim();
+    let is_en = prefers_english_for_guest_prompt(trimmed);
+    let low = trimmed.to_ascii_lowercase();
+
+    // Intent-based crisp 2–4 word titles
+    if is_public_archive_overview_query(trimmed)
+        || low.contains("public archive profile")
+        || low.contains("profil arkib awam")
+        || low.contains("list all")
+        || low.contains("senaraikan semua")
+        || low.contains("senarai profil")
+    {
+        return if is_en {
+            "Public Archive Overview".to_string()
+        } else {
+            "Gambaran Arkib Awam".to_string()
+        };
+    }
+
+    if let Some(name) = extract_person_lookup_query(trimmed) {
+        let name_words: Vec<String> = name
+            .split_whitespace()
+            .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric() && c != '-' && c != '\''))
+            .filter(|w| !w.is_empty())
+            .take(3)
+            .map(normalize_dbp_title_word)
+            .collect();
+        if !name_words.is_empty() {
+            return if is_en {
+                format!("Profile: {}", name_words.join(" "))
+            } else {
+                format!("Profil: {}", name_words.join(" "))
+            };
+        }
+    }
+
+    if low.contains("jawi") || low.contains("transliterat") || low.contains("baca teks") || low.contains("ocr") {
+        return if is_en {
+            "Archival Text Reading".to_string()
+        } else {
+            "Bacaan Teks Arkib".to_string()
+        };
+    }
+
+    if low.contains("restore") || low.contains("enhance") || low.contains("pulih") {
+        return if is_en {
+            "Photo Restoration Request".to_string()
+        } else {
+            "Pemulihan Foto Arkib".to_string()
+        };
+    }
+
+    if low.contains("citation") || low.contains("petikan arkib") || low.contains("rujukan") {
+        return if is_en {
+            "Archival Citation Request".to_string()
+        } else {
+            "Petikan Arkib Awam".to_string()
+        };
+    }
+
+    if low.contains("who is this") || low.contains("siapa ini") || low.contains("face") || low.contains("wajah") {
+        return if is_en {
+            "Archive Photo Check".to_string()
+        } else {
+            "Semakan Foto Arkib".to_string()
+        };
+    }
+
+    // Fallback: extract up to 4 clean words from the user message, avoiding meta-prompt words.
+    let is_meta_prompt = low.contains("concise title") || low.contains("write a title");
+    if !is_meta_prompt {
+        let words: Vec<String> = trimmed
+            .split_whitespace()
+            .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric() && c != '-' && c != '\''))
+            .filter(|w| !w.is_empty())
+            .map(normalize_dbp_title_word)
+            .take(4)
+            .collect();
+        if words.len() >= 2 {
+            return words.join(" ");
+        }
+    }
+
+    if is_en {
+        "Public Archive Inquiry".to_string()
+    } else {
+        "Pertanyaan Arkib Awam".to_string()
+    }
 }
 
 /// Neat chatbox card for authorized `Staff` mode (both `restricted` and `public_archive` profiles).
@@ -9905,6 +10122,13 @@ pub async fn run_orchestrator_turn_with_context(
 ) -> String {
     let has_img = image_path.as_deref().is_some_and(|p| !p.is_empty());
     let (prompt_only, attached_doc) = split_prompt_and_attached_doc(user_text);
+
+    // Fast deterministic guard for LibreChat background title-generation calls:
+    // prevents Indonesian words ("Publik"/"Arsip") and avoids unnecessary LLM latency.
+    if !has_img && is_chat_title_generation_prompt(&prompt_only) {
+        return build_deterministic_chat_title(&prompt_only);
+    }
+
     let is_en = if ctx.role == AccessRole::Guest {
         prefers_english_for_guest_prompt(&prompt_only)
     } else {
@@ -9981,7 +10205,12 @@ pub async fn run_orchestrator_turn_with_context(
                 if is_en { "Listed authorized public archive records" } else { "Rekod arkib awam yang dibenarkan disenaraikan" },
                 "done",
             );
-            return format_public_archive_overview(&service.cfg, ctx.role == AccessRole::Staff, is_en);
+            return format_public_archive_overview_for_prompt(
+                &service.cfg,
+                &prompt_only,
+                ctx.role == AccessRole::Staff,
+                is_en,
+            );
         }
 
         // Single-turn Next Steps profile follow-ups (Summarize / Archival Citation / Related Records)
@@ -12218,6 +12447,115 @@ mod tests {
         assert!(!is_clearly_offtopic_non_archive_prompt("Who signed the Merdeka agreement 1956?"));
         assert!(is_public_archive_overview_query("List all public archive profiles"));
         assert!(!is_public_archive_overview_query("List all restricted profiles"));
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_overview_capping_and_no_next_steps() {
+        let tmp = std::env::temp_dir().join(format!(
+            "arkib_overview_cap_test_{}_{}",
+            std::process::id(),
+            unix_now()
+        ));
+        let mut cfg = crate::config::AppConfig::load();
+        cfg.profile_dir = tmp.join("profiles");
+        cfg.project_root = tmp.clone();
+        cfg.locations_dir = tmp.join("locations");
+        cfg.documents_dir = tmp.join("documents");
+        std::fs::create_dir_all(&cfg.profile_dir).unwrap();
+        std::fs::create_dir_all(tmp.join("data")).unwrap();
+
+        // Create 7 public_archive person profiles (> MAX_OVERVIEW_ITEMS = 5)
+        for i in 1..=7 {
+            let folder = cfg.profile_dir.join(format!("Public_Person_{i}"));
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(
+                folder.join("metadata.json"),
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "identity": format!("Public Person {i}"),
+                    "guest_visibility": "public_archive",
+                    "notes": format!("Historical public archive figure number {i}.")
+                }))
+                .unwrap(),
+            )
+            .unwrap();
+        }
+
+        // Default overview caps at 5, shows counts, prints "...and 2 more", and omits Next Steps
+        let en = format_public_archive_overview(&cfg, false, true);
+        assert!(en.contains("**People** (showing 5 of 7)"), "Missing EN count heading: {en}");
+        assert!(en.contains("Public Person 1"), "Missing first profile: {en}");
+        assert!(!en.contains("Public Person 6"), "Should truncate after 5 items: {en}");
+        assert!(
+            en.contains("...and 2 more — refine by name, year, or keyword, or browse ofa.arkib.gov.my"),
+            "Missing EN overflow line: {en}"
+        );
+        assert!(!en.contains("### Next Steps"), "Overview must not include Next Steps: {en}");
+        assert!(!en.contains("linked to this profile"), "Overview must not include profile actions: {en}");
+
+        // BM overview caps at 5 with DBP count heading and overflow line, omitting Langkah Seterusnya
+        let bm = format_public_archive_overview(&cfg, false, false);
+        assert!(bm.contains("**Tokoh** (memaparkan 5 daripada 7)"), "Missing BM count heading: {bm}");
+        assert!(
+            bm.contains("...dan 2 lagi — perhalusi mengikut nama, tahun atau kata kunci, atau layari ofa.arkib.gov.my"),
+            "Missing BM overflow line: {bm}"
+        );
+        assert!(!bm.contains("### Langkah Seterusnya"), "Overview BM must not include Langkah Seterusnya: {bm}");
+
+        // Profiles-only query expands cap to 10 (all 7 shown)
+        let profiles_only = format_public_archive_overview_for_prompt(
+            &cfg,
+            "List all public archive profiles",
+            false,
+            true,
+        );
+        assert!(profiles_only.contains("**People** (showing 7 of 7)"), "Expected 7 of 7 for profiles-only: {profiles_only}");
+        assert!(profiles_only.contains("Public Person 7"));
+        assert!(!profiles_only.contains("...and "));
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[tokio::test]
+    async fn test_deterministic_chat_title_language_guard() {
+        let en_prompt = "Write a concise title for this conversation.\nUser: List all public archive profiles\nAssistant: ### Public Archive Overview\nTitle:";
+        assert!(is_chat_title_generation_prompt(en_prompt));
+        let en_title = build_deterministic_chat_title(en_prompt);
+        assert_eq!(en_title, "Public Archive Overview");
+        let en_wc = en_title.split_whitespace().count();
+        assert!((2..=5).contains(&en_wc), "EN title should be 2-5 words: {en_title}");
+
+        let bm_prompt = "Write a concise title for this conversation.\nUser: Senaraikan semua profil arkib awam\nAssistant: ### Gambaran Keseluruhan Arkib Awam\nTitle:";
+        assert!(is_chat_title_generation_prompt(bm_prompt));
+        let bm_title = build_deterministic_chat_title(bm_prompt);
+        assert_eq!(bm_title, "Gambaran Arkib Awam");
+        assert!(!bm_title.to_ascii_lowercase().contains("publik"), "Indonesian word leaked: {bm_title}");
+        assert!(!bm_title.to_ascii_lowercase().contains("arsip"), "Indonesian word leaked: {bm_title}");
+        let bm_wc = bm_title.split_whitespace().count();
+        assert!((2..=5).contains(&bm_wc), "BM title should be 2-5 words: {bm_title}");
+
+        // Indonesian word sanitizer fallback
+        let id_prompt = "Write a concise title for this conversation.\nUser: cari arsip publik sejarah\nAssistant: ...\nTitle:";
+        let id_clean = build_deterministic_chat_title(id_prompt);
+        assert!(!id_clean.to_ascii_lowercase().contains("publik"), "Must replace Publik: {id_clean}");
+        assert!(!id_clean.to_ascii_lowercase().contains("arsip"), "Must replace Arsip: {id_clean}");
+
+        // End-to-end check through run_orchestrator_turn_with_context
+        let tmp = std::env::temp_dir().join(format!(
+            "arkib_title_guard_test_{}_{}",
+            std::process::id(),
+            unix_now()
+        ));
+        let mut cfg = crate::config::AppConfig::load();
+        cfg.profile_dir = tmp.join("profiles");
+        cfg.project_root = tmp.clone();
+        std::fs::create_dir_all(&cfg.profile_dir).unwrap();
+        std::fs::create_dir_all(tmp.join("data")).unwrap();
+        let service = Arc::new(ArkibService::new(cfg).unwrap());
+        let guest_ctx = GuestRequestContext::guest(true, "v1", "gsess_title_test", false);
+        let reply = run_orchestrator_turn_with_context(&service, bm_prompt, None, guest_ctx).await;
+        assert_eq!(reply, "Gambaran Arkib Awam");
 
         let _ = std::fs::remove_dir_all(&tmp);
     }
