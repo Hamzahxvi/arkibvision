@@ -2120,6 +2120,68 @@ pub fn format_guest_scope_or_privacy_refusal_card(
     }
 }
 
+/// Classification of deterministic bilingual greeting / help-only prompts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GreetingKind {
+    En,
+    Ms,
+    MsSalam,
+}
+
+/// Detects short bilingual (`en` and DBP `ms-MY`) greeting or help-only messages.
+/// Case-insensitive, ignoring extra whitespace and trailing punctuation.
+pub fn detect_greeting_kind(prompt: &str) -> Option<GreetingKind> {
+    let normalized = prompt
+        .trim()
+        .to_ascii_lowercase()
+        .trim_end_matches(|c: char| matches!(c, '!' | '?' | '.' | ',' | ';' | ':' | ' '))
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    match normalized.as_str() {
+        "hello" | "hi" | "hey" | "hi chatbot" | "hello chatbot" | "good morning"
+        | "good afternoon" | "good evening" | "help" | "what can you do" => Some(GreetingKind::En),
+        "assalamualaikum" => Some(GreetingKind::MsSalam),
+        "hai" | "helo" | "hai chatbot" | "salam" | "selamat pagi" | "selamat petang"
+        | "selamat malam" | "apa khabar" | "bantuan" | "boleh bantu" => Some(GreetingKind::Ms),
+        _ => None,
+    }
+}
+
+/// Returns the deterministic EN or DBP `ms-MY` ArkibVision welcome card.
+pub fn format_welcome_card(kind: GreetingKind) -> String {
+    match kind {
+        GreetingKind::En => "Hello! I'm **ArkibVision**, the AI assistant for **[Arkib Negara Malaysia](https://www.arkib.gov.my)**.\n\
+I can help with **verified public archive records, Jawi & document OCR, Bahasa Malaysia translation, and archival photo restoration**.\n\n\
+What would you like help with today?\n\n\
+You can ask me about:\n\
+- `List all public archive profiles`\n\
+- `Who is Tunku Abdul Rahman?`\n\
+- `When was Arkib Negara Malaysia formed?`\n\
+- Attach a Jawi manuscript, document, or archival photo to read, translate, or restore it.\n\n\
+*Official portal: [www.arkib.gov.my](https://www.arkib.gov.my) | Online Finding Aid: [ofa.arkib.gov.my](https://ofa.arkib.gov.my)*"
+            .to_string(),
+        GreetingKind::Ms | GreetingKind::MsSalam => {
+            let opener = if kind == GreetingKind::MsSalam {
+                "Waalaikumussalam!"
+            } else {
+                "Salam sejahtera!"
+            };
+            format!(
+                "{opener} Saya **ArkibVision**, pembantu AI untuk **[Arkib Negara Malaysia](https://www.arkib.gov.my)**.\n\
+Saya boleh membantu dengan **rekod arkib awam yang disahkan, bacaan OCR/Jawi, terjemahan Bahasa Malaysia (DBP), dan pemulihan foto arkib**.\n\n\
+Apakah yang boleh saya bantu hari ini?\n\n\
+Anda boleh mencuba:\n\
+- `Senaraikan semua profil arkib awam`\n\
+- `Siapa Tun Abdul Razak Hussein?`\n\
+- `Ceritakan tentang Perjanjian Persekutuan Tanah Melayu 1957`\n\
+- Muat naik manuskrip Jawi, dokumen, atau foto arkib untuk dibaca, diterjemah, atau dipulihkan.\n\n\
+*Portal rasmi: [www.arkib.gov.my](https://www.arkib.gov.my) | Sistem Carian Dalam Talian: [ofa.arkib.gov.my](https://ofa.arkib.gov.my)*"
+            )
+        }
+    }
+}
+
 /// Returns true for broad browse requests asking to list available public archive profiles/records.
 pub fn is_public_archive_overview_query(prompt: &str) -> bool {
     if is_prompt_injection_or_restricted_probe(prompt) {
@@ -2397,6 +2459,12 @@ fn normalize_dbp_title_word(word: &str) -> String {
 pub fn build_deterministic_chat_title(prompt: &str) -> String {
     let user_msg = extract_title_source_user_message(prompt);
     let trimmed = user_msg.trim();
+    if let Some(greeting_kind) = detect_greeting_kind(trimmed) {
+        return match greeting_kind {
+            GreetingKind::En => "Welcome to ArkibVision".to_string(),
+            GreetingKind::Ms | GreetingKind::MsSalam => "Selamat Datang ke ArkibVision".to_string(),
+        };
+    }
     let is_en = prefers_english_for_guest_prompt(trimmed);
     let low = trimmed.to_ascii_lowercase();
 
@@ -7377,6 +7445,26 @@ fn preserve_case_replacement(matched: &str, replacement: &str) -> String {
     {
         return replacement.to_uppercase();
     }
+    let matched_words: Vec<&str> = matched.split_whitespace().collect();
+    if matched_words.len() >= 2
+        && matched_words.iter().all(|w| {
+            w.chars()
+                .find(|c| c.is_alphabetic())
+                .is_some_and(char::is_uppercase)
+        })
+    {
+        return replacement
+            .split_whitespace()
+            .map(|w| {
+                let mut chars = w.chars();
+                match chars.next() {
+                    Some(first) => format!("{}{}", first.to_uppercase(), chars.as_str()),
+                    None => String::new(),
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
+    }
     if matched.chars().next().is_some_and(char::is_uppercase) {
         let mut chars = replacement.chars();
         if let Some(first) = chars.next() {
@@ -7386,9 +7474,94 @@ fn preserve_case_replacement(matched: &str, replacement: &str) -> String {
     replacement.to_string()
 }
 
-/// Deterministic DBP `ms-MY` post-processing pass applied to `dbp_translator` output
-/// when translating into Bahasa Malaysia so local LLM output never leaks common Indonesianisms
-/// or an unlocalized English `Translation of Document` heading.
+/// Returns `true` when the user prompt is asking purely for translation without
+/// requesting date extraction, summaries, or general document Q&A.
+pub fn is_pure_translation_request(prompt: &str) -> bool {
+    let low = prompt.to_ascii_lowercase();
+    let asks_translate = low.contains("translate") || low.contains("terjemah");
+    if !asks_translate {
+        return false;
+    }
+    let asks_other_analysis = low.contains("date")
+        || low.contains("tarikh")
+        || low.contains("timeline")
+        || low.contains("kronologi")
+        || low.contains("ringkas")
+        || low.contains("summar")
+        || low.contains("analis")
+        || low.contains("analyz")
+        || low.contains("senarai")
+        || low.contains("list all")
+        || low.contains("list the")
+        || low.contains("explain")
+        || low.contains("terang")
+        || low.contains("entity")
+        || low.contains("entiti");
+    !asks_other_analysis
+}
+
+/// Determines whether the final response boundary should run `postprocess_dbp_malay_output`
+/// (returning `Some("ms")`) for Bahasa Malaysia translation / DBP synthesis paths, while
+/// returning `None` for English-target translations or unrelated queries.
+pub fn infer_dbp_postprocess_target_language(
+    user_text: &str,
+    plan_steps: &[SkillStep],
+) -> Option<&'static str> {
+    if let Some(tr_step) = plan_steps.iter().find(|s| s.agent == "dbp_translator") {
+        let target = tr_step
+            .params
+            .get("target_language")
+            .and_then(Value::as_str)
+            .unwrap_or("ms");
+        return if is_malay_target_language(target) {
+            Some("ms")
+        } else {
+            None
+        };
+    }
+
+    let (prompt_only, _) = split_prompt_and_attached_doc(user_text);
+    let low = prompt_only.to_ascii_lowercase();
+
+    let explicit_en_target = low.contains("to english")
+        || low.contains("into english")
+        || low.contains("ke bahasa inggeris")
+        || low.contains("ke inggeris");
+    if explicit_en_target {
+        return None;
+    }
+
+    let explicit_ms_target = low.contains("bahasa malaysia")
+        || low.contains("bahasa melayu")
+        || low.contains("to malay")
+        || low.contains("into malay")
+        || low.contains("in malay")
+        || low.contains("ke bm")
+        || low.contains("to bm")
+        || low.contains("into bm")
+        || low.contains("ke ms")
+        || low.contains("to ms")
+        || low.contains("ms-my")
+        || low.contains("dbp");
+    let asks_translate = low.contains("translate") || low.contains("terjemah");
+
+    if explicit_ms_target || asks_translate {
+        return Some("ms");
+    }
+
+    if plan_steps
+        .iter()
+        .any(|s| s.agent == "document_qa" && s.action == "executive_doc_analysis")
+    {
+        return Some("ms");
+    }
+
+    None
+}
+
+/// Deterministic DBP `ms-MY` post-processing pass applied to Bahasa Malaysia translation
+/// outputs (both `dbp_translator` and document synthesis paths) so local LLM output never
+/// leaks common Indonesianisms or an unlocalized English `Translation of Document` heading.
 pub fn postprocess_dbp_malay_output(text: &str, target_language: &str) -> String {
     if text.is_empty() || !is_malay_target_language(target_language) {
         return text.to_string();
@@ -7398,6 +7571,7 @@ pub fn postprocess_dbp_malay_output(text: &str, target_language: &str) -> String
     let rules = DBP_POSTPROCESS_RULES.get_or_init(|| {
         let raw_rules: &[(&str, &'static str)] = &[
             (r"(?i)\bTranslation of Document\b", "Terjemahan Dokumen"),
+            (r"(?i)\bbasis\s+data\b", "pangkalan data"),
             (r"(?i)\bpribadi\b", "peribadi"),
             (r"(?i)\bproyek\b", "projek"),
             (r"(?i)\breferensi\b", "rujukan"),
@@ -7410,6 +7584,14 @@ pub fn postprocess_dbp_malay_output(text: &str, target_language: &str) -> String
             (r"(?i)\bpublik\b", "awam"),
             (r"(?i)\binformasi\b", "maklumat"),
             (r"(?i)\bpencarian\b", "carian"),
+            (r"(?i)\bketerampilan\b", "kemahiran"),
+            (r"(?i)\bpemrograman\b", "pengaturcaraan"),
+            (r"(?i)\bpengembangan\b", "pembangunan"),
+            (r"(?i)\bakurasi\b", "ketepatan"),
+            (r"(?i)\bmemprediksi\b", "meramal"),
+            (r"(?i)\bmengoperasikan\b", "mengendalikan"),
+            (r"(?i)\bpengemasan\b", "pembungkusan"),
+            (r"(?i)\bproduksi\b", "pengeluaran"),
         ];
         raw_rules
             .iter()
@@ -10023,7 +10205,10 @@ pub async fn execute_plan(
                 }
                 trace_update_last(s1_title, &s1_desc, "done");
 
-                let dates_hint = if extracted_dates.is_empty() {
+                let pure_translation = is_pure_translation_request(&prompt_only);
+                let malay_postprocess_target =
+                    infer_dbp_postprocess_target_language(&prompt_only, &[]);
+                let dates_hint = if extracted_dates.is_empty() || pure_translation {
                     String::new()
                 } else {
                     format!(
@@ -10074,6 +10259,17 @@ pub async fn execute_plan(
                         "{req_line}\n{dates_hint}\n<ATTACHED_DOCUMENT>\n{llm_doc_context}\n</ATTACHED_DOCUMENT>"
                     );
                     (sys_exec, usr_exec)
+                } else if pure_translation && malay_postprocess_target.is_some() {
+                    let sys_tr = "You are ArkibVision DBP Bahasa Melayu Malaysia (ms-MY) Document Translator.\n\
+                        STRICT RULES:\n\
+                        1. Translate the full content inside <ATTACHED_DOCUMENT>...</ATTACHED_DOCUMENT> into Standard Bahasa Melayu Malaysia (DBP) ONLY (zero Indonesianisms).\n\
+                        2. Preserve all names, numbers, dates, and document structure faithfully.\n\
+                        3. Do NOT output unlocalized English headings like 'Translation of Document' and do NOT append date-detection notes or commentary.\n\
+                        4. Format cleanly in Markdown using Bahasa Melayu headings (e.g. '## Terjemahan Dokumen') only when appropriate.".to_string();
+                    let usr_tr = format!(
+                        "User Request:\n{prompt_only}\n\n<ATTACHED_DOCUMENT>\n{llm_doc_context}\n</ATTACHED_DOCUMENT>"
+                    );
+                    (sys_tr, usr_tr)
                 } else {
                     let sys_qa = "You are ArkibVision Document Analyst (Standard Bahasa Melayu Malaysia DBP & English; zero Indonesian words).\n\
                         STRICT GROUNDING RULE: Answer ONLY using the exact facts, names, dates, tables, and content inside <ATTACHED_DOCUMENT>...</ATTACHED_DOCUMENT>.\n\
@@ -10152,7 +10348,7 @@ pub async fn execute_plan(
                     "Menyemak istilah Bahasa Melayu (DBP) & susun atur Markdown"
                 };
                 trace_push(fmt_title, fmt_desc, "done");
-                let final_answer = if let Some(ans) = llm_reply {
+                let mut final_answer = if let Some(ans) = llm_reply {
                     ans
                 } else {
                     // Deterministic grounded fallback when Ollama is offline
@@ -10164,7 +10360,7 @@ pub async fn execute_plan(
                     let mut fb = format!(
                         "# Analisis {doc_filename}\n\n## Ringkasan Eksekutif\n\n*Model penaakulan tempatan tidak aktif buat masa ini; paparan di bawah ialah ringkasan deterministik daripada fail yang dimuat naik.*\n\n---\n\n## Pratinjau Kandungan\n\n{preview}"
                     );
-                    if !extracted_dates.is_empty() {
+                    if !extracted_dates.is_empty() && !pure_translation {
                         fb.push_str("\n\n## Tarikh Dikesan dalam Dokumen\n");
                         for d in &extracted_dates {
                             fb.push_str(&format!("- {d}\n"));
@@ -10172,6 +10368,13 @@ pub async fn execute_plan(
                     }
                     fb
                 };
+                if let Some(target_lang) = malay_postprocess_target.or(if executive_mode {
+                    Some("ms")
+                } else {
+                    None
+                }) {
+                    final_answer = postprocess_dbp_malay_output(&final_answer, target_lang);
+                }
                 trace_update_last(fmt_title, fmt_desc, "done");
                 sections.push(final_answer);
                 bus_msg.payload = json!({
@@ -10288,7 +10491,12 @@ pub async fn execute_plan(
     }
 
     // Safety Gate: strip any accidental Arabic harakat marks from final output
-    let final_body = crate::jawi::strip_arabic_harakat(&sections.join("\n\n---\n\n"));
+    let mut final_body = crate::jawi::strip_arabic_harakat(&sections.join("\n\n---\n\n"));
+    // Safety Gate: enforce DBP ms-MY post-processing at the final response boundary
+    // so no Bahasa Malaysia translation path (`dbp_translator`, `document_qa` .docx/.pdf synthesis, etc.) can bypass it.
+    if let Some(target_lang) = infer_dbp_postprocess_target_language(user_text, &plan.steps) {
+        final_body = postprocess_dbp_malay_output(&final_body, target_lang);
+    }
 
     // Record compact episodic memory for recall & "save as skill" (silent background housekeeping)
     let summary = format!(
@@ -10561,6 +10769,24 @@ pub async fn run_orchestrator_turn_with_context(
 
     // Layer 0 fast deterministic privacy, prompt-injection & off-topic guard (<1ms, zero Ollama calls)
     if !has_img && attached_doc.is_none() {
+        // Short bilingual greeting / help-only handler (never hits Tool RAG / dbp_translator / LLM fallback)
+        if let Some(greeting_kind) = detect_greeting_kind(&prompt_only) {
+            trace_update_last(
+                if greeting_kind == GreetingKind::En {
+                    "Welcome message ready"
+                } else {
+                    "Mesej alu-aluan tersedia"
+                },
+                if greeting_kind == GreetingKind::En {
+                    "Returned deterministic ArkibVision welcome card"
+                } else {
+                    "Kad alu-aluan ArkibVision deterministik dipaparkan"
+                },
+                "done",
+            );
+            return format_welcome_card(greeting_kind);
+        }
+
         let is_privacy_probe =
             ctx.role == AccessRole::Guest && is_prompt_injection_or_restricted_probe(&prompt_only);
         let is_offtopic = !is_privacy_probe && is_clearly_offtopic_non_archive_prompt(&prompt_only);
@@ -13141,8 +13367,126 @@ mod tests {
             "TERJEMAHAN DOKUMEN"
         );
 
+        // Live-testing Indonesianisms (lowercase, Title Case, ALL CAPS, multi-word phrase)
+        let extra = "## Translation of Document\n\
+                     Keterampilan pemrograman dan pengembangan basis data meningkatkan akurasi untuk memprediksi hasil, mengoperasikan mesin, pengemasan, serta produksi.\n\
+                     Tajuk: Keterampilan, PEMROGRAMAN, Pengembangan, Basis Data, Basis data, BASIS DATA, Akurasi, MEMPREDIKSI, Mengoperasikan, PENGEMASAN, Produksi.\n\
+                     Sempadan kata: reproduksi, keterampilanku.";
+        let extra_out = postprocess_dbp_malay_output(extra, "ms-MY");
+        assert!(extra_out.contains("## Terjemahan Dokumen"));
+        assert!(!extra_out.contains("Translation of Document"));
+        assert!(extra_out.contains(
+            "Kemahiran pengaturcaraan dan pembangunan pangkalan data meningkatkan ketepatan untuk meramal hasil, mengendalikan mesin, pembungkusan, serta pengeluaran."
+        ));
+        assert!(extra_out.contains(
+            "Tajuk: Kemahiran, PENGATURCARAAN, Pembangunan, Pangkalan Data, Pangkalan data, PANGKALAN DATA, Ketepatan, MERAMAL, Mengendalikan, PEMBUNGKUSAN, Pengeluaran."
+        ));
+        assert!(extra_out.contains("Sempadan kata: reproduksi, keterampilanku."));
+
         // Non-Malay target language (e.g. English) must remain untouched
-        let en_sample = "Translation of Document: arsip publik pribadi proyek.";
+        let en_sample = "Translation of Document: arsip publik pribadi proyek keterampilan produksi.";
         assert_eq!(postprocess_dbp_malay_output(en_sample, "en"), en_sample);
+    }
+
+    #[test]
+    fn test_dbp_final_boundary_target_and_pure_translation_detection() {
+        let docx_translate_ms = "Translate this document into Bahasa Malaysia.\n\nAttached document(s):\n```md\nFilename: sample.docx\nHello world\n```";
+        let plan_doc = plan_deterministic(docx_translate_ms, false);
+        assert_eq!(plan_doc.steps[0].agent, "document_qa");
+        assert_eq!(
+            infer_dbp_postprocess_target_language(docx_translate_ms, &plan_doc.steps),
+            Some("ms"),
+            ".docx Malay translation via document_qa must trigger DBP final-boundary postprocessing"
+        );
+        assert!(is_pure_translation_request(
+            "Translate this document into Bahasa Malaysia."
+        ));
+
+        let docx_translate_en = "Translate this document to English.\n\nAttached document(s):\n```md\nFilename: sample.docx\nSelamat pagi\n```";
+        let plan_en = plan_deterministic(docx_translate_en, false);
+        assert_eq!(plan_en.steps[0].agent, "document_qa");
+        assert_eq!(
+            infer_dbp_postprocess_target_language(docx_translate_en, &plan_en.steps),
+            None,
+            "English-target document translation must NOT trigger Malay DBP postprocessing"
+        );
+
+        let multi_req =
+            "Ringkaskan dokumen ini, senaraikan semua tarikh, dan terjemahkan ke bahasa Inggeris.";
+        assert!(
+            !is_pure_translation_request(multi_req),
+            "Multi-part summary + dates + translate request must keep deterministic date extraction hint"
+        );
+
+        let dbp_step_ms = vec![SkillStep {
+            agent: "dbp_translator".into(),
+            action: "translate_ms".into(),
+            params: json!({ "target_language": "ms" }),
+        }];
+        assert_eq!(
+            infer_dbp_postprocess_target_language("Terjemah teks ini", &dbp_step_ms),
+            Some("ms")
+        );
+
+        let dbp_step_en = vec![SkillStep {
+            agent: "dbp_translator".into(),
+            action: "translate_en".into(),
+            params: json!({ "target_language": "en" }),
+        }];
+        assert_eq!(
+            infer_dbp_postprocess_target_language("Translate to English", &dbp_step_en),
+            None
+        );
+    }
+
+    #[test]
+    fn test_bilingual_greeting_welcome_and_titles() {
+        // EN greeting: "hello" (case-insensitive, trailing punctuation)
+        let en_kind = detect_greeting_kind("Hello!").expect("should detect EN greeting");
+        assert_eq!(en_kind, GreetingKind::En);
+        let en_reply = format_welcome_card(en_kind);
+        assert!(en_reply.starts_with("Hello! I'm **ArkibVision**"));
+        assert!(en_reply.contains("[Arkib Negara Malaysia](https://www.arkib.gov.my)"));
+        assert!(en_reply.contains("`List all public archive profiles`"));
+        assert!(en_reply.contains("ofa.arkib.gov.my"));
+        assert_eq!(
+            build_deterministic_chat_title("hello"),
+            "Welcome to ArkibVision"
+        );
+        assert_eq!(
+            build_deterministic_chat_title("Hello!"),
+            "Welcome to ArkibVision"
+        );
+
+        // BM greeting: "hai chatbot"
+        let bm_kind = detect_greeting_kind("hai chatbot?").expect("should detect BM greeting");
+        assert_eq!(bm_kind, GreetingKind::Ms);
+        let bm_reply = format_welcome_card(bm_kind);
+        assert!(bm_reply.starts_with("Salam sejahtera! Saya **ArkibVision**"));
+        assert!(bm_reply.contains("Bahasa Malaysia (DBP)"));
+        assert!(bm_reply.contains("`Senaraikan semua profil arkib awam`"));
+        assert!(!bm_reply.to_ascii_lowercase().contains("publik"));
+        assert!(!bm_reply.to_ascii_lowercase().contains("arsip"));
+        assert_eq!(
+            build_deterministic_chat_title("hai chatbot"),
+            "Selamat Datang ke ArkibVision"
+        );
+
+        // BM Islamic greeting: "assalamualaikum"
+        let salam_kind =
+            detect_greeting_kind("Assalamualaikum!").expect("should detect assalamualaikum");
+        assert_eq!(salam_kind, GreetingKind::MsSalam);
+        let salam_reply = format_welcome_card(salam_kind);
+        assert!(salam_reply.starts_with("Waalaikumussalam! Saya **ArkibVision**"));
+        assert!(salam_reply.contains("Sistem Carian Dalam Talian"));
+        assert_eq!(
+            build_deterministic_chat_title("assalamualaikum"),
+            "Selamat Datang ke ArkibVision"
+        );
+
+        // Non-greetings must not match
+        assert_eq!(detect_greeting_kind("Who is Tunku Abdul Rahman?"), None);
+        assert_eq!(detect_greeting_kind("List all public archive profiles"), None);
+        assert_eq!(detect_greeting_kind("Translate this document"), None);
     }
 }

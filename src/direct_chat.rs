@@ -2370,6 +2370,21 @@ async fn run_direct_pipeline(
         &mut rerouted_from,
     )
     .await;
+    let reply = if let Some(target_lang) =
+        crate::orchestrator::infer_dbp_postprocess_target_language(user_text, &[])
+    {
+        crate::orchestrator::postprocess_dbp_malay_output(&reply, target_lang)
+    } else if model == "arkib-dbp-translator" {
+        let lower = user_text.to_ascii_lowercase();
+        let target = if lower.contains("to english") || lower.contains("ke bahasa inggeris") {
+            "en"
+        } else {
+            "ms"
+        };
+        crate::orchestrator::postprocess_dbp_malay_output(&reply, target)
+    } else {
+        reply
+    };
     (reply, rerouted_from)
 }
 
@@ -2608,7 +2623,7 @@ async fn run_direct_pipeline_inner(
             .await;
             res.get("translated_text")
                 .and_then(Value::as_str)
-                .map(|s| s.trim().to_string())
+                .map(|s| crate::orchestrator::postprocess_dbp_malay_output(s.trim(), target))
                 .filter(|s| !s.is_empty())
                 .unwrap_or_else(|| "Terjemahan tidak tersedia.".to_string())
         }

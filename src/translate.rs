@@ -833,6 +833,8 @@ pub async fn run_dbp_translation_pipeline(
         stages.push("Step 4 · Clean ms-MY verified (no rewrite needed)".to_string());
     }
 
+    final_text = crate::orchestrator::postprocess_dbp_malay_output(&final_text, target_locale);
+
     json!({
         "status": "translated",
         "target_locale": target_locale,
