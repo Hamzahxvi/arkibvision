@@ -367,17 +367,30 @@ pub fn extract_person_lookup_query(prompt: &str) -> Option<String> {
     None
 }
 
+/// Normalizes a person name for matching by lowercasing, replacing punctuation (dots, hyphens, etc.)
+/// with spaces or stripping dots inside initials (e.g. `"H.S."` -> `"hs"`), and collapsing whitespace.
+fn normalize_person_name_for_match(raw: &str) -> String {
+    let low = raw.trim().to_ascii_lowercase().replace('.', "");
+    low.split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|t| !t.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// Scans `profile_dir` and returns all matching enrolled identities for `query`:
-/// - Exact case-insensitive match returns only that exact identity.
-/// - Otherwise returns all case-insensitive word/substring matches (deduplicated, sorted).
+/// - Exact case-insensitive match (or punctuation-normalized / alias exact match) returns only that identity.
+/// - Otherwise returns all case-insensitive prefix, substring, alias, or multi-token subset matches
+///   (deduplicated, sorted).
 pub fn find_enrolled_profiles_by_name_in_dir(
     profile_dir: &std::path::Path,
     query: &str,
 ) -> Vec<String> {
     let q_low = query.trim().to_ascii_lowercase();
-    if q_low.len() < 2 {
+    let q_norm = normalize_person_name_for_match(&q_low);
+    if q_low.len() < 2 || q_norm.len() < 2 {
         return Vec::new();
     }
+    let q_tokens: Vec<&str> = q_norm.split_whitespace().collect();
     let mut candidates: Vec<String> = Vec::new();
     if let Ok(entries) = std::fs::read_dir(profile_dir) {
         for entry in entries.flatten() {
@@ -397,12 +410,53 @@ pub fn find_enrolled_profiles_by_name_in_dir(
     if let Some(exact) = candidates.iter().find(|c| c.to_ascii_lowercase() == q_low) {
         return vec![exact.clone()];
     }
-    // 2. All case-insensitive word/substring matches
+    // 2. Exact punctuation-normalized match (e.g. "Tun HS Lee" -> "Tun H.S. Lee")
+    let norm_exact: Vec<String> = candidates
+        .iter()
+        .filter(|c| normalize_person_name_for_match(c) == q_norm)
+        .cloned()
+        .collect();
+    if norm_exact.len() == 1 {
+        return norm_exact;
+    }
+    // 3. Exact alias match via shared entity_match_aliases (e.g. "Tunku Abdul Rahman", "Tun Abdul Razak", "Tun HS Lee")
+    let alias_exact: Vec<String> = candidates
+        .iter()
+        .filter(|c| {
+            crate::relations::entity_match_aliases(c)
+                .into_iter()
+                .any(|al| al == q_low || normalize_person_name_for_match(&al) == q_norm)
+        })
+        .cloned()
+        .collect();
+    if !alias_exact.is_empty() {
+        let mut out = alias_exact;
+        out.sort_by_key(|c| c.to_ascii_lowercase());
+        out.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+        return out;
+    }
+    // 4. Case-insensitive prefix / substring / normalized substring / multi-token subset matches
     let mut matches: Vec<String> = candidates
         .into_iter()
         .filter(|c| {
             let cl = c.to_ascii_lowercase();
-            cl.contains(&q_low) || (cl.len() >= 4 && q_low.contains(&cl))
+            let c_norm = normalize_person_name_for_match(&cl);
+            if cl.starts_with(&q_low)
+                || cl.contains(&q_low)
+                || c_norm.starts_with(&q_norm)
+                || c_norm.contains(&q_norm)
+                || (cl.len() >= 4 && q_low.contains(&cl))
+                || (c_norm.len() >= 4 && q_norm.contains(&c_norm))
+            {
+                return true;
+            }
+            if q_tokens.len() >= 2 {
+                let c_tokens: Vec<&str> = c_norm.split_whitespace().collect();
+                if q_tokens.iter().all(|qt| qt.len() >= 2 && c_tokens.contains(qt)) {
+                    return true;
+                }
+            }
+            false
         })
         .collect();
     matches.sort_by_key(|c| c.to_ascii_lowercase());
@@ -11162,5 +11216,89 @@ mod tests {
         assert!(preflight_validate_orchestrator_request("Who is Lando Zawawi?", false, true).is_none());
         assert!(preflight_validate_orchestrator_request("Public photos of Lando Zawawi", false, true).is_none());
         assert!(preflight_validate_orchestrator_request("Summarize this\nAttached document(s):\nFilename: a.pdf\nContent", false, true).is_none());
+    }
+
+    #[tokio::test]
+    async fn test_seeded_merdeka_partial_name_lookup_fast_path_zero_llm() {
+        let tmp = std::env::temp_dir().join(format!(
+            "arkib_merdeka_partial_lookup_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let mut cfg = crate::config::AppConfig::load();
+        cfg.project_root = tmp.clone();
+        cfg.profile_dir = tmp.join("data").join("processed").join("profiles");
+        cfg.locations_dir = tmp.join("data").join("processed").join("locations");
+        cfg.documents_dir = tmp.join("data").join("processed").join("documents");
+        cfg.location_web_dir = tmp.join("data").join("web").join("locations");
+        cfg.document_web_dir = tmp.join("data").join("web").join("documents");
+        cfg.profile_web_dir = tmp.join("data").join("web").join("profiles");
+        cfg.location_groups_file = tmp.join("data").join("processed").join("location_groups.json");
+        cfg.document_groups_file = tmp.join("data").join("processed").join("document_groups.json");
+        cfg.people_groups_file = tmp.join("data").join("processed").join("people_groups.json");
+        let _ = std::fs::create_dir_all(&cfg.profile_dir);
+        let _ = std::fs::create_dir_all(&cfg.locations_dir);
+        let _ = std::fs::create_dir_all(&cfg.documents_dir);
+        let _ = std::fs::create_dir_all(&cfg.location_web_dir);
+        let _ = std::fs::create_dir_all(&cfg.document_web_dir);
+
+        // Seed Merdeka 1957 public archive cluster into isolated temp directory
+        crate::relations::seed_merdeka_1957_cluster(&cfg);
+
+        // Verify partial / alias / punctuation-normalized name matching
+        assert_eq!(
+            find_enrolled_profiles_by_name_in_dir(&cfg.profile_dir, "Tunku Abdul Rahman"),
+            vec!["Tunku Abdul Rahman Putra Al-Haj".to_string()]
+        );
+        assert_eq!(
+            find_enrolled_profiles_by_name_in_dir(&cfg.profile_dir, "Tun Abdul Razak"),
+            vec!["Tun Abdul Razak Hussein".to_string()]
+        );
+        assert_eq!(
+            find_enrolled_profiles_by_name_in_dir(&cfg.profile_dir, "Tun HS Lee"),
+            vec!["Tun H.S. Lee".to_string()]
+        );
+        assert_eq!(
+            find_enrolled_profiles_by_name_in_dir(&cfg.profile_dir, "Tunku Abdul Rahman Al-Haj"),
+            vec!["Tunku Abdul Rahman Putra Al-Haj".to_string()]
+        );
+
+        let service = Arc::new(crate::service::ArkibService::new(cfg).unwrap());
+        let guest_ctx = GuestRequestContext::guest_unconsented();
+
+        for (prompt, expected_name) in [
+            ("Who is Tunku Abdul Rahman?", "Tunku Abdul Rahman Putra Al-Haj"),
+            ("Who is Tun Abdul Razak?", "Tun Abdul Razak Hussein"),
+            ("Who is Tun H.S. Lee?", "Tun H.S. Lee"),
+            ("Who is Tun HS Lee?", "Tun H.S. Lee"),
+        ] {
+            let t0 = Instant::now();
+            let reply = run_orchestrator_turn_with_context(&service, prompt, None, guest_ctx.clone()).await;
+            let elapsed = t0.elapsed();
+            assert!(
+                elapsed < Duration::from_secs(1),
+                "Fast-path lookup for '{prompt}' took too long: {elapsed:?}"
+            );
+            assert!(
+                reply.contains("### Public Archive Profile"),
+                "Expected Public Archive Profile card for '{prompt}', got: {reply}"
+            );
+            assert!(
+                reply.contains(expected_name),
+                "Expected '{expected_name}' in reply for '{prompt}', got: {reply}"
+            );
+            assert!(
+                reply.contains("**Related Records**"),
+                "Expected Related Records section for '{prompt}', got: {reply}"
+            );
+            assert!(
+                !reply.contains("Connection error"),
+                "Must not return Connection error for '{prompt}'"
+            );
+        }
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

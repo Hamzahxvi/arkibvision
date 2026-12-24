@@ -294,6 +294,23 @@ fn row_to_relation(row: &rusqlite::Row<'_>) -> rusqlite::Result<EntityRelation> 
     })
 }
 
+/// Opens an existing `entity_relations` SQLite database strictly in read-only mode so read queries
+/// (`get_related_entities`) never execute DDL or contend for a WAL write lock.
+/// Returns `Ok(None)` when the database file has not been created yet.
+pub fn open_relations_db_readonly(cfg: &AppConfig) -> Result<Option<Connection>, String> {
+    let db_path = relations_db_path(cfg);
+    if !db_path.is_file() {
+        return Ok(None);
+    }
+    let conn = Connection::open_with_flags(
+        &db_path,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .map_err(|e| format!("Failed opening relations DB read-only {}: {e}", db_path.display()))?;
+    let _ = conn.busy_timeout(std::time::Duration::from_millis(2000));
+    Ok(Some(conn))
+}
+
 /// Returns all bidirectional links connected to `(entity_type, entity_id)`, strictly filtered
 /// by fail-closed Guest visibility when `include_restricted == false`.
 pub fn get_related_entities(
@@ -302,7 +319,7 @@ pub fn get_related_entities(
     entity_id: &str,
     include_restricted: bool,
 ) -> Vec<ResolvedRelation> {
-    let Ok(conn) = open_relations_db(cfg) else {
+    let Ok(Some(conn)) = open_relations_db_readonly(cfg) else {
         return Vec::new();
     };
     let et = normalize_entity_type(entity_type);
@@ -663,7 +680,7 @@ pub fn list_authorized_entities(cfg: &AppConfig, include_restricted: bool) -> Ve
 /// Generates concise normalized aliases for an entity name so natural queries like
 /// `"Tunku Abdul Rahman"`, `"Stadium Merdeka"`, `"Independence Agreement"`, or `"Arkib Negara"`
 /// match their full canonical records cleanly.
-fn entity_match_aliases(display_name: &str) -> Vec<String> {
+pub fn entity_match_aliases(display_name: &str) -> Vec<String> {
     let low = display_name.trim().to_ascii_lowercase();
     let mut aliases = vec![low.clone()];
     // Strip parenthetical date/qualifier: "Independence Agreement (18 February 1956)" -> "independence agreement"
