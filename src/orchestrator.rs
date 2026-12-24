@@ -8665,6 +8665,128 @@ pub fn guest_turn_requires_face_gate(user_text: &str, has_img: bool, sticky: boo
     !wants_doc_or_non_face_tool
 }
 
+/// Layer 0 pre-flight validation guard that runs BEFORE both Guest privacy/refusal rules
+/// and any Ollama LLM/VLM fallback.
+/// - Catches incomplete onboarding templates / trailing prepositions (e.g. `"Public photos of"`,
+///   `"Archive photos of"`, `"who is"`, or unedited `[Name]` placeholders).
+/// - Catches attachment-requiring prompts sent with no image or document attached (e.g. `"who is this"`,
+///   `"Read and extract all visible text from this image."`, `"Read and transliterate Jawi text..."`,
+///   `"Summarize the main points of this uploaded document."`, `"Restore and sharpen..."`).
+/// - Leaves valid requests with an image/document or complete name lookups completely untouched.
+pub fn preflight_validate_orchestrator_request(
+    user_text: &str,
+    has_img: bool,
+    is_en: bool,
+) -> Option<String> {
+    let (prompt_only, attached_doc) = split_prompt_and_attached_doc(user_text);
+    let has_doc = attached_doc.is_some();
+    let has_attachment = has_img || has_doc;
+    let trimmed = prompt_only.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+
+    let low = trimmed.to_ascii_lowercase();
+    let normalized = low
+        .trim_end_matches(|c: char| matches!(c, '?' | '.' | '!' | ':' | ';' | ',' | ' '))
+        .trim();
+
+    // 1. Incomplete template / trailing-preposition / unedited placeholder guard (EN & BM)
+    let has_unedited_placeholder = low.contains("[name]")
+        || low.contains("[nama]")
+        || low.contains("[event / place]")
+        || low.contains("[peristiwa / tempat]");
+    let is_incomplete_starter = matches!(
+        normalized,
+        "who is"
+            | "who's"
+            | "siapa"
+            | "public photos of"
+            | "view all public photos of"
+            | "foto awam"
+            | "archive photos of"
+            | "foto arkib"
+            | "all stored photos of"
+            | "show all stored photos of"
+            | "semua foto tersimpan"
+    );
+    if has_unedited_placeholder || is_incomplete_starter {
+        return Some(if is_en {
+            "Please include a name, event, or place — for example: `Public photos of Tunku Abdul Rahman` or `Archive photos of Merdeka 1957`."
+                .to_string()
+        } else {
+            "Sila nyatakan nama, peristiwa, atau tempat — contohnya: `Foto awam Tunku Abdul Rahman` atau `Foto arkib Merdeka 1957`."
+                .to_string()
+        });
+    }
+
+    // 2. Missing-attachment guard (EN & BM) when neither an image nor a document is attached
+    if !has_attachment {
+        // Allow pure text-only Jawi transliteration when the user actually typed Jawi/Arabic script
+        let has_jawi_chars = trimmed.chars().any(|c| ('\u{0600}'..='\u{077F}').contains(&c));
+        if has_jawi_chars {
+            return None;
+        }
+
+        // Face/person-identification deictic prompt with no photo (e.g. "who is this", "siapa ini")
+        let is_deictic_face_prompt = is_guest_face_identify_prompt(trimmed)
+            && extract_person_lookup_query(trimmed).is_none();
+        if is_deictic_face_prompt {
+            return Some(if is_en {
+                "Please attach an image or document first so I can help with that.\n\n*Attach a photo containing a person's face, or type a name like `Who is [Name]?`.*"
+                    .to_string()
+            } else {
+                "Sila lampirkan gambar atau dokumen terlebih dahulu supaya saya boleh membantu.\n\n*Lampirkan foto yang mempunyai wajah individu, atau taip nama seperti `Siapa [Nama]?`.*"
+                    .to_string()
+            });
+        }
+
+        let requires_doc_attachment = low.contains("uploaded document")
+            || low.contains("dokumen yang dimuat naik")
+            || low.contains("this document")
+            || low.contains("dokumen ini")
+            || low.contains("uploaded pdf")
+            || low.contains("pdf dimuat naik");
+        if requires_doc_attachment {
+            return Some(if is_en {
+                "Please attach an image or document first so I can help with that.\n\n*Attach a document, then send your request again.*"
+                    .to_string()
+            } else {
+                "Sila lampirkan gambar atau dokumen terlebih dahulu supaya saya boleh membantu.\n\n*Lampirkan dokumen terlebih dahulu, kemudian hantar semula permintaan anda.*"
+                    .to_string()
+            });
+        }
+
+        let requires_image_attachment = low.contains("this image")
+            || low.contains("gambar ini")
+            || low.contains("imej ini")
+            || low.contains("this photo")
+            || low.contains("foto ini")
+            || low.contains("uploaded photograph")
+            || low.contains("foto yang dimuat naik")
+            || low.contains("extract all visible text")
+            || low.contains("ekstrak semua teks")
+            || low.contains("transliterate jawi")
+            || low.contains("read and transliterate")
+            || low.contains("baca teks")
+            || low.contains("tukar jawi")
+            || low.contains("restore")
+            || low.contains("enhance")
+            || low.contains("pulihkan");
+        if requires_image_attachment {
+            return Some(if is_en {
+                "Please attach an image or document first so I can help with that.\n\n*Attach an image first, then press Send.*"
+                    .to_string()
+            } else {
+                "Sila lampirkan gambar atau dokumen terlebih dahulu supaya saya boleh membantu.\n\n*Lampirkan gambar terlebih dahulu, kemudian tekan Hantar.*"
+                    .to_string()
+            });
+        }
+    }
+
+    None
+}
+
 /// Role-aware orchestrator entry point enforcing fail-closed Guest Mode governance.
 pub async fn run_orchestrator_turn_with_context(
     service: &Arc<ArkibService>,
@@ -8703,6 +8825,17 @@ pub async fn run_orchestrator_turn_with_context(
             if is_en { "Understanding prompt and context" } else { "Memahami soalan dan konteks" },
             "route",
         );
+    }
+
+    // Layer 0 pre-flight validation guard (runs BEFORE Guest privacy/refusal & BEFORE any Ollama call):
+    // Catches incomplete templates/placeholders and missing-attachment prompts cleanly.
+    if let Some(preflight_msg) = preflight_validate_orchestrator_request(user_text, has_img, is_en) {
+        trace_update_last(
+            if is_en { "Request needs input" } else { "Permintaan memerlukan maklumat" },
+            if is_en { "Prompt requires an attachment or complete query" } else { "Permintaan memerlukan lampiran atau carian lengkap" },
+            "done",
+        );
+        return preflight_msg;
     }
 
     // Fail-closed Guest Mode governance gate:
@@ -10506,5 +10639,57 @@ mod tests {
         assert!(bm.contains("Umur: 67"), "BM summary must include Public Data: {bm}");
         assert!(!bm.contains("800101-14-9999"), "Private field leaked in BM summary: {bm}");
         assert!(!bm.contains("Jalan Rahsia"), "Address leaked in BM summary: {bm}");
+    }
+
+    #[test]
+    fn test_preflight_guard_missing_attachment_and_incomplete_templates() {
+        // 1. Missing-attachment cases (no image, no doc) -> immediate helpful prompt (no Not permitted, no AV-, no LLM)
+        let missing_cases = [
+            ("who is this", true, "Please attach an image or document first"),
+            ("siapa ini", false, "Sila lampirkan gambar atau dokumen terlebih dahulu"),
+            ("Read and extract all visible text from this image.", true, "Please attach an image or document first"),
+            ("Read and transliterate Jawi text from this image to Rumi", true, "Please attach an image or document first"),
+            ("Summarize the main points of this uploaded document.", true, "Please attach an image or document first"),
+            ("Restore and sharpen this uploaded photograph", true, "Please attach an image or document first"),
+        ];
+        for (prompt, expected_en, expected_prefix) in missing_cases {
+            let is_en = prefers_english_for_guest_prompt(prompt);
+            assert_eq!(is_en, expected_en, "Unexpected language for '{prompt}'");
+            let reply = preflight_validate_orchestrator_request(prompt, false, is_en)
+                .unwrap_or_else(|| panic!("Expected preflight guard to intercept '{prompt}' with no attachment"));
+            assert!(reply.contains(expected_prefix), "Expected '{expected_prefix}' for '{prompt}', got: {reply}");
+            assert!(!reply.contains("Not permitted"), "Must not return Not permitted for '{prompt}': {reply}");
+            assert!(!reply.contains("AV-"), "Must not emit AV- audit code for '{prompt}': {reply}");
+            assert!(!reply.contains("[holistic_image_analysis]"), "Must not echo internal tag: {reply}");
+            assert_ne!(reply.trim(), prompt.trim(), "Must not echo prompt text");
+        }
+        // "who is this" includes specific face/name hint
+        let who_reply = preflight_validate_orchestrator_request("who is this", false, true).unwrap();
+        assert!(who_reply.contains("Who is [Name]?"), "Expected name hint in: {who_reply}");
+
+        // 2. Incomplete template / trailing-preposition & unedited placeholder cases
+        let incomplete_cases = [
+            ("Public photos of", true, "Please include a name, event, or place"),
+            ("Archive photos of", true, "Please include a name, event, or place"),
+            ("who is?", true, "Please include a name, event, or place"),
+            ("Who is [Name]?", true, "Please include a name, event, or place"),
+            ("Foto awam", false, "Sila nyatakan nama, peristiwa, atau tempat"),
+            ("Foto arkib [Peristiwa / Tempat]", false, "Sila nyatakan nama, peristiwa, atau tempat"),
+        ];
+        for (prompt, expected_en, expected_prefix) in incomplete_cases {
+            let is_en = prefers_english_for_guest_prompt(prompt);
+            assert_eq!(is_en, expected_en, "Unexpected language for '{prompt}'");
+            let reply = preflight_validate_orchestrator_request(prompt, false, is_en)
+                .unwrap_or_else(|| panic!("Expected preflight guard to intercept incomplete prompt '{prompt}'"));
+            assert!(reply.contains(expected_prefix), "Expected '{expected_prefix}' for '{prompt}', got: {reply}");
+            assert!(!reply.contains("Not permitted") && !reply.contains("AV-"));
+        }
+
+        // 3. Valid requests WITH image or WITH complete name pass through untouched (existing privacy rules preserved)
+        assert!(preflight_validate_orchestrator_request("who is this", true, true).is_none());
+        assert!(preflight_validate_orchestrator_request("Read and extract all visible text from this image.", true, true).is_none());
+        assert!(preflight_validate_orchestrator_request("Who is Lando Zawawi?", false, true).is_none());
+        assert!(preflight_validate_orchestrator_request("Public photos of Lando Zawawi", false, true).is_none());
+        assert!(preflight_validate_orchestrator_request("Summarize this\nAttached document(s):\nFilename: a.pdf\nContent", false, true).is_none());
     }
 }
