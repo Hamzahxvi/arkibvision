@@ -55,7 +55,22 @@ if ($arkib.Ok) {
         $arkibNote = "binary not found at $ServerExe (run: cargo build --release)"
     } else {
         Write-Host "Starting arkib-server.exe in the background..." -ForegroundColor Yellow
-        Start-Process -FilePath $ServerExe -WorkingDirectory $ScriptDir -WindowStyle Minimized | Out-Null
+        $startedDetached = $false
+        try {
+            $cmdLine = '"{0}"' -f $ServerExe
+            $res = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{
+                CommandLine      = $cmdLine
+                CurrentDirectory = $ScriptDir
+            } -ErrorAction Stop
+            if ($res -and $res.ReturnValue -eq 0) {
+                $startedDetached = $true
+            }
+        } catch {
+            $startedDetached = $false
+        }
+        if (-not $startedDetached) {
+            Start-Process -FilePath $ServerExe -WorkingDirectory $ScriptDir -WindowStyle Hidden | Out-Null
+        }
 
         $deadline = (Get-Date).AddSeconds(15)
         $started  = $false

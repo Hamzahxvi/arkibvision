@@ -2278,7 +2278,10 @@ pub fn format_public_archive_overview_with_limit(
 /// Returns true if `prompt` is a LibreChat background conversation title-generation request.
 pub fn is_chat_title_generation_prompt(prompt: &str) -> bool {
     let low = prompt.to_ascii_lowercase();
-    low.contains("write a concise title")
+    low.contains("analyze this conversation and provide")
+        || low.contains("concise title in the detected language")
+        || low.contains("5 words or less, no punctuation")
+        || low.contains("write a concise title")
         || low.contains("provide a concise title")
         || low.contains("concise title for this conversation")
         || low.contains("concise title for the conversation")
@@ -2288,8 +2291,33 @@ pub fn is_chat_title_generation_prompt(prompt: &str) -> bool {
         || low.contains("summarize this conversation into a title")
         || low.contains("tajuk ringkas untuk perbualan")
         || (low.contains("title")
-            && (low.contains("conversation:") || (low.contains("user:") && low.contains("assistant:")))
+            && (low.contains("conversation:")
+                || (low.contains("user:") && (low.contains("assistant:") || low.contains("ai:"))))
             && low.contains("title:"))
+}
+
+/// Scans BOTH `system` and `user` messages (not just the last user message) for
+/// LibreChat background conversation title-generation prompt patterns.
+pub fn is_chat_title_generation_messages(messages: &[Value]) -> bool {
+    let mut combined = String::new();
+    for msg in messages {
+        let role = msg.get("role").and_then(Value::as_str).unwrap_or("");
+        if role != "system" && role != "user" {
+            continue;
+        }
+        if let Some(s) = msg.get("content").and_then(Value::as_str) {
+            combined.push_str(s);
+            combined.push('\n');
+        } else if let Some(parts) = msg.get("content").and_then(Value::as_array) {
+            for p in parts {
+                if let Some(t) = p.get("text").and_then(Value::as_str) {
+                    combined.push_str(t);
+                    combined.push('\n');
+                }
+            }
+        }
+    }
+    is_chat_title_generation_prompt(&combined)
 }
 
 /// Extracts the original user message from a LibreChat title-generation prompt when present.
@@ -2298,10 +2326,12 @@ fn extract_title_source_user_message(prompt: &str) -> String {
     for marker in ["user:", "pengguna:"] {
         if let Some(pos) = low.find(marker) {
             let after = &prompt[pos + marker.len()..];
+            let after_low = after.to_ascii_lowercase();
             let end = after
                 .find('\n')
-                .or_else(|| after.to_ascii_lowercase().find("assistant:"))
-                .or_else(|| after.to_ascii_lowercase().find("pembantu:"))
+                .or_else(|| after_low.find("ai:"))
+                .or_else(|| after_low.find("assistant:"))
+                .or_else(|| after_low.find("pembantu:"))
                 .unwrap_or(after.len());
             let snippet = after[..end].trim();
             if !snippet.is_empty() {
@@ -2404,7 +2434,10 @@ pub fn build_deterministic_chat_title(prompt: &str) -> String {
     }
 
     // Fallback: extract up to 4 clean words from the user message, avoiding meta-prompt words.
-    let is_meta_prompt = low.contains("concise title") || low.contains("write a title");
+    let is_meta_prompt = low.contains("concise title")
+        || low.contains("write a title")
+        || low.contains("analyze this conversation")
+        || low.contains("5 words or less");
     if !is_meta_prompt {
         let words: Vec<String> = trimmed
             .split_whitespace()
@@ -12558,5 +12591,39 @@ mod tests {
         assert_eq!(reply, "Gambaran Arkib Awam");
 
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_librechat_default_title_prompt_fast_english_and_bm() {
+        let default_sys = "Analyze this conversation and provide a concise title in the detected language (5 words or less, no punctuation).";
+        let convo_en = "User: List all public archive profiles\nAI: Here are the public archive profiles currently available.";
+        let combined_en = format!("{default_sys}\n\n{convo_en}");
+
+        // System + user message array scanning
+        let msgs_en = vec![
+            json!({ "role": "system", "content": default_sys }),
+            json!({ "role": "user", "content": convo_en }),
+        ];
+        assert!(is_chat_title_generation_messages(&msgs_en));
+        assert!(is_chat_title_generation_prompt(&combined_en));
+
+        let t0 = std::time::Instant::now();
+        let title_en = build_deterministic_chat_title(&combined_en);
+        let elapsed = t0.elapsed();
+        assert!(elapsed.as_millis() < 10, "Title generation must take <10ms, took {elapsed:?}");
+        assert_eq!(title_en, "Public Archive Overview");
+        let low_en = title_en.to_ascii_lowercase();
+        assert!(!low_en.contains("publik"), "Indonesian word leaked: {title_en}");
+        assert!(!low_en.contains("arsip"), "Indonesian word leaked: {title_en}");
+        assert!(!low_en.contains("arkib"), "Malay mismatch on EN prompt: {title_en}");
+
+        // Also verify BM input yields DBP ms-MY title
+        let convo_bm = "User: Senaraikan semua profil arkib awam\nAI: Berikut ialah profil arkib awam yang tersedia.";
+        let combined_bm = format!("{default_sys}\n\n{convo_bm}");
+        let title_bm = build_deterministic_chat_title(&combined_bm);
+        assert_eq!(title_bm, "Gambaran Arkib Awam");
+        let low_bm = title_bm.to_ascii_lowercase();
+        assert!(!low_bm.contains("publik"), "Indonesian word leaked: {title_bm}");
+        assert!(!low_bm.contains("arsip"), "Indonesian word leaked: {title_bm}");
     }
 }
