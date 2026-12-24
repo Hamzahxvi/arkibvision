@@ -11958,20 +11958,20 @@
         if (isWelcomeCard) {
           qIsEn = /What would you like help with today\?/i.test(txt);
           qTitleOverride = qIsEn ? 'Get Started' : 'Mula di Sini';
-          qDescOverride = qIsEn ? 'Choose a starter question or attach a document/photo:' : 'Pilih soalan permulaan atau muat naik dokumen/foto:';
+          qDescOverride = qIsEn ? 'Choose a guide to see how each feature works:' : 'Pilih panduan ciri yang ingin anda cuba:';
           if (qIsEn) {
             qChoices = [
-              { key: '1', label: 'List all public archive profiles', sub: 'Browse verified historical people, places, documents, and events', prompt: 'List all public archive profiles' },
-              { key: '2', label: 'Who is Tunku Abdul Rahman?', sub: 'View verified public archive profile and related records', prompt: 'Who is Tunku Abdul Rahman?' },
-              { key: '3', label: 'When was Arkib Negara Malaysia formed?', sub: 'Explore historical records and founding milestones', prompt: 'When was Arkib Negara Malaysia formed?' },
-              { key: '4', label: 'How to upload a Jawi document or archival photo', sub: 'Quick guide for OCR/Jawi reading, DBP translation, and photo restoration', prompt: 'How to upload a Jawi document or archival photo' }
+              { key: '1', label: 'How to search public archive records', sub: 'Find historical people, places, documents, and events', prompt: 'How to search public archive records' },
+              { key: '2', label: 'How to read Jawi text and scanned documents', sub: 'Upload an image or PDF to read and convert Jawi to Rumi', prompt: 'How to read Jawi text and scanned documents' },
+              { key: '3', label: 'How to translate documents into Bahasa Malaysia', sub: 'Extract text from files and translate it into Bahasa Malaysia', prompt: 'How to translate documents into Bahasa Malaysia' },
+              { key: '4', label: 'How to restore or check archival photos', sub: 'Sharpen old photos and check public figures in historical photos', prompt: 'How to restore or check archival photos' }
             ];
           } else {
             qChoices = [
-              { key: '1', label: 'Senaraikan semua profil arkib awam', sub: 'Lihat senarai tokoh, tempat, dokumen dan peristiwa yang disahkan', prompt: 'Senaraikan semua profil arkib awam' },
-              { key: '2', label: 'Siapa Tun Abdul Razak Hussein?', sub: 'Semak profil tokoh arkib awam dan rekod berkaitan', prompt: 'Siapa Tun Abdul Razak Hussein?' },
-              { key: '3', label: 'Ceritakan tentang Perjanjian Persekutuan Tanah Melayu 1957', sub: 'Teroka dokumen dan peristiwa bersejarah 1957', prompt: 'Ceritakan tentang Perjanjian Persekutuan Tanah Melayu 1957' },
-              { key: '4', label: 'Cara muat naik dokumen Jawi atau foto arkib', sub: 'Panduan ringkas bacaan OCR/Jawi, terjemahan DBP, dan pemulihan foto', prompt: 'Cara muat naik dokumen Jawi atau foto arkib' }
+              { key: '1', label: 'Cara mencari rekod arkib awam', sub: 'Cari profil tokoh, tempat, dokumen, dan peristiwa sejarah', prompt: 'Cara mencari rekod arkib awam' },
+              { key: '2', label: 'Cara membaca teks Jawi dan dokumen imbasan', sub: 'Muat naik gambar atau PDF untuk dibaca dan dirumikan', prompt: 'Cara membaca teks Jawi dan dokumen imbasan' },
+              { key: '3', label: 'Cara menterjemah dokumen ke Bahasa Malaysia', sub: 'Keluarkan teks daripada fail dan terjemah ke Bahasa Malaysia', prompt: 'Cara menterjemah dokumen ke Bahasa Malaysia' },
+              { key: '4', label: 'Cara memulihkan atau mengecam foto arkib', sub: 'Tajamkan foto lama dan semak tokoh dalam foto bersejarah', prompt: 'Cara memulihkan atau mengecam foto arkib' }
             ];
           }
         } else if (isProfileDisambig) {

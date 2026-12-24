@@ -2148,11 +2148,11 @@ pub fn detect_greeting_kind(prompt: &str) -> Option<GreetingKind> {
     }
 }
 
-/// Returns the deterministic EN or DBP `ms-MY` ArkibVision welcome card.
+/// Returns the deterministic plain-language EN or `ms-MY` ArkibVision welcome card.
 pub fn format_welcome_card(kind: GreetingKind) -> String {
     match kind {
         GreetingKind::En => "Hello! I'm **ArkibVision**, the AI assistant for **[Arkib Negara Malaysia](https://www.arkib.gov.my)**.\n\
-I can help with **verified public archive records, Jawi & document OCR, Bahasa Malaysia translation, and archival photo restoration**.\n\n\
+I can help with **public archive records, reading Jawi & scanned documents, translating into Bahasa Malaysia, and restoring old photos**.\n\n\
 What would you like help with today?\n\n\
 *Official portal: [www.arkib.gov.my](https://www.arkib.gov.my) | Online Finding Aid: [ofa.arkib.gov.my](https://ofa.arkib.gov.my)*"
             .to_string(),
@@ -2164,11 +2164,120 @@ What would you like help with today?\n\n\
             };
             format!(
                 "{opener} Saya **ArkibVision**, pembantu AI untuk **[Arkib Negara Malaysia](https://www.arkib.gov.my)**.\n\
-Saya boleh membantu dengan **rekod arkib awam yang disahkan, bacaan OCR/Jawi, terjemahan Bahasa Malaysia (DBP), dan pemulihan foto arkib**.\n\n\
+Saya boleh membantu dengan **carian rekod arkib awam, bacaan teks Jawi & dokumen, terjemahan ke Bahasa Malaysia, dan pemulihan foto lama**.\n\n\
 Apakah yang boleh saya bantu hari ini?\n\n\
 *Portal rasmi: [www.arkib.gov.my](https://www.arkib.gov.my) | Sistem Carian Dalam Talian: [ofa.arkib.gov.my](https://ofa.arkib.gov.my)*"
             )
         }
+    }
+}
+
+/// The 4 citizen-friendly feature guides surfaced from the welcome starter menu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FeatureGuideKind {
+    SearchArchive,
+    ReadJawi,
+    Translate,
+    RestorePhoto,
+}
+
+/// Detects prompts asking for one of the 4 plain-language ArkibVision feature guides (EN or BM).
+pub fn detect_feature_guide_kind(prompt: &str) -> Option<FeatureGuideKind> {
+    let normalized = prompt
+        .trim()
+        .to_ascii_lowercase()
+        .trim_end_matches(|c: char| matches!(c, '?' | '.' | '!' | ':' | ';' | ',' | ' '))
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    match normalized.as_str() {
+        "cara mencari rekod arkib awam"
+        | "panduan mencari rekod arkib awam"
+        | "how to search public archive records"
+        | "how to search archive records" => Some(FeatureGuideKind::SearchArchive),
+        "cara membaca teks jawi dan dokumen imbasan"
+        | "panduan membaca teks jawi dan dokumen imbasan"
+        | "how to read jawi text and scanned documents"
+        | "how to read jawi documents" => Some(FeatureGuideKind::ReadJawi),
+        "cara menterjemah dokumen ke bahasa malaysia"
+        | "panduan menterjemah dokumen ke bahasa malaysia"
+        | "how to translate documents into bahasa malaysia"
+        | "how to translate documents" => Some(FeatureGuideKind::Translate),
+        "cara memulihkan atau mengecam foto arkib"
+        | "panduan memulihkan atau mengecam foto arkib"
+        | "how to restore or check archival photos"
+        | "how to restore old photos" => Some(FeatureGuideKind::RestorePhoto),
+        _ => None,
+    }
+}
+
+/// Returns the deterministic plain-language tutorial card for one of the 4 starter guides.
+pub fn format_feature_guide_card(kind: FeatureGuideKind, is_en: bool) -> String {
+    match (kind, is_en) {
+        (FeatureGuideKind::SearchArchive, true) => "### How to Search Public Archive Records\n\n\
+1. Type a question directly in the message box below.\n\
+2. You can search for **historical people, places, documents, and events**.\n\
+3. Try examples like:\n\
+   - *\"List all public archive profiles\"*\n\
+   - *\"Who is Tunku Abdul Rahman?\"*\n\
+   - *\"When was Arkib Negara Malaysia formed?\"*\n\n\
+*Tip: Only verified public records are shown to guests. For official record requests, visit [ofa.arkib.gov.my](https://ofa.arkib.gov.my).*"
+            .to_string(),
+        (FeatureGuideKind::SearchArchive, false) => "### Cara Mencari Rekod Arkib Awam\n\n\
+1. Taip soalan anda terus di ruangan mesej di bawah.\n\
+2. Anda boleh mencari **tokoh sejarah, tempat, dokumen, dan peristiwa**.\n\
+3. Cuba contoh berikut:\n\
+   - *\"Senaraikan semua profil arkib awam\"*\n\
+   - *\"Siapa Tun Abdul Razak Hussein?\"*\n\
+   - *\"Ceritakan tentang Perjanjian Persekutuan Tanah Melayu 1957\"*\n\n\
+*Tip: Hanya rekod awam yang disahkan dipaparkan kepada tetamu. Untuk permohonan rekod rasmi, layari [ofa.arkib.gov.my](https://ofa.arkib.gov.my).*"
+            .to_string(),
+        (FeatureGuideKind::ReadJawi, true) => "### How to Read Jawi Text and Scanned Documents\n\n\
+1. Click the **paperclip (attach)** icon in the message bar below (or drag & drop your file).\n\
+2. Supported files: **JPG, PNG, WEBP, PDF, and DOCX**.\n\
+3. Send the file with a short instruction such as:\n\
+   - *\"Read and convert this Jawi text to Rumi\"*\n\
+   - *\"Extract the text from this scanned letter\"*\n\n\
+*Tip: Clear, well-lit photos or flat scans without glare give the best reading results.*"
+            .to_string(),
+        (FeatureGuideKind::ReadJawi, false) => "### Cara Membaca Teks Jawi dan Dokumen Imbasan\n\n\
+1. Klik ikon **klip kertas (lampiran)** pada bar mesej di bawah (atau seret dan lepas fail anda).\n\
+2. Format yang disokong: **JPG, PNG, WEBP, PDF, dan DOCX**.\n\
+3. Hantar fail dengan arahan ringkas seperti:\n\
+   - *\"Baca dan tukarkan teks Jawi ini ke Rumi\"*\n\
+   - *\"Keluarkan teks daripada surat imbasan ini\"*\n\n\
+*Tip: Foto yang jelas dan cukup cahaya atau imbasan rata tanpa silau memberikan hasil bacaan yang paling tepat.*"
+            .to_string(),
+        (FeatureGuideKind::Translate, true) => "### How to Translate Documents into Bahasa Malaysia\n\n\
+1. Click the **paperclip (attach)** icon to attach your **PDF, DOCX, XLSX, CSV, or image** — or paste your text directly.\n\
+2. Ask clearly what you need, for example:\n\
+   - *\"Translate this document into Bahasa Malaysia\"*\n\
+   - *\"Extract the text and translate it into Bahasa Malaysia\"*\n\n\
+*Tip: You can also ask to translate between Bahasa Malaysia and English anytime.*"
+            .to_string(),
+        (FeatureGuideKind::Translate, false) => "### Cara Menterjemah Dokumen ke Bahasa Malaysia\n\n\
+1. Klik ikon **klip kertas (lampiran)** untuk melampirkan fail **PDF, DOCX, XLSX, CSV, atau gambar** — atau tampal teks terus di ruangan sembang.\n\
+2. Tulis arahan yang jelas, contohnya:\n\
+   - *\"Terjemahkan dokumen ini ke Bahasa Malaysia\"*\n\
+   - *\"Keluarkan teks dan terjemah ke Bahasa Malaysia\"*\n\n\
+*Tip: Anda juga boleh meminta terjemahan antara Bahasa Malaysia dan Bahasa Inggeris pada bila-bila masa.*"
+            .to_string(),
+        (FeatureGuideKind::RestorePhoto, true) => "### How to Restore or Check Archival Photos\n\n\
+1. Click the **paperclip (attach)** icon to upload your historical photo (**JPG, PNG, or WEBP**).\n\
+2. Choose what you would like to do:\n\
+   - **Restore old photo:** *\"Sharpen and restore this old photo\"*\n\
+   - **Check public archive figure:** *\"Check if this person matches a public archive profile\"*\n\
+   - **Check photo authenticity:** *\"Check if this photo has been edited\"*\n\n\
+*Tip: Guests can only check against approved public archive figures; private records remain protected.*"
+            .to_string(),
+        (FeatureGuideKind::RestorePhoto, false) => "### Cara Memulihkan atau Mengecam Foto Arkib\n\n\
+1. Klik ikon **klip kertas (lampiran)** untuk memuat naik foto bersejarah anda (**JPG, PNG, atau WEBP**).\n\
+2. Pilih perkara yang ingin anda lakukan:\n\
+   - **Pulihkan foto lama:** *\"Tajamkan dan pulihkan foto lama ini\"*\n\
+   - **Semak tokoh arkib awam:** *\"Semak sama ada individu ini sepadan dengan profil arkib awam\"*\n\
+   - **Semak keaslian foto:** *\"Semak sama ada foto ini telah disunting\"*\n\n\
+*Tip: Tetamu hanya boleh menyemak padanan tokoh arkib awam yang diluluskan; rekod peribadi kekal dilindungi.*"
+            .to_string(),
     }
 }
 
@@ -2199,27 +2308,27 @@ pub fn is_upload_guide_query(prompt: &str) -> bool {
     )
 }
 
-/// Returns the deterministic EN or DBP `ms-MY` upload guide card for OCR/Jawi, translation, and restoration.
+/// Returns the deterministic plain-language EN or `ms-MY` upload guide card.
 pub fn format_upload_guide_card(is_en: bool) -> String {
     if is_en {
         "### How to Upload a Jawi Document or Archival Photo\n\n\
 1. Click the **paperclip (attach)** icon in the message bar below (or drag & drop your file into the chat box).\n\
 2. Supported formats: **JPG, PNG, WEBP, PDF, DOCX, XLSX, CSV**.\n\
 3. Add a short instruction — or upload the file directly:\n\
-   - **Jawi / Document OCR:** *\"Read and transcribe this Jawi manuscript\"*\n\
-   - **DBP Translation:** *\"Translate this document into standard Bahasa Malaysia (DBP)\"*\n\
-   - **Photo Restoration:** *\"Restore and sharpen this archival photo\"*\n\n\
-*Tip: Use clear, well-lit scans without glare for the best OCR/Jawi accuracy.*"
+   - **Read Jawi / documents:** *\"Read and convert this Jawi text to Rumi\"*\n\
+   - **Translate:** *\"Translate this document into Bahasa Malaysia\"*\n\
+   - **Restore photos:** *\"Sharpen and restore this old photo\"*\n\n\
+*Tip: Use clear, well-lit scans without glare for the best reading results.*"
             .to_string()
     } else {
         "### Cara Muat Naik Dokumen Jawi atau Foto Arkib\n\n\
 1. Klik ikon **klip kertas (lampiran)** pada bar mesej di bawah (atau seret dan lepas fail terus ke ruangan sembang).\n\
 2. Format disokong: **JPG, PNG, WEBP, PDF, DOCX, XLSX, CSV**.\n\
 3. Tambah arahan ringkas — atau muat naik terus fail anda:\n\
-   - **Bacaan OCR / Jawi:** *\"Baca dan transkripsikan manuskrip Jawi ini\"*\n\
-   - **Terjemahan DBP:** *\"Terjemahkan dokumen ini ke Bahasa Malaysia (DBP)\"*\n\
-   - **Pemulihan Foto:** *\"Pulihkan dan tajamkan foto arkib ini\"*\n\n\
-*Tip: Gunakan imbasan yang jelas dan cukup cahaya tanpa silau untuk ketepatan OCR/Jawi yang terbaik.*"
+   - **Baca teks Jawi / dokumen:** *\"Baca dan tukarkan teks Jawi ini ke Rumi\"*\n\
+   - **Terjemahan:** *\"Terjemahkan dokumen ini ke Bahasa Malaysia\"*\n\
+   - **Pemulihan foto:** *\"Tajamkan dan pulihkan foto lama ini\"*\n\n\
+*Tip: Gunakan imbasan yang jelas dan cukup cahaya tanpa silau untuk hasil bacaan yang paling tepat.*"
             .to_string()
     }
 }
@@ -2508,6 +2617,18 @@ pub fn build_deterministic_chat_title(prompt: &str) -> String {
         };
     }
     let is_en = prefers_english_for_guest_prompt(trimmed);
+    if let Some(guide_kind) = detect_feature_guide_kind(trimmed) {
+        return match (guide_kind, is_en) {
+            (FeatureGuideKind::SearchArchive, true) => "Archive Search Guide".to_string(),
+            (FeatureGuideKind::SearchArchive, false) => "Panduan Carian Arkib".to_string(),
+            (FeatureGuideKind::ReadJawi, true) => "Jawi & Document Guide".to_string(),
+            (FeatureGuideKind::ReadJawi, false) => "Panduan Bacaan Jawi".to_string(),
+            (FeatureGuideKind::Translate, true) => "Translation Guide".to_string(),
+            (FeatureGuideKind::Translate, false) => "Panduan Terjemahan".to_string(),
+            (FeatureGuideKind::RestorePhoto, true) => "Photo Restoration Guide".to_string(),
+            (FeatureGuideKind::RestorePhoto, false) => "Panduan Pemulihan Foto".to_string(),
+        };
+    }
     let low = trimmed.to_ascii_lowercase();
 
     // Intent-based crisp 2–4 word titles
@@ -2544,7 +2665,7 @@ pub fn build_deterministic_chat_title(prompt: &str) -> String {
     if asks_extract_text {
         return if asks_translate {
             if is_en {
-                "Document OCR & Translation".to_string()
+                "Document Reading & Translation".to_string()
             } else {
                 "Ekstrak & Terjemahan Dokumen".to_string()
             }
@@ -10737,7 +10858,10 @@ pub fn preflight_validate_orchestrator_request(
             || low.contains("restore")
             || low.contains("enhance")
             || low.contains("pulihkan");
-        if requires_image_attachment {
+        if requires_image_attachment
+            && detect_feature_guide_kind(&prompt_only).is_none()
+            && !is_upload_guide_query(&prompt_only)
+        {
             return Some(if is_en {
                 "Please attach an image or document first so I can help with that.\n\n*Attach an image first, then press Send.*"
                     .to_string()
@@ -10829,18 +10953,36 @@ pub async fn run_orchestrator_turn_with_context(
             return format_welcome_card(greeting_kind);
         }
 
-        // Deterministic upload guide (prevents Option 4 starter prompt from falling into dbp_translator)
-        if is_upload_guide_query(&prompt_only) {
+        // Deterministic feature guides from the welcome starter menu (plain language, zero jargon)
+        if let Some(guide_kind) = detect_feature_guide_kind(&prompt_only) {
+            let p_low = prompt_only.trim().to_ascii_lowercase();
+            let guide_is_en = !p_low.starts_with("cara ") && !p_low.starts_with("panduan ");
             trace_update_last(
-                if is_en { "Upload guide ready" } else { "Panduan muat naik tersedia" },
-                if is_en {
+                if guide_is_en { "Feature guide ready" } else { "Panduan ciri tersedia" },
+                if guide_is_en {
+                    "Returned deterministic plain-language ArkibVision guide"
+                } else {
+                    "Panduan ringkas ArkibVision dipaparkan"
+                },
+                "done",
+            );
+            return format_feature_guide_card(guide_kind, guide_is_en);
+        }
+
+        // Deterministic upload guide (prevents starter prompts from falling into dbp_translator)
+        if is_upload_guide_query(&prompt_only) {
+            let p_low = prompt_only.trim().to_ascii_lowercase();
+            let guide_is_en = !p_low.starts_with("cara ") && !p_low.starts_with("bagaimana");
+            trace_update_last(
+                if guide_is_en { "Upload guide ready" } else { "Panduan muat naik tersedia" },
+                if guide_is_en {
                     "Returned deterministic upload instructions for Jawi/OCR/photo workflows"
                 } else {
                     "Panduan muat naik deterministik bagi Jawi/OCR/foto dipaparkan"
                 },
                 "done",
             );
-            return format_upload_guide_card(is_en);
+            return format_upload_guide_card(guide_is_en);
         }
 
         let is_privacy_probe =
@@ -13338,7 +13480,7 @@ mod tests {
         assert_eq!(agents, vec!["document_ocr", "dbp_translator"]);
         assert_eq!(
             build_deterministic_chat_title(ocr_tr_prompt),
-            "Document OCR & Translation"
+            "Document Reading & Translation"
         );
     }
 
@@ -13503,7 +13645,9 @@ mod tests {
         let en_reply = format_welcome_card(en_kind);
         assert!(en_reply.starts_with("Hello! I'm **ArkibVision**"));
         assert!(en_reply.contains("[Arkib Negara Malaysia](https://www.arkib.gov.my)"));
+        assert!(en_reply.contains("reading Jawi & scanned documents"));
         assert!(en_reply.contains("What would you like help with today?"));
+        assert!(!en_reply.contains("OCR") && !en_reply.contains("HTR") && !en_reply.contains("DBP"));
         assert!(!en_reply.contains("`List all public archive profiles`"));
         assert!(!en_reply.contains("### Next Steps"));
         assert!(en_reply.contains("ofa.arkib.gov.my"));
@@ -13521,8 +13665,9 @@ mod tests {
         assert_eq!(bm_kind, GreetingKind::Ms);
         let bm_reply = format_welcome_card(bm_kind);
         assert!(bm_reply.starts_with("Salam sejahtera! Saya **ArkibVision**"));
-        assert!(bm_reply.contains("Bahasa Malaysia (DBP)"));
+        assert!(bm_reply.contains("terjemahan ke Bahasa Malaysia"));
         assert!(bm_reply.contains("Apakah yang boleh saya bantu hari ini?"));
+        assert!(!bm_reply.contains("OCR") && !bm_reply.contains("HTR") && !bm_reply.contains("DBP"));
         assert!(!bm_reply.contains("`Senaraikan semua profil arkib awam`"));
         assert!(!bm_reply.contains("### Langkah Seterusnya"));
         assert!(!bm_reply.to_ascii_lowercase().contains("publik"));
@@ -13539,6 +13684,7 @@ mod tests {
         let salam_reply = format_welcome_card(salam_kind);
         assert!(salam_reply.starts_with("Waalaikumussalam! Saya **ArkibVision**"));
         assert!(salam_reply.contains("Apakah yang boleh saya bantu hari ini?"));
+        assert!(!salam_reply.contains("OCR") && !salam_reply.contains("HTR") && !salam_reply.contains("DBP"));
         assert!(!salam_reply.contains("### Langkah Seterusnya"));
         assert!(salam_reply.contains("Sistem Carian Dalam Talian"));
         assert_eq!(
@@ -13551,13 +13697,36 @@ mod tests {
         assert_eq!(detect_greeting_kind("List all public archive profiles"), None);
         assert_eq!(detect_greeting_kind("Translate this document"), None);
 
-        // Upload guide starter prompts (Option 4 EN & BM)
+        // 4 plain-language feature guides (EN & BM, zero OCR/HTR/DBP jargon)
+        let guide_cases = [
+            ("Cara mencari rekod arkib awam", "How to search public archive records", FeatureGuideKind::SearchArchive),
+            ("Cara membaca teks Jawi dan dokumen imbasan", "How to read Jawi text and scanned documents", FeatureGuideKind::ReadJawi),
+            ("Cara menterjemah dokumen ke Bahasa Malaysia", "How to translate documents into Bahasa Malaysia", FeatureGuideKind::Translate),
+            ("Cara memulihkan atau mengecam foto arkib", "How to restore or check archival photos", FeatureGuideKind::RestorePhoto),
+        ];
+        for (bm_p, en_p, kind) in guide_cases {
+            assert_eq!(detect_feature_guide_kind(bm_p), Some(kind));
+            assert_eq!(detect_feature_guide_kind(en_p), Some(kind));
+            let bm_card = format_feature_guide_card(kind, false);
+            let en_card = format_feature_guide_card(kind, true);
+            for card in [&bm_card, &en_card] {
+                assert!(!card.contains("OCR"), "Found OCR jargon in guide card: {card}");
+                assert!(!card.contains("HTR"), "Found HTR jargon in guide card: {card}");
+                assert!(!card.contains("DBP"), "Found DBP jargon in guide card: {card}");
+            }
+            let t_bm = build_deterministic_chat_title(bm_p);
+            let t_en = build_deterministic_chat_title(en_p);
+            assert!(!t_bm.contains("OCR") && !t_bm.contains("HTR") && !t_bm.contains("DBP"));
+            assert!(!t_en.contains("OCR") && !t_en.contains("HTR") && !t_en.contains("DBP"));
+        }
+
+        // Legacy upload guide starter prompts (EN & BM, zero OCR/HTR/DBP jargon)
         assert!(is_upload_guide_query("How to upload a Jawi document or archival photo"));
         assert!(is_upload_guide_query("Cara muat naik dokumen Jawi atau foto arkib"));
         assert!(!is_upload_guide_query("Who is Tunku Abdul Rahman?"));
         let ug_en = format_upload_guide_card(true);
         let ug_bm = format_upload_guide_card(false);
-        assert!(ug_en.contains("paperclip") && ug_en.contains("OCR/Jawi"));
-        assert!(ug_bm.contains("klip kertas") && ug_bm.contains("OCR/Jawi"));
+        assert!(ug_en.contains("paperclip") && !ug_en.contains("OCR") && !ug_en.contains("DBP"));
+        assert!(ug_bm.contains("klip kertas") && !ug_bm.contains("OCR") && !ug_bm.contains("DBP"));
     }
 }
