@@ -1383,7 +1383,9 @@ pub fn is_title_generation_request(messages: &[Value]) -> bool {
         }
     }
     let low = combined.to_ascii_lowercase();
-    low.contains("concise title")
+    crate::orchestrator::is_chat_title_generation_messages(messages)
+        || low.contains("analyze this conversation and provide")
+        || low.contains("concise title")
         || low.contains("5-word-or-less title")
         || low.contains("5 words or less")
         || low.contains("2-5 word title")
@@ -2041,8 +2043,35 @@ pub fn guest_face_fixed_title_if_applicable(
     None
 }
 
-async fn generate_conversation_title(
-    service: &Arc<ArkibService>,
+fn flatten_messages_for_title(messages: &[Value]) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    for msg in messages {
+        let role = msg.get("role").and_then(Value::as_str).unwrap_or("");
+        if role != "system" && role != "user" {
+            continue;
+        }
+        if let Some(s) = msg.get("content").and_then(Value::as_str) {
+            let trimmed = s.trim();
+            if !trimmed.is_empty() {
+                parts.push(trimmed.to_string());
+            }
+        } else if let Some(arr) = msg.get("content").and_then(Value::as_array) {
+            let text = arr
+                .iter()
+                .filter_map(|p| p.get("text").and_then(Value::as_str))
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+                .collect::<Vec<_>>()
+                .join("\n");
+            if !text.is_empty() {
+                parts.push(text);
+            }
+        }
+    }
+    parts.join("\n\n")
+}
+
+fn generate_conversation_title(
     messages: &[Value],
     role: crate::orchestrator::AccessRole,
 ) -> String {
@@ -2054,7 +2083,7 @@ async fn generate_conversation_title(
     let is_img = messages_look_like_image_chat(messages, &asst_text);
 
     // 1. Promptless image/file chats: prefer deterministic extraction from the assistant's reply FIRST
-    // so qwen2.5:3b never invents "Gagal Mendeteksi Konten" or "File Attached".
+    // so generic attachment labels never appear.
     if is_attachment_only_user_text(&user_text) {
         return extract_title_from_assistant_reply(&asst_text, fname.as_deref(), is_img);
     }
@@ -2068,54 +2097,10 @@ async fn generate_conversation_title(
         return extract_title_fallback_from_messages(messages);
     }
 
-    let trimmed_convo: String = build_title_generation_context(messages)
-        .chars()
-        .take(1200)
-        .collect();
-    let sys = "Return ONLY a crisp 3 to 5 word title for this conversation in proper Bahasa Melayu Malaysia (DBP) or English (matching the conversation language). NEVER output 'File Attached', 'Image Uploaded', or generic attachment labels. Use proper spacing, NO quotes, NO markdown, NO numbering, NO prefixes like Title:, and NO trailing punctuation.";
-
-    let llm_result = {
-        let _guard = crate::memory::acquire_ollama_guard().await;
-        let body = json!({
-            "model": "qwen2.5:3b",
-            "stream": false,
-            "options": {
-                "temperature": 0.1,
-                "num_predict": 24
-            },
-            "messages": [
-                { "role": "system", "content": sys },
-                { "role": "user", "content": trimmed_convo }
-            ]
-        });
-        match service
-            .http
-            .post(&service.cfg.ollama_url)
-            .timeout(std::time::Duration::from_secs(15))
-            .json(&body)
-            .send()
-            .await
-        {
-            Ok(resp) if resp.status().is_success() => resp
-                .json::<Value>()
-                .await
-                .ok()
-                .and_then(|v| {
-                    v.pointer("/message/content")
-                        .and_then(Value::as_str)
-                        .map(str::to_string)
-                }),
-            _ => None,
-        }
-    };
-
-    if let Some(raw) = llm_result {
-        let cleaned = sanitize_generated_title(&raw);
-        if !is_generic_placeholder_title(&cleaned) && !has_jawi_script(&cleaned) {
-            return cleaned;
-        }
-    }
-    extract_title_fallback_from_messages(messages)
+    // 3. All other title-generation requests route directly to the deterministic EN/BM builder
+    // (never falls through to qwen2.5:3b on Ollama).
+    let combined = flatten_messages_for_title(messages);
+    crate::orchestrator::build_deterministic_chat_title(&combined)
 }
 
 fn decode_data_uri_to_temp_file(uri: &str) -> Option<String> {
@@ -2923,7 +2908,7 @@ async fn chat_completions_handler(
 
     // Fast path for LibreChat auto-title generation (bypasses image triage, Jawi/NER routing, AV- counter & audit)
     if is_title_req {
-        let title = generate_conversation_title(&service, &messages, guest_ctx.role).await;
+        let title = generate_conversation_title(&messages, guest_ctx.role);
         let id = format!("chatcmpl-arkib-title-{}", unix_now());
         let created = unix_now();
         return if stream {
@@ -3485,6 +3470,27 @@ mod tests {
             }),
         ];
         assert_eq!(extract_title_fallback_from_messages(&empty_pdf_msgs), "Analisis Dokumen");
+    }
+
+    #[test]
+    fn test_generate_conversation_title_uses_deterministic_builder_without_ollama() {
+        let msgs = vec![
+            json!({
+                "role": "system",
+                "content": "Analyze this conversation and provide a concise title in the detected language (5 words or less, no punctuation)."
+            }),
+            json!({
+                "role": "user",
+                "content": "User: List all public archive profiles\nAI: Here are the public archive profiles currently available."
+            }),
+        ];
+        assert!(is_title_generation_request(&msgs));
+        let title = generate_conversation_title(&msgs, crate::orchestrator::AccessRole::Guest);
+        assert_eq!(title, "Public Archive Overview");
+        let low = title.to_ascii_lowercase();
+        assert!(!low.contains("publik"), "Indonesian word leaked: {title}");
+        assert!(!low.contains("arsip"), "Indonesian word leaked: {title}");
+        assert!(!low.contains("arkib"), "Malay mismatch on EN prompt: {title}");
     }
 
     #[test]
