@@ -254,6 +254,7 @@ impl ArkibService {
         ensure_default_locations(&cfg);
         ensure_default_people_groups(&cfg);
         ensure_default_document_groups(&cfg);
+        crate::relations::seed_merdeka_1957_cluster(&cfg);
         let engine = Arc::new(FaceEngine::load(&cfg)?);
         let store = Arc::new(VectorStore::load_or_create_with_model(
             &cfg.vectors_file,

@@ -271,6 +271,15 @@ pub fn save_location(
                 .or_insert_with(|| Value::String(String::new()));
         }
     }
+    if let Some(vis_val) = payload.get("guest_visibility")
+        && !vis_val.is_null()
+    {
+        let raw_vis = value_to_trimmed_string(vis_val);
+        meta.insert(
+            "guest_visibility".to_string(),
+            Value::String(crate::metadata::normalize_guest_visibility(Some(&raw_vis)).to_string()),
+        );
+    }
     if payload.contains_key("group_slug") || payload.contains_key("group") {
         let raw = payload
             .get("group_slug")
@@ -741,6 +750,15 @@ pub fn save_document(
             meta.entry(key.to_string())
                 .or_insert_with(|| Value::String(String::new()));
         }
+    }
+    if let Some(vis_val) = payload.get("guest_visibility")
+        && !vis_val.is_null()
+    {
+        let raw_vis = value_to_trimmed_string(vis_val);
+        meta.insert(
+            "guest_visibility".to_string(),
+            Value::String(crate::metadata::normalize_guest_visibility(Some(&raw_vis)).to_string()),
+        );
     }
     if payload.contains_key("group_slug") || payload.contains_key("group") {
         let raw = payload

@@ -25,6 +25,7 @@ mod ocr_pipeline;
 mod orchestrator;
 mod preferences;
 mod rag_router;
+mod relations;
 mod revisions;
 mod service;
 mod translate;

@@ -1147,6 +1147,399 @@ pub fn format_guest_public_profile_summary(
     out
 }
 
+/// Injects a formatted `Related Records` / `Rekod Berkaitan` section cleanly into a profile card
+/// right before the `Next Steps` / `Langkah Seterusnya` block (or appends at the end if absent).
+pub fn append_related_records_to_card(card: String, related_md: &str) -> String {
+    if related_md.trim().is_empty() {
+        return card;
+    }
+    for marker in ["\n\n**Next Steps**", "\n\n**Langkah Seterusnya**"] {
+        if let Some(idx) = card.find(marker) {
+            let mut out = String::with_capacity(card.len() + related_md.len() + 2);
+            out.push_str(card[..idx].trim_end());
+            out.push('\n');
+            out.push_str(related_md.trim_end());
+            out.push_str(&card[idx..]);
+            return out;
+        }
+    }
+    let mut out = card.trim_end().to_string();
+    out.push('\n');
+    out.push_str(related_md.trim_end());
+    out
+}
+
+/// Formats a concise Place / Document / Event archive card with its authorized `Related Records`
+/// / `Rekod Berkaitan` section appended.
+pub fn format_archival_entity_card(
+    cfg: &crate::config::AppConfig,
+    entity: &crate::relations::EntityRef,
+    include_restricted: bool,
+    is_en: bool,
+) -> String {
+    let mut out = match entity.entity_type.as_str() {
+        "place" => {
+            let loc = crate::archives::load_location(cfg, &entity.entity_id);
+            let mut s = if is_en {
+                format!("### Archival Place Record — {}\n\n", entity.display_name)
+            } else {
+                format!("### Rekod Lokasi Arkib — {}\n\n", entity.display_name)
+            };
+            let status_lbl = if entity.visibility == "public_archive" {
+                if is_en { "Public Archive" } else { "Arkib Awam" }
+            } else if is_en {
+                "Restricted (Staff Only)"
+            } else {
+                "Terhad (Kakitangan Sahaja)"
+            };
+            s.push_str(&format!(
+                "**{}:** {status_lbl}\n",
+                if is_en { "Status" } else { "Status" }
+            ));
+            if let Some(rec) = loc {
+                if let Some(cat) = clean_profile_val(rec.get("category").and_then(Value::as_str)) {
+                    s.push_str(&format!(
+                        "**{}:** {cat}\n",
+                        if is_en { "Category" } else { "Kategori" }
+                    ));
+                }
+                if let Some(sig) = clean_profile_val(
+                    rec.get("historical_significance").and_then(Value::as_str),
+                )
+                .or_else(|| clean_profile_val(rec.get("description").and_then(Value::as_str)))
+                {
+                    s.push_str(&format!(
+                        "**{}:** {sig}\n",
+                        if is_en { "Historical Significance" } else { "Kepentingan Sejarah" }
+                    ));
+                }
+                if include_restricted
+                    && let Some(addr) = clean_profile_val(rec.get("address").and_then(Value::as_str))
+                {
+                    s.push_str(&format!(
+                        "**{}:** {addr}\n",
+                        if is_en { "Address" } else { "Alamat" }
+                    ));
+                }
+            } else if !entity.summary.is_empty() {
+                s.push_str(&format!("{}\n", entity.summary));
+            }
+            s
+        }
+        _ => {
+            let doc = crate::archives::load_document(cfg, &entity.entity_id);
+            let mut s = if is_en {
+                format!("### Archival Document / Event — {}\n\n", entity.display_name)
+            } else {
+                format!("### Dokumen / Peristiwa Arkib — {}\n\n", entity.display_name)
+            };
+            let status_lbl = if entity.visibility == "public_archive" {
+                if is_en { "Public Archive" } else { "Arkib Awam" }
+            } else if is_en {
+                "Restricted (Staff Only)"
+            } else {
+                "Terhad (Kakitangan Sahaja)"
+            };
+            s.push_str(&format!("**Status:** {status_lbl}\n"));
+            if let Some(rec) = doc {
+                if let Some(cat) = clean_profile_val(rec.get("category").and_then(Value::as_str)) {
+                    s.push_str(&format!(
+                        "**{}:** {cat}\n",
+                        if is_en { "Category" } else { "Kategori" }
+                    ));
+                }
+                if let Some(dt) = clean_profile_val(rec.get("date_created").and_then(Value::as_str))
+                    .or_else(|| clean_profile_val(rec.get("year").and_then(Value::as_str)))
+                {
+                    s.push_str(&format!(
+                        "**{}:** {dt}\n",
+                        if is_en { "Date" } else { "Tarikh" }
+                    ));
+                }
+                if let Some(orig) =
+                    clean_profile_val(rec.get("origin_location").and_then(Value::as_str))
+                {
+                    s.push_str(&format!(
+                        "**{}:** {orig}\n",
+                        if is_en { "Location" } else { "Lokasi" }
+                    ));
+                }
+                if let Some(sum) = clean_profile_val(rec.get("summary").and_then(Value::as_str))
+                    .or_else(|| clean_profile_val(rec.get("notes").and_then(Value::as_str)))
+                {
+                    s.push_str(&format!(
+                        "**{}:** {sum}\n",
+                        if is_en { "Summary" } else { "Ringkasan" }
+                    ));
+                }
+            } else if !entity.summary.is_empty() {
+                s.push_str(&format!("{}\n", entity.summary));
+            }
+            s
+        }
+    };
+
+    let related_md = crate::relations::format_related_records_section(
+        cfg,
+        &entity.entity_type,
+        &entity.entity_id,
+        include_restricted,
+        is_en,
+    );
+    if !related_md.trim().is_empty() {
+        out.push_str(&related_md);
+    }
+    out.trim_end().to_string()
+}
+
+/// Handles natural-language archival relationship queries (e.g., `"How is Tunku Abdul Rahman
+/// related to Stadium Merdeka?"`, `"What documents are connected to Tunku Abdul Rahman?"`,
+/// `"Who else is linked to the Independence Agreement?"`) as well as direct Place / Document /
+/// Event archive lookups, strictly enforcing Guest vs. Staff fail-closed visibility.
+pub fn try_handle_archival_relation_or_entity_query(
+    cfg: &crate::config::AppConfig,
+    prompt: &str,
+    include_restricted: bool,
+    is_en: bool,
+) -> Option<String> {
+    let trimmed = prompt.trim();
+    if trimmed.len() < 4 {
+        return None;
+    }
+    let low = trimmed.to_ascii_lowercase();
+
+    let is_pairwise_cue = low.contains("related to")
+        || low.contains("relationship between")
+        || low.contains("connection between")
+        || low.contains("link between")
+        || low.contains("hubungan antara")
+        || (low.contains("bagaimanakah") && low.contains("berkait"));
+
+    let is_relation_cue = is_pairwise_cue
+        || low.contains("connected to")
+        || low.contains("linked to")
+        || low.contains("associated with")
+        || low.contains("who else is linked")
+        || low.contains("who is linked")
+        || low.contains("what documents are connected")
+        || low.contains("what documents are linked")
+        || low.contains("which documents")
+        || low.contains("what places are")
+        || low.contains("which places")
+        || low.contains("who signed")
+        || low.contains("who delivered")
+        || low.contains("berkaitan dengan")
+        || low.contains("berkait dengan")
+        || low.contains("dokumen apa")
+        || low.contains("siapa lagi")
+        || low.contains("siapa yang menandatangani")
+        || low.contains("rekod berkaitan");
+
+    let mentioned = crate::relations::extract_mentioned_entities(cfg, trimmed, include_restricted);
+
+    if is_relation_cue {
+        // Pairwise relationship query (e.g. "How is Tunku Abdul Rahman related to Stadium Merdeka?")
+        if mentioned.len() >= 2 {
+            let a = &mentioned[0];
+            let b = &mentioned[1];
+            let (direct, two_hop) = crate::relations::find_connection_between(
+                cfg,
+                &a.entity_type,
+                &a.entity_id,
+                &b.entity_type,
+                &b.entity_id,
+                include_restricted,
+            );
+            let mut out = if is_en {
+                format!(
+                    "### Archival Relationship — {} ↔ {}\n\n",
+                    a.display_name, b.display_name
+                )
+            } else {
+                format!(
+                    "### Hubungan Arkib — {} ↔ {}\n\n",
+                    a.display_name, b.display_name
+                )
+            };
+
+            if !direct.is_empty() {
+                for r in &direct {
+                    let rel_lbl = crate::relations::humanize_relation(&r.relation, &r.direction, is_en);
+                    if r.note.trim().is_empty() {
+                        out.push_str(&format!(
+                            "- **{}** *({rel_lbl})* **{}**\n",
+                            a.display_name, b.display_name
+                        ));
+                    } else {
+                        out.push_str(&format!(
+                            "- **{}** *({rel_lbl})* **{}** — {}\n",
+                            a.display_name, b.display_name, r.note
+                        ));
+                    }
+                }
+            } else if !two_hop.is_empty() {
+                out.push_str(if is_en {
+                    "Connected through shared archival record(s):\n"
+                } else {
+                    "Dihubungkan melalui rekod arkib bersama:\n"
+                });
+                for (la, lb) in two_hop.iter().take(6) {
+                    let ra = crate::relations::humanize_relation(&la.relation, &la.direction, is_en);
+                    let rb = crate::relations::humanize_relation(&lb.relation, &lb.direction, is_en);
+                    out.push_str(&format!(
+                        "- **{}** *({ra})* **{}** *({rb})* **{}**\n",
+                        a.display_name, la.peer_name, b.display_name
+                    ));
+                }
+            } else {
+                out.push_str(if is_en {
+                    "No direct archival relationship is currently recorded between these records.\n"
+                } else {
+                    "Tiada hubungan arkib langsung direkodkan antara rekod-rekod ini setakat ini.\n"
+                });
+            }
+
+            let rel_a = crate::relations::format_related_records_section(
+                cfg,
+                &a.entity_type,
+                &a.entity_id,
+                include_restricted,
+                is_en,
+            );
+            if !rel_a.trim().is_empty() {
+                out.push_str(&rel_a);
+            }
+            return Some(out.trim_end().to_string());
+        }
+
+        // Fail-closed: if user asked a pairwise "X related to Y" query and fewer than 2
+        // authorized entities matched (e.g., one is restricted in Guest mode), return a neutral
+        // response without leaking whether the missing entity exists or is restricted.
+        if is_pairwise_cue && !include_restricted {
+            return Some(if is_en {
+                "### Archival Relationship\n\nNo public archive relationship was found for the requested records."
+                    .to_string()
+            } else {
+                "### Hubungan Arkib\n\nTiada hubungan arkib awam ditemui bagi rekod yang diminta."
+                    .to_string()
+            });
+        }
+
+        // Single-entity relationship query (e.g. "What documents are connected to Tunku Abdul Rahman?",
+        // "Who else is linked to the Independence Agreement?")
+        if let Some(ent) = mentioned.first() {
+            let links = crate::relations::get_related_entities(
+                cfg,
+                &ent.entity_type,
+                &ent.entity_id,
+                include_restricted,
+            );
+
+            let wants_docs = low.contains("document")
+                || low.contains("dokumen")
+                || low.contains("event")
+                || low.contains("peristiwa")
+                || low.contains("treaty")
+                || low.contains("perjanjian");
+            let wants_people = low.contains("who")
+                || low.contains("siapa")
+                || low.contains("people")
+                || low.contains("tokoh")
+                || low.contains("individu")
+                || low.contains("colleague")
+                || low.contains("signator");
+            let wants_places = low.contains("where")
+                || low.contains("place")
+                || low.contains("location")
+                || low.contains("di mana")
+                || low.contains("lokasi")
+                || low.contains("tempat");
+
+            let filtered: Vec<&crate::relations::ResolvedRelation> = links
+                .iter()
+                .filter(|r| {
+                    if wants_people && !wants_docs && !wants_places {
+                        r.peer_type == "person"
+                    } else if wants_docs && !wants_people && !wants_places {
+                        r.peer_type == "document" || r.peer_type == "event"
+                    } else if wants_places && !wants_people && !wants_docs {
+                        r.peer_type == "place"
+                    } else {
+                        true
+                    }
+                })
+                .collect();
+
+            let mut out = if is_en {
+                format!("### Connected Archival Records — {}\n\n", ent.display_name)
+            } else {
+                format!("### Rekod Arkib Berkaitan — {}\n\n", ent.display_name)
+            };
+
+            if filtered.is_empty() {
+                out.push_str(if is_en {
+                    "No matching authorized linked records were found.\n"
+                } else {
+                    "Tiada rekod berkaitan yang dibenarkan ditemui.\n"
+                });
+            } else {
+                for r in &filtered {
+                    let rel_lbl = crate::relations::humanize_relation(&r.relation, &r.direction, is_en);
+                    if r.note.trim().is_empty() {
+                        out.push_str(&format!("- **{}** *({rel_lbl})*\n", r.peer_name));
+                    } else {
+                        out.push_str(&format!(
+                            "- **{}** *({rel_lbl})* — {}\n",
+                            r.peer_name, r.note
+                        ));
+                    }
+                }
+            }
+
+            let related_md = crate::relations::format_related_records_section(
+                cfg,
+                &ent.entity_type,
+                &ent.entity_id,
+                include_restricted,
+                is_en,
+            );
+            if !related_md.trim().is_empty() {
+                out.push_str(&related_md);
+            }
+            return Some(out.trim_end().to_string());
+        }
+
+        return None;
+    }
+
+    // Direct Place / Document / Event lookup (never hijack person-only "who is" lookups)
+    let is_person_only_prompt = low.starts_with("who is ")
+        || low.starts_with("who's ")
+        || low.starts_with("siapa ");
+    if !is_person_only_prompt
+        && let Some(ent) = mentioned
+            .iter()
+            .find(|e| e.entity_type == "place" || e.entity_type == "document" || e.entity_type == "event")
+    {
+        let info_seeking = low.starts_with("tell me about ")
+            || low.starts_with("what is ")
+            || low.starts_with("details of ")
+            || low.starts_with("about ")
+            || low.starts_with("search records for ")
+            || low.starts_with("maklumat ")
+            || low.starts_with("ceritakan ")
+            || low.starts_with("apa itu ")
+            || low.starts_with("cari rekod ")
+            || low.starts_with("sejarah ")
+            || trimmed.len() <= ent.display_name.len() + 12;
+        if info_seeking {
+            return Some(format_archival_entity_card(cfg, ent, include_restricted, is_en));
+        }
+    }
+
+    None
+}
+
 /// Handles public-safe follow-up actions for a previously disclosed `public_archive` profile
 /// (summarize public profile, prepare archival citation, search related public records, curator verification).
 pub fn handle_guest_public_archive_followup(
@@ -1219,8 +1612,19 @@ pub fn handle_guest_public_archive_followup(
         } else {
             format!("### Rekod Arkib Awam Berkaitan — {name}\n\n")
         };
+        let slug = crate::metadata::profile_slug(name);
+        let graph_md = crate::relations::format_related_records_section(
+            &service.cfg,
+            "person",
+            &slug,
+            false,
+            is_en,
+        );
         let hits = search_related_archive_records(&service.cfg, name, false);
-        if hits.is_empty() {
+        if !graph_md.trim().is_empty() {
+            out.push_str(graph_md.trim_start());
+            out.push('\n');
+        } else if hits.is_empty() {
             let empty_msg = if is_en {
                 format!("No linked public archive documents were found for **{name}** yet.\n")
             } else {
@@ -1247,7 +1651,20 @@ pub fn handle_guest_public_archive_followup(
     }
 
     if low.contains("summarize") || low.contains("summary") || low.contains("ringkas") || low.contains("public") || low.contains("awam") || low.contains("notes") || low.contains("nota") || low.contains("bio") {
-        return Some(format_guest_public_profile_summary(name, &profile, is_en));
+        let mut summary = format_guest_public_profile_summary(name, &profile, is_en);
+        let slug = crate::metadata::profile_slug(name);
+        let rel_md = crate::relations::format_related_records_section(
+            &service.cfg,
+            "person",
+            &slug,
+            false,
+            is_en,
+        );
+        if !rel_md.trim().is_empty() {
+            summary.push('\n');
+            summary.push_str(rel_md.trim_end());
+        }
+        return Some(summary);
     }
 
     None
@@ -2343,7 +2760,16 @@ pub async fn evaluate_guest_face_turn(
                     consent_version: ctx.consent_version.clone(),
                 },
             );
-            return Some(format_guest_public_archive_card(matched_name, profile, false, is_en));
+            let card = format_guest_public_archive_card(matched_name, profile, false, is_en);
+            let slug = crate::metadata::profile_slug(matched_name);
+            let rel_md = crate::relations::format_related_records_section(
+                &service.cfg,
+                "person",
+                &slug,
+                false,
+                is_en,
+            );
+            return Some(append_related_records_to_card(card, &rel_md));
         }
         if pub_matches.len() >= 2 {
             let list = pub_matches
@@ -2657,7 +3083,16 @@ pub async fn evaluate_guest_face_turn(
                     consent_version: ctx.consent_version.clone(),
                 },
             );
-            return Some(format_guest_public_archive_card(matched_name, &profile, true, is_en));
+            let card = format_guest_public_archive_card(matched_name, &profile, true, is_en);
+            let slug = crate::metadata::profile_slug(matched_name);
+            let rel_md = crate::relations::format_related_records_section(
+                &service.cfg,
+                "person",
+                &slug,
+                false,
+                is_en,
+            );
+            return Some(append_related_records_to_card(card, &rel_md));
         }
     }
 
@@ -7080,13 +7515,22 @@ pub async fn execute_plan(
                                     .and_then(Value::as_array)
                                     .map(|b| b.iter().filter_map(Value::as_i64).collect());
                                 let prof = service.admin_profile_record(name);
-                                known_cards.push(format_staff_face_match_card(
+                                let card = format_staff_face_match_card(
                                     name,
                                     Some(sc),
                                     box_nums.as_deref(),
                                     &prof,
                                     is_en,
-                                ));
+                                );
+                                let slug = crate::metadata::profile_slug(name);
+                                let rel_md = crate::relations::format_related_records_section(
+                                    &service.cfg,
+                                    "person",
+                                    &slug,
+                                    true,
+                                    is_en,
+                                );
+                                known_cards.push(append_related_records_to_card(card, &rel_md));
                             }
                         }
                     }
@@ -7141,13 +7585,22 @@ pub async fn execute_plan(
                     let matches = find_enrolled_profiles_by_name(service, &query_name);
                     if matches.len() == 1 {
                         let (matched_name, prof) = &matches[0];
-                        sections.push(format_staff_face_match_card(
+                        let card = format_staff_face_match_card(
                             matched_name,
                             None,
                             None,
                             prof,
                             is_en,
-                        ));
+                        );
+                        let slug = crate::metadata::profile_slug(matched_name);
+                        let rel_md = crate::relations::format_related_records_section(
+                            &service.cfg,
+                            "person",
+                            &slug,
+                            true,
+                            is_en,
+                        );
+                        sections.push(append_related_records_to_card(card, &rel_md));
                     } else if matches.len() >= 2 {
                         let list = matches
                             .iter()
@@ -8795,7 +9248,7 @@ pub async fn run_orchestrator_turn_with_context(
     ctx: GuestRequestContext,
 ) -> String {
     let has_img = image_path.as_deref().is_some_and(|p| !p.is_empty());
-    let (prompt_only, _) = split_prompt_and_attached_doc(user_text);
+    let (prompt_only, attached_doc) = split_prompt_and_attached_doc(user_text);
     let is_en = if ctx.role == AccessRole::Guest {
         prefers_english_for_guest_prompt(&prompt_only)
     } else {
@@ -8836,6 +9289,24 @@ pub async fn run_orchestrator_turn_with_context(
             "done",
         );
         return preflight_msg;
+    }
+
+    // Fast archival relationship & place/document/event query path (text-only, fail-closed Guest vs Staff)
+    if !has_img
+        && attached_doc.is_none()
+        && let Some(rel_reply) = try_handle_archival_relation_or_entity_query(
+            &service.cfg,
+            &prompt_only,
+            ctx.role == AccessRole::Staff,
+            is_en,
+        )
+    {
+        trace_update_last(
+            if is_en { "Archival relationship graph queried" } else { "Graf hubungan arkib disemak" },
+            if is_en { "Returned authorized related archive records" } else { "Rekod arkib berkaitan yang dibenarkan dipaparkan" },
+            "done",
+        );
+        return rel_reply;
     }
 
     // Fail-closed Guest Mode governance gate:
