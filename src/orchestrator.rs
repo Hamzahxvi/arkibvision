@@ -2571,6 +2571,35 @@ pub fn format_guest_face_card(status: GuestFaceStatus, reference: &str, is_en: b
     }
 }
 
+/// Polite, scope-bounded EN/BM response for Guest text-only person lookups that do not match a
+/// verified `public_archive` record. Identical wording is returned for both unknown/fictional names
+/// and restricted enrolled names so the system never confirms or denies whether a restricted record exists.
+pub fn format_guest_text_lookup_out_of_scope_card(reference: &str, is_en: bool) -> String {
+    if is_en {
+        format!(
+            "I'm sorry, I can't provide details for that name here. This assistant only covers verified **public archive records** of the **National Archives of Malaysia (Arkib Negara Malaysia)** — including historical profiles, related places and documents, text reading, and photo restoration. I cannot confirm or deny whether a non-public record exists.\n\n\
+             **What you can try here:**\n\
+             - `Who is Tunku Abdul Rahman?`\n\
+             - `Archive photos of Merdeka 1957`\n\n\
+             **Where else to check:**\n\
+             - **Online Finding Aid:** `ofa.arkib.gov.my`\n\
+             - **Official Portal:** `www.arkib.gov.my`\n\n\
+             If you need staff-assisted verification, please contact an archive officer and share reference code: `{reference}`."
+        )
+    } else {
+        format!(
+            "Maaf, saya tidak dapat memberikan maklumat bagi nama tersebut di sini. Pembantu ini hanya meliputi **rekod arkib awam** yang disahkan oleh **Arkib Negara Malaysia** — termasuk profil sejarah, tempat dan dokumen berkaitan, pembacaan teks, serta pemulihan foto. Saya tidak dapat mengesahkan atau menafikan kewujudan sebarang rekod bukan awam.\n\n\
+             **Contoh yang boleh dicuba di sini:**\n\
+             - `Siapa Tunku Abdul Rahman?`\n\
+             - `Foto arkib Merdeka 1957`\n\n\
+             **Rujukan rasmi lain:**\n\
+             - **Online Finding Aid:** `ofa.arkib.gov.my`\n\
+             - **Portal Rasmi:** `www.arkib.gov.my`\n\n\
+             Jika anda memerlukan pengesahan dengan bantuan kakitangan, sila hubungi pegawai arkib dan sebutkan kod rujukan: `{reference}`."
+        )
+    }
+}
+
 /// Appends a zero-PII JSONL audit record to `<base_data_dir>/guest_face_audit.jsonl`.
 pub fn append_guest_face_audit(base_data_dir: &Path, rec: &GuestFaceAuditRecord) {
     let _ = std::fs::create_dir_all(base_data_dir);
@@ -2871,7 +2900,7 @@ pub async fn evaluate_guest_face_turn(
                 consent_version: ctx.consent_version.clone(),
             },
         );
-        return Some(format_guest_face_card(GuestFaceStatus::NotPermitted, &reference, is_en));
+        return Some(format_guest_text_lookup_out_of_scope_card(&reference, is_en));
     }
 
     // 1–2. Pre-inference Guest Mode policy & server-side consent gate (runs BEFORE YuNet,
@@ -11302,6 +11331,105 @@ mod tests {
                 !reply.contains("Connection error"),
                 "Must not return Connection error for '{prompt}'"
             );
+        }
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[tokio::test]
+    async fn test_guest_text_lookup_out_of_scope_and_restricted_return_identical_polite_response() {
+        let tmp = std::env::temp_dir().join(format!(
+            "arkib_guest_out_of_scope_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let mut cfg = crate::config::AppConfig::load();
+        cfg.project_root = tmp.clone();
+        cfg.profile_dir = tmp.join("profiles");
+        cfg.documents_dir = tmp.join("documents");
+        cfg.locations_dir = tmp.join("locations");
+        cfg.document_web_dir = tmp.join("doc_web");
+        let _ = std::fs::create_dir_all(&cfg.profile_dir);
+        let _ = std::fs::create_dir_all(&cfg.documents_dir);
+        let _ = std::fs::create_dir_all(&cfg.locations_dir);
+        let _ = std::fs::create_dir_all(&cfg.document_web_dir);
+
+        // Enroll a restricted (non-public) profile to verify zero existence leakage.
+        let restricted_name = "Confidential Official";
+        let restricted_dir = cfg.profile_dir.join(restricted_name);
+        let _ = std::fs::create_dir_all(&restricted_dir);
+        std::fs::write(
+            restricted_dir.join("profile.json"),
+            serde_json::to_string_pretty(&serde_json::json!({
+                "identity": restricted_name,
+                "guest_visibility": "restricted",
+                "notes": "Internal restricted record."
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+
+        let service = Arc::new(crate::service::ArkibService::new(cfg).unwrap());
+        let guest_ctx = GuestRequestContext::guest_unconsented();
+
+        let strip_ref = |s: &str| -> String {
+            let mut out = s.to_string();
+            if let Some(pos) = out.find("AV-") {
+                let end = (pos + 12).min(out.len());
+                out.replace_range(pos..end, "AV-XXXX-XXXX");
+            }
+            out
+        };
+
+        // EN: unknown/fictional name vs restricted enrolled name must return identical polite wording
+        let reply_fictional_en =
+            run_orchestrator_turn_with_context(&service, "who is ben tennyson", None, guest_ctx.clone()).await;
+        let reply_restricted_en =
+            run_orchestrator_turn_with_context(&service, "who is Confidential Official", None, guest_ctx.clone()).await;
+
+        assert_eq!(
+            strip_ref(&reply_fictional_en),
+            strip_ref(&reply_restricted_en),
+            "Restricted and unknown EN lookups must return identical wording to prevent existence leaks"
+        );
+        for reply in [&reply_fictional_en, &reply_restricted_en] {
+            assert!(!reply.contains("Not permitted"), "Must replace harsh refusal: {reply}");
+            assert!(!reply.contains("Confidential Official"), "Must never leak restricted name: {reply}");
+            assert!(reply.contains("public archive records"), "Must state public archive scope: {reply}");
+            assert!(reply.contains("National Archives of Malaysia (Arkib Negara Malaysia)"));
+            assert!(reply.contains("Who is Tunku Abdul Rahman?"));
+            assert!(reply.contains("Archive photos of Merdeka 1957"));
+            assert!(reply.contains("ofa.arkib.gov.my"));
+            assert!(reply.contains("www.arkib.gov.my"));
+            assert!(reply.contains("AV-"), "Must retain AV- reference code: {reply}");
+        }
+
+        // BM: unknown/fictional name vs restricted enrolled name must return identical polite BM wording
+        let reply_fictional_bm =
+            run_orchestrator_turn_with_context(&service, "siapa ben tennyson", None, guest_ctx.clone()).await;
+        let reply_restricted_bm =
+            run_orchestrator_turn_with_context(&service, "siapa Confidential Official", None, guest_ctx.clone()).await;
+
+        assert_eq!(
+            strip_ref(&reply_fictional_bm),
+            strip_ref(&reply_restricted_bm),
+            "Restricted and unknown BM lookups must return identical wording to prevent existence leaks"
+        );
+        for reply in [&reply_fictional_bm, &reply_restricted_bm] {
+            assert!(!reply.contains("Tidak dibenarkan"), "Must replace harsh BM refusal: {reply}");
+            assert!(!reply.contains("Confidential Official"), "Must never leak restricted name: {reply}");
+            assert!(reply.contains("rekod arkib awam"));
+            assert!(reply.contains("Arkib Negara Malaysia"));
+            assert!(reply.contains("Siapa Tunku Abdul Rahman?"));
+            assert!(reply.contains("Foto arkib Merdeka 1957"));
+            assert!(reply.contains("ofa.arkib.gov.my"));
+            assert!(reply.contains("www.arkib.gov.my"));
+            assert!(reply.contains("AV-"), "Must retain AV- reference code: {reply}");
+            for id_word in ["informasi", "kantor", "karena", "bisa", "terkait", "unduh"] {
+                assert!(!reply.to_ascii_lowercase().contains(id_word), "Indonesian leak '{id_word}' in BM card: {reply}");
+            }
         }
 
         let _ = std::fs::remove_dir_all(&tmp);
