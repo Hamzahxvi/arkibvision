@@ -2491,7 +2491,7 @@ async fn run_direct_pipeline_inner(
                 let ocr = call_tool(
                     service,
                     "arkib_ocr_document",
-                    json!({ "file_path": ocr_img_2x, "script_hint": "jawi" }),
+                    json!({ "image_path": ocr_img_2x, "script_hint": "jawi" }),
                 )
                 .await;
                 format_jawi_response(&ocr, None)
@@ -2545,26 +2545,31 @@ async fn run_direct_pipeline_inner(
             let ocr = call_tool(
                 service,
                 "arkib_ocr_document",
-                json!({ "file_path": img_arg }),
+                json!({ "image_path": img_arg }),
             )
             .await;
             format_jawi_response(&ocr, None)
         }
         "arkib-dbp-translator" => {
+            if !img_arg.is_empty() {
+                let prompt_for_orch = if user_text.trim().is_empty() {
+                    "Extract the text from this document and translate it into Bahasa Malaysia."
+                } else {
+                    user_text
+                };
+                return auto_reroute_to_orchestrator(
+                    service,
+                    model,
+                    "Imej dokumen dilampirkan — menjalankan OCR sebelum terjemahan DBP",
+                    prompt_for_orch,
+                    Some(img_arg),
+                    ctx,
+                    reroute_hops,
+                    rerouted_from,
+                )
+                .await;
+            }
             if user_text.trim().is_empty() {
-                if !img_arg.is_empty() {
-                    return auto_reroute_to_orchestrator(
-                        service,
-                        model,
-                        "Gambar dilampirkan tanpa teks terjemahan",
-                        "Baca teks atau Jawi dalam gambar ini",
-                        Some(img_arg),
-                        ctx,
-                        reroute_hops,
-                        rerouted_from,
-                    )
-                    .await;
-                }
                 return "Sila tampal teks bahasa Inggeris atau Melayu yang ingin diterjemah ke Bahasa Melayu (DBP).".to_string();
             }
             let target = if lower.contains("to english") || lower.contains("ke bahasa inggeris") {

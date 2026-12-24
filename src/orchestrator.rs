@@ -7314,6 +7314,113 @@ pub fn strip_translation_prompt_prefix(input: &str) -> String {
     trimmed.to_string()
 }
 
+/// Extracts readable OCR text from an `arkib_ocr_document` tool JSON payload,
+/// checking top-level `extracted_text` / `raw_text` / `raw_ocr_text` as well as
+/// nested `specialized_ocr_stage.raw_ocr_text` and `text`.
+pub fn extract_ocr_text_from_result(ocr: &Value) -> Option<String> {
+    let candidates = [
+        ocr.get("extracted_text").and_then(Value::as_str),
+        ocr.get("raw_text").and_then(Value::as_str),
+        ocr.get("raw_ocr_text").and_then(Value::as_str),
+        ocr.pointer("/specialized_ocr_stage/raw_ocr_text")
+            .and_then(Value::as_str),
+        ocr.get("formatted_markdown").and_then(Value::as_str),
+        ocr.get("text").and_then(Value::as_str),
+    ];
+    for c in candidates.into_iter().flatten() {
+        let t = c.trim();
+        if !t.is_empty() {
+            return Some(t.to_string());
+        }
+    }
+    None
+}
+
+/// Resolves the exact text payload to pass into `dbp_translator`.
+/// When a preceding OCR/HTR step ran on an attached image (`preceding_ocr_ran == true`),
+/// this STRICTLY returns the extracted OCR text and NEVER falls back to the user prompt.
+pub fn resolve_translation_source_text(
+    current_text: &str,
+    preceding_ocr_ran: bool,
+    ocr_extracted_text: Option<&str>,
+) -> Option<String> {
+    if preceding_ocr_ran {
+        return ocr_extracted_text
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string);
+    }
+    let cleaned = strip_translation_prompt_prefix(current_text);
+    let t = cleaned.trim();
+    if t.is_empty() {
+        None
+    } else {
+        Some(t.to_string())
+    }
+}
+
+/// Local Ollama VLM OCR fallback (`qwen3-vl`) used only when `arkib_ocr_document` completes
+/// without an external PaddleOCR/Kraken text extraction (e.g., `TrackAPrintedRumi` with
+/// `ARKIB_PADDLEOCR_URL` unset). Strictly transcribes visible printed text and returns `None`
+/// if no readable text is present.
+async fn extract_printed_text_with_vlm_fallback(
+    service: &Arc<ArkibService>,
+    img_path: &str,
+) -> Option<String> {
+    if img_path.trim().is_empty() {
+        return None;
+    }
+    let bytes = std::fs::read(img_path).ok()?;
+    let b64_img = crate::vision_ops::encode_image_bytes_b64(&bytes, 1024, 85)
+        .unwrap_or_else(|_| base64::engine::general_purpose::STANDARD.encode(&bytes));
+    let _guard = acquire_ollama_guard().await;
+    let body = json!({
+        "model": service.cfg.vision_model,
+        "stream": false,
+        "think": false,
+        "keep_alive": "30m",
+        "options": {
+            "temperature": 0.0,
+            "num_predict": 1024,
+            "num_ctx": 4096
+        },
+        "messages": [
+            {
+                "role": "system",
+                "content": "You are a strict archival OCR engine. Transcribe ONLY the exact printed or handwritten text visibly present in the image, preserving line breaks. Do NOT translate, do NOT summarize, do NOT add commentary or headings. If there is no readable text in the image, reply with exactly: NO_READABLE_TEXT"
+            },
+            {
+                "role": "user",
+                "content": "Transcribe all visible text in this document image verbatim.",
+                "images": [b64_img]
+            }
+        ]
+    });
+    let resp = service
+        .http
+        .post(&service.cfg.ollama_url)
+        .timeout(Duration::from_secs(60))
+        .json(&body)
+        .send()
+        .await
+        .ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let v: Value = resp.json().await.ok()?;
+    let content = v
+        .pointer("/message/content")
+        .and_then(Value::as_str)
+        .map(str::trim)?;
+    if content.is_empty()
+        || content.eq_ignore_ascii_case("NO_READABLE_TEXT")
+        || content.to_ascii_uppercase().contains("NO_READABLE_TEXT")
+    {
+        return None;
+    }
+    Some(content.to_string())
+}
+
 /// Maps raw uppercase snake_case forensic verdict enums to human-readable DBP Bahasa Melayu / English labels.
 pub fn humanize_forensics_verdict(raw_verdict: &str, is_en: bool) -> String {
     let norm = raw_verdict.trim().to_ascii_uppercase();
@@ -7749,6 +7856,10 @@ pub async fn execute_plan(
 
     let mut current_image = initial_image_path.unwrap_or_default();
     let mut current_text = user_text.to_string();
+    let original_prompt_is_en =
+        prefers_english_for_image_prompt(&split_prompt_and_attached_doc(user_text).0);
+    let mut preceding_ocr_ran = false;
+    let mut ocr_extracted_text: Option<String> = None;
     let mut sections: Vec<String> = Vec::new();
     let mut agents_used: Vec<String> = Vec::new();
     let mut all_artifacts: Vec<String> = Vec::new();
@@ -8194,12 +8305,21 @@ pub async fn execute_plan(
                 }
 
                 // Handoff clean Rumi text to downstream agents (e.g., Translator)
+                let has_img = !current_image.is_empty();
+                if has_img {
+                    preceding_ocr_ran = true;
+                }
                 if let Some(rumi_out) = dec.get("rumi").and_then(Value::as_str)
                     && !rumi_out.trim().is_empty()
                 {
-                    current_text = rumi_out.trim().to_string();
+                    let trimmed_rumi = rumi_out.trim().to_string();
+                    current_text = trimmed_rumi.clone();
+                    if has_img {
+                        ocr_extracted_text = Some(trimmed_rumi);
+                    }
+                } else if has_img {
+                    ocr_extracted_text = None;
                 }
-                let has_img = !current_image.is_empty();
                 let md = format_jawi_response_for_context(base, &raw_jawi, &dec, has_img);
                 if has_img
                     && let Some(link) = dec.get("canvas_markdown_link").and_then(Value::as_str)
@@ -8213,6 +8333,8 @@ pub async fn execute_plan(
                 bus_msg.payload = dec;
             }
             "document_ocr" => {
+                preceding_ocr_ran = true;
+                ocr_extracted_text = None;
                 let (prompt_only, _) = split_prompt_and_attached_doc(&current_text);
                 let is_en = prefers_english_for_image_prompt(&prompt_only);
                 let reused_enh = current_image.to_ascii_lowercase().contains("_enhanced")
@@ -8245,17 +8367,17 @@ pub async fn execute_plan(
                 let ocr = call_tool(
                     service,
                     "arkib_ocr_document",
-                    json!({ "file_path": current_image }),
+                    json!({ "image_path": current_image }),
                 )
                 .await;
+                let mut extracted_opt = extract_ocr_text_from_result(&ocr);
+                if extracted_opt.is_none() && !current_image.trim().is_empty() {
+                    extracted_opt =
+                        extract_printed_text_with_vlm_fallback(service, &current_image).await;
+                }
                 let ocr_dur = format_elapsed_secs(t_ocr.elapsed());
-                if let Some(t) = ocr
-                    .get("extracted_text")
-                    .or_else(|| ocr.get("raw_text"))
-                    .and_then(Value::as_str)
-                    && !t.trim().is_empty()
-                {
-                    let line_cnt = t.lines().filter(|l| !l.trim().is_empty()).count();
+                if let Some(extracted) = extracted_opt {
+                    let line_cnt = extracted.lines().filter(|l| !l.trim().is_empty()).count();
                     trace_update_last(
                         if is_en { "Printed text extracted" } else { "Teks bercetak diekstrak" },
                         if is_en {
@@ -8265,8 +8387,14 @@ pub async fn execute_plan(
                         },
                         "done",
                     );
-                    current_text = t.trim().to_string();
-                    sections.push(t.trim().to_string());
+                    current_text = extracted.clone();
+                    ocr_extracted_text = Some(extracted.clone());
+                    let heading = if original_prompt_is_en {
+                        "### Extracted Text (OCR)"
+                    } else {
+                        "### Teks Diekstrak (OCR)"
+                    };
+                    sections.push(format!("{heading}\n\n{extracted}"));
                 } else {
                     trace_update_last(
                         if is_en { "Document OCR complete" } else { "OCR dokumen selesai" },
@@ -8277,21 +8405,43 @@ pub async fn execute_plan(
                         },
                         "done",
                     );
+                    let empty_msg = if original_prompt_is_en {
+                        "### Extracted Text (OCR)\n\nNo readable text could be extracted from the attached document image. Please upload a clearer or higher-resolution scan."
+                    } else {
+                        "### Teks Diekstrak (OCR)\n\nTiada teks yang jelas dapat diekstrak daripada imej dokumen yang dilampirkan. Sila muat naik imbasan yang lebih jelas atau beresolusi lebih tinggi."
+                    };
+                    sections.push(empty_msg.to_string());
                 }
                 bus_msg.payload = ocr;
             }
             "dbp_translator" => {
-                trace_push(
-                    "Translating via DBP Malay gate",
-                    "Applying official DBP terminology & anti-Indonesian filter",
-                    "tool",
-                );
                 let target = step
                     .params
                     .get("target_language")
                     .and_then(Value::as_str)
                     .unwrap_or("ms");
-                let payload_text = strip_translation_prompt_prefix(&current_text);
+                let Some(payload_text) = resolve_translation_source_text(
+                    &current_text,
+                    preceding_ocr_ran,
+                    ocr_extracted_text.as_deref(),
+                ) else {
+                    trace_push(
+                        "Translation skipped",
+                        "No extracted document text available to translate (user prompt never translated)",
+                        "done",
+                    );
+                    bus_msg.payload = json!({
+                        "status": "skipped",
+                        "reason": "no_extracted_ocr_text"
+                    });
+                    bus_msg.from_agent = step.agent.clone();
+                    continue;
+                };
+                trace_push(
+                    "Translating via DBP Malay gate",
+                    "Applying official DBP terminology & anti-Indonesian filter",
+                    "tool",
+                );
                 let res = call_tool(
                     service,
                     "arkib_translate_dbp",
@@ -8307,7 +8457,18 @@ pub async fn execute_plan(
                         .trim_start_matches("Translation:")
                         .trim();
                     current_text = clean_tr.to_string();
-                    sections.push(clean_tr.to_string());
+                    if preceding_ocr_ran {
+                        let heading = if target == "en" {
+                            "### English Translation"
+                        } else if original_prompt_is_en {
+                            "### Bahasa Malaysia Translation (DBP)"
+                        } else {
+                            "### Terjemahan Bahasa Melayu (DBP)"
+                        };
+                        sections.push(format!("{heading}\n\n{clean_tr}"));
+                    } else {
+                        sections.push(clean_tr.to_string());
+                    }
                 }
                 bus_msg.payload = res;
             }
@@ -9267,16 +9428,11 @@ pub async fn execute_plan(
                                 let ocr_res = call_tool(
                                     service,
                                     "arkib_ocr_document",
-                                    json!({ "file_path": effective_ocr_img }),
+                                    json!({ "image_path": effective_ocr_img }),
                                 )
                                 .await;
-                                let extracted = ocr_res
-                                    .get("formatted_markdown")
-                                    .or_else(|| ocr_res.get("extracted_text"))
-                                    .or_else(|| ocr_res.get("raw_text"))
-                                    .and_then(Value::as_str)
-                                    .map(str::trim)
-                                    .filter(|s| !s.is_empty());
+                                let extracted_owned = extract_ocr_text_from_result(&ocr_res);
+                                let extracted = extracted_owned.as_deref();
                                 t1_section = if let Some(txt) = extracted {
                                     let arabic_cnt = txt
                                         .chars()
@@ -12823,6 +12979,59 @@ mod tests {
         assert_eq!(
             build_deterministic_chat_title(ocr_tr_prompt),
             "Document OCR & Translation"
+        );
+    }
+
+    #[test]
+    fn test_document_ocr_to_translation_chaining_never_translates_prompt() {
+        let prompt = "Extract the text from this document and translate it into Bahasa Malaysia.";
+
+        // 1. Plan must run document_ocr FIRST and dbp_translator SECOND
+        let plan = plan_deterministic(prompt, true);
+        let agents: Vec<&str> = plan.steps.iter().map(|s| s.agent.as_str()).collect();
+        assert_eq!(agents, vec!["document_ocr", "dbp_translator"]);
+        assert_eq!(
+            plan.steps[1]
+                .params
+                .get("target_language")
+                .and_then(Value::as_str),
+            Some("ms")
+        );
+
+        // 2. extract_ocr_text_from_result must read both top-level and nested specialized_ocr_stage.raw_ocr_text
+        let nested_ocr_payload = json!({
+            "file": "proclamation_1957.png",
+            "specialized_ocr_stage": {
+                "mode": "specialized_engine_completed",
+                "raw_ocr_text": "PROCLAMATION OF INDEPENDENCE\n31 August 1957"
+            }
+        });
+        let extracted = extract_ocr_text_from_result(&nested_ocr_payload)
+            .expect("must extract text from specialized_ocr_stage.raw_ocr_text");
+        assert_eq!(extracted, "PROCLAMATION OF INDEPENDENCE\n31 August 1957");
+
+        // 3. When OCR succeeds, dbp_translator receives the extracted OCR text — NEVER the user prompt
+        let chained_input = resolve_translation_source_text(prompt, true, Some(&extracted))
+            .expect("must pass OCR output into dbp_translator");
+        assert_eq!(chained_input, "PROCLAMATION OF INDEPENDENCE\n31 August 1957");
+        assert!(!chained_input.contains("Extract the text"));
+
+        // 4. When OCR finds no readable text, dbp_translator MUST NOT fall back to translating the user prompt
+        let empty_ocr_input = resolve_translation_source_text(prompt, true, None);
+        assert!(
+            empty_ocr_input.is_none(),
+            "dbp_translator must skip rather than translate the user prompt when OCR returns empty"
+        );
+
+        // 5. Text-only translation without preceding OCR still strips prefix and translates user text
+        let text_only = resolve_translation_source_text(
+            "Translate to Bahasa Melayu: The National Archives preserves historical records.",
+            false,
+            None,
+        );
+        assert_eq!(
+            text_only.as_deref(),
+            Some("The National Archives preserves historical records.")
         );
     }
 }

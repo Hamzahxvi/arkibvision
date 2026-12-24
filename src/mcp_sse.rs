@@ -484,7 +484,14 @@ pub(crate) async fn dispatch_tool(
             Ok(service.tool_enhance_image(&image_path, &mode).await)
         }
         "arkib_ocr_document" => {
-            let image_path = arg_str(&args, "image_path");
+            let image_path = {
+                let p = arg_str(&args, "image_path");
+                if p.is_empty() {
+                    arg_str(&args, "file_path")
+                } else {
+                    p
+                }
+            };
             let max_chunks = arg_i64(&args, "max_chunks", 5);
             let track = arg_str(&args, "track");
             Ok(service

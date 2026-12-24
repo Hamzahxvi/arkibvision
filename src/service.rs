@@ -1579,6 +1579,18 @@ impl ArkibService {
                         obj.insert("script_modality_routing".to_string(), lr.routing_json);
                     }
                     if let Some(s34) = stage34 {
+                        if let Some(raw_txt) = s34
+                            .get("raw_ocr_text")
+                            .and_then(Value::as_str)
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                        {
+                            obj.insert(
+                                "extracted_text".to_string(),
+                                Value::String(raw_txt.to_string()),
+                            );
+                            obj.insert("raw_text".to_string(), Value::String(raw_txt.to_string()));
+                        }
                         obj.insert("specialized_ocr_stage".to_string(), s34);
                     }
                 }
