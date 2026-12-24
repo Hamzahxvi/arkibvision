@@ -1086,6 +1086,67 @@ pub fn search_related_archive_records(
     hits
 }
 
+/// Formats a concise 1–2 sentence Public Profile Summary combining Status (`Public Archive` / `Arkib Awam`),
+/// Notes / Biography (if non-empty), and Public Data key-value pairs (if present) — strictly excluding
+/// any restricted or private fields.
+pub fn format_guest_public_profile_summary(
+    name: &str,
+    profile: &Value,
+    is_en: bool,
+) -> String {
+    let notes_opt = clean_profile_val(profile.get("notes").and_then(Value::as_str))
+        .or_else(|| clean_profile_val(profile.get("description").and_then(Value::as_str)));
+    let (pub_kv, _) = extract_profile_custom_kv(profile);
+
+    let mut out = if is_en {
+        format!("### Public Profile Summary — {name}\n\n")
+    } else {
+        format!("### Ringkasan Profil Awam — {name}\n\n")
+    };
+
+    let mut sentences: Vec<String> = Vec::new();
+    if is_en {
+        let mut s1 = format!("**{name}** is listed in the archive with status **Public Archive**");
+        if let Some(n) = notes_opt {
+            let clean_n = n.trim().trim_end_matches('.');
+            s1.push_str(&format!(" — {clean_n}."));
+        } else {
+            s1.push('.');
+        }
+        sentences.push(s1);
+
+        if !pub_kv.is_empty() {
+            let kv_str = pub_kv
+                .iter()
+                .map(|(k, v)| format!("{k}: {v}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            sentences.push(format!("Recorded public details: {kv_str}."));
+        }
+    } else {
+        let mut s1 = format!("**{name}** tersenarai dalam arkib dengan status **Arkib Awam**");
+        if let Some(n) = notes_opt {
+            let clean_n = n.trim().trim_end_matches('.');
+            s1.push_str(&format!(" — {clean_n}."));
+        } else {
+            s1.push('.');
+        }
+        sentences.push(s1);
+
+        if !pub_kv.is_empty() {
+            let kv_str = pub_kv
+                .iter()
+                .map(|(k, v)| format!("{k}: {v}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            sentences.push(format!("Maklumat awam yang direkodkan: {kv_str}."));
+        }
+    }
+
+    out.push_str(&sentences.join(" "));
+    out
+}
+
 /// Handles public-safe follow-up actions for a previously disclosed `public_archive` profile
 /// (summarize public profile, prepare archival citation, search related public records, curator verification).
 pub fn handle_guest_public_archive_followup(
@@ -1186,26 +1247,7 @@ pub fn handle_guest_public_archive_followup(
     }
 
     if low.contains("summarize") || low.contains("summary") || low.contains("ringkas") || low.contains("public") || low.contains("awam") || low.contains("notes") || low.contains("nota") || low.contains("bio") {
-        let mut out = if is_en {
-            format!("### Public Profile Summary — {name}\n\n")
-        } else {
-            format!("### Ringkasan Profil Awam — {name}\n\n")
-        };
-        if let Some(n) = notes_opt {
-            out.push_str(&format!("{n}\n\n"));
-        }
-        if !pub_kv.is_empty() {
-            for (k, v) in &pub_kv {
-                out.push_str(&format!("- **{k}:** {v}\n"));
-            }
-        } else if notes_opt.is_none() {
-            out.push_str(if is_en {
-                "Only the public archive name is recorded for this profile."
-            } else {
-                "Hanya nama arkib awam direkodkan bagi profil ini."
-            });
-        }
-        return Some(out.trim_end().to_string());
+        return Some(format_guest_public_profile_summary(name, &profile, is_en));
     }
 
     None
@@ -10430,5 +10472,39 @@ mod tests {
         assert_eq!(plan.steps.len(), 1);
         assert_eq!(plan.steps[0].agent, "face_biometrics");
         assert_eq!(plan.steps[0].action, "identify_faces");
+    }
+
+    #[test]
+    fn test_public_profile_summary_includes_status_notes_and_public_data_only() {
+        let profile = json!({
+            "identity": "Lando Zawawi",
+            "group": "Tokoh Awam",
+            "address": "Lot 12260 Jalan Rahsia, Kuala Lumpur",
+            "notes": "Malaysian road safety activist.",
+            "guest_visibility": "public_archive",
+            "other_details": {
+                "umur": { "value": "67", "visibility": "public" },
+                "organization": { "value": "Brotherhood Malaysia", "visibility": "public" },
+                "no_kp": { "value": "800101-14-9999", "visibility": "private" }
+            }
+        });
+
+        let en = format_guest_public_profile_summary("Lando Zawawi", &profile, true);
+        assert!(en.contains("### Public Profile Summary — Lando Zawawi"));
+        assert!(en.contains("Public Archive"), "EN summary must include Status: {en}");
+        assert!(en.contains("Malaysian road safety activist"), "EN summary must include Notes: {en}");
+        assert!(en.contains("Umur: 67"), "EN summary must include Public Data: {en}");
+        assert!(en.contains("Organization: Brotherhood Malaysia"), "EN summary must include Public Data: {en}");
+        assert!(!en.contains("800101-14-9999"), "Private field leaked in EN summary: {en}");
+        assert!(!en.contains("Jalan Rahsia"), "Address leaked in EN summary: {en}");
+        assert!(!en.contains("Tokoh Awam"), "Group folder leaked in EN summary: {en}");
+
+        let bm = format_guest_public_profile_summary("Lando Zawawi", &profile, false);
+        assert!(bm.contains("### Ringkasan Profil Awam — Lando Zawawi"));
+        assert!(bm.contains("Arkib Awam"), "BM summary must include Status: {bm}");
+        assert!(bm.contains("Malaysian road safety activist"), "BM summary must include Notes: {bm}");
+        assert!(bm.contains("Umur: 67"), "BM summary must include Public Data: {bm}");
+        assert!(!bm.contains("800101-14-9999"), "Private field leaked in BM summary: {bm}");
+        assert!(!bm.contains("Jalan Rahsia"), "Address leaked in BM summary: {bm}");
     }
 }
