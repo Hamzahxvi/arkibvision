@@ -1676,7 +1676,12 @@ pub fn handle_guest_public_archive_followup(
         );
         let hits = search_related_archive_records(&service.cfg, name, false);
         if !graph_md.trim().is_empty() {
-            out.push_str(graph_md.trim_start());
+            let graph_body = graph_md
+                .trim_start()
+                .strip_prefix("**Related Records**\n")
+                .or_else(|| graph_md.trim_start().strip_prefix("**Rekod Berkaitan**\n"))
+                .unwrap_or_else(|| graph_md.trim_start());
+            out.push_str(graph_body);
             out.push('\n');
         } else if hits.is_empty() {
             let empty_msg = if is_en {

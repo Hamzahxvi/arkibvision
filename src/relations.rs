@@ -1067,7 +1067,7 @@ pub fn seed_merdeka_1957_cluster(cfg: &AppConfig) {
             "person",
             &razak,
             "Tun Abdul Razak Hussein",
-            "Merdeka Mission delegation peer and Deputy Prime Minister (1957)",
+            "1956 London Merdeka Mission delegation colleagues",
         ),
         (
             "person",
@@ -1076,7 +1076,7 @@ pub fn seed_merdeka_1957_cluster(cfg: &AppConfig) {
             "person",
             &hs_lee,
             "Tun H.S. Lee",
-            "Merdeka Mission delegation peer and First Minister of Finance (1957)",
+            "1956 London Merdeka Mission & Independence Cabinet colleagues",
         ),
         (
             "person",
@@ -1339,6 +1339,28 @@ pub fn seed_merdeka_1957_cluster(cfg: &AppConfig) {
             note: note.to_string(),
         };
         let _ = upsert_relation_if_absent(cfg, &entry);
+    }
+
+    // Migrate previously seeded asymmetric colleague_of notes to direction-neutral text.
+    if let Ok(conn) = open_relations_db(cfg) {
+        let note_migrations = [
+            (
+                make_relation_id("person", &tunku, "colleague_of", "person", &razak),
+                "Merdeka Mission delegation peer and Deputy Prime Minister (1957)",
+                "1956 London Merdeka Mission delegation colleagues",
+            ),
+            (
+                make_relation_id("person", &tunku, "colleague_of", "person", &hs_lee),
+                "Merdeka Mission delegation peer and First Minister of Finance (1957)",
+                "1956 London Merdeka Mission & Independence Cabinet colleagues",
+            ),
+        ];
+        for (rel_id, old_note, new_note) in note_migrations {
+            let _ = conn.execute(
+                "UPDATE entity_relations SET note = ?1 WHERE id = ?2 AND note = ?3",
+                params![new_note, rel_id, old_note],
+            );
+        }
     }
 }
 
@@ -1612,6 +1634,65 @@ mod tests {
         let staff_links = get_related_entities(&cfg, "person", &tunku, true);
         assert!(staff_links.iter().any(|l| l.peer_id == "Secret_Informant"));
         assert!(staff_links.iter().any(|l| l.peer_id == restricted_doc));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_colleague_notes_are_direction_neutral_and_migrated() {
+        let (root, cfg) = make_isolated_test_config("colleague_notes");
+        seed_merdeka_1957_cluster(&cfg);
+
+        let tunku = profile_slug("Tunku Abdul Rahman Putra Al-Haj");
+        let razak = profile_slug("Tun Abdul Razak Hussein");
+        let hs_lee = profile_slug("Tun H.S. Lee");
+
+        // Simulate old asymmetric notes already stored in SQLite
+        let tunku_razak_id = make_relation_id("person", &tunku, "colleague_of", "person", &razak);
+        let tunku_hs_lee_id = make_relation_id("person", &tunku, "colleague_of", "person", &hs_lee);
+        let conn = open_relations_db(&cfg).unwrap();
+        conn.execute(
+            "UPDATE entity_relations SET note = ?1 WHERE id = ?2",
+            params![
+                "Merdeka Mission delegation peer and Deputy Prime Minister (1957)",
+                tunku_razak_id
+            ],
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE entity_relations SET note = ?1 WHERE id = ?2",
+            params![
+                "Merdeka Mission delegation peer and First Minister of Finance (1957)",
+                tunku_hs_lee_id
+            ],
+        )
+        .unwrap();
+        drop(conn);
+
+        // Re-running startup seed migrates them in place
+        seed_merdeka_1957_cluster(&cfg);
+
+        let hs_lee_links = get_related_entities(&cfg, "person", &hs_lee, false);
+        let tunku_from_hs_lee = hs_lee_links
+            .iter()
+            .find(|l| l.peer_id == tunku && l.relation == "colleague_of")
+            .expect("Expected Tunku colleague_of link from Tun H.S. Lee");
+        assert_eq!(
+            tunku_from_hs_lee.note,
+            "1956 London Merdeka Mission & Independence Cabinet colleagues"
+        );
+        assert!(!tunku_from_hs_lee.note.contains("First Minister of Finance"));
+
+        let razak_links = get_related_entities(&cfg, "person", &razak, false);
+        let tunku_from_razak = razak_links
+            .iter()
+            .find(|l| l.peer_id == tunku && l.relation == "colleague_of")
+            .expect("Expected Tunku colleague_of link from Tun Abdul Razak");
+        assert_eq!(
+            tunku_from_razak.note,
+            "1956 London Merdeka Mission delegation colleagues"
+        );
+        assert!(!tunku_from_razak.note.contains("Deputy Prime Minister"));
 
         let _ = fs::remove_dir_all(&root);
     }
