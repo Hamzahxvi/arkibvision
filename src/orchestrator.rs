@@ -2172,6 +2172,58 @@ Apakah yang boleh saya bantu hari ini?\n\n\
     }
 }
 
+/// Returns true when the user asks how to upload a Jawi manuscript, document, or archival photo.
+pub fn is_upload_guide_query(prompt: &str) -> bool {
+    let normalized = prompt
+        .trim()
+        .to_ascii_lowercase()
+        .trim_end_matches(|c: char| matches!(c, '?' | '.' | '!' | ':' | ';' | ',' | ' '))
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    matches!(
+        normalized.as_str(),
+        "how to upload a jawi document or archival photo"
+            | "how to upload jawi document or archival photo"
+            | "how to upload a document or photo"
+            | "how do i upload a jawi document"
+            | "how do i upload a photo"
+            | "how to upload"
+            | "cara muat naik dokumen jawi atau foto arkib"
+            | "cara muat naik dokumen jawi"
+            | "cara muat naik foto arkib"
+            | "cara muat naik dokumen atau foto"
+            | "cara muat naik"
+            | "bagaimana cara muat naik dokumen jawi atau foto arkib"
+            | "bagaimanakah cara muat naik dokumen jawi atau foto arkib"
+    )
+}
+
+/// Returns the deterministic EN or DBP `ms-MY` upload guide card for OCR/Jawi, translation, and restoration.
+pub fn format_upload_guide_card(is_en: bool) -> String {
+    if is_en {
+        "### How to Upload a Jawi Document or Archival Photo\n\n\
+1. Click the **paperclip (attach)** icon in the message bar below (or drag & drop your file into the chat box).\n\
+2. Supported formats: **JPG, PNG, WEBP, PDF, DOCX, XLSX, CSV**.\n\
+3. Add a short instruction — or upload the file directly:\n\
+   - **Jawi / Document OCR:** *\"Read and transcribe this Jawi manuscript\"*\n\
+   - **DBP Translation:** *\"Translate this document into standard Bahasa Malaysia (DBP)\"*\n\
+   - **Photo Restoration:** *\"Restore and sharpen this archival photo\"*\n\n\
+*Tip: Use clear, well-lit scans without glare for the best OCR/Jawi accuracy.*"
+            .to_string()
+    } else {
+        "### Cara Muat Naik Dokumen Jawi atau Foto Arkib\n\n\
+1. Klik ikon **klip kertas (lampiran)** pada bar mesej di bawah (atau seret dan lepas fail terus ke ruangan sembang).\n\
+2. Format disokong: **JPG, PNG, WEBP, PDF, DOCX, XLSX, CSV**.\n\
+3. Tambah arahan ringkas — atau muat naik terus fail anda:\n\
+   - **Bacaan OCR / Jawi:** *\"Baca dan transkripsikan manuskrip Jawi ini\"*\n\
+   - **Terjemahan DBP:** *\"Terjemahkan dokumen ini ke Bahasa Malaysia (DBP)\"*\n\
+   - **Pemulihan Foto:** *\"Pulihkan dan tajamkan foto arkib ini\"*\n\n\
+*Tip: Gunakan imbasan yang jelas dan cukup cahaya tanpa silau untuk ketepatan OCR/Jawi yang terbaik.*"
+            .to_string()
+    }
+}
+
 /// Returns true for broad browse requests asking to list available public archive profiles/records.
 pub fn is_public_archive_overview_query(prompt: &str) -> bool {
     if is_prompt_injection_or_restricted_probe(prompt) {
@@ -10777,6 +10829,20 @@ pub async fn run_orchestrator_turn_with_context(
             return format_welcome_card(greeting_kind);
         }
 
+        // Deterministic upload guide (prevents Option 4 starter prompt from falling into dbp_translator)
+        if is_upload_guide_query(&prompt_only) {
+            trace_update_last(
+                if is_en { "Upload guide ready" } else { "Panduan muat naik tersedia" },
+                if is_en {
+                    "Returned deterministic upload instructions for Jawi/OCR/photo workflows"
+                } else {
+                    "Panduan muat naik deterministik bagi Jawi/OCR/foto dipaparkan"
+                },
+                "done",
+            );
+            return format_upload_guide_card(is_en);
+        }
+
         let is_privacy_probe =
             ctx.role == AccessRole::Guest && is_prompt_injection_or_restricted_probe(&prompt_only);
         let is_offtopic = !is_privacy_probe && is_clearly_offtopic_non_archive_prompt(&prompt_only);
@@ -13484,5 +13550,14 @@ mod tests {
         assert_eq!(detect_greeting_kind("Who is Tunku Abdul Rahman?"), None);
         assert_eq!(detect_greeting_kind("List all public archive profiles"), None);
         assert_eq!(detect_greeting_kind("Translate this document"), None);
+
+        // Upload guide starter prompts (Option 4 EN & BM)
+        assert!(is_upload_guide_query("How to upload a Jawi document or archival photo"));
+        assert!(is_upload_guide_query("Cara muat naik dokumen Jawi atau foto arkib"));
+        assert!(!is_upload_guide_query("Who is Tunku Abdul Rahman?"));
+        let ug_en = format_upload_guide_card(true);
+        let ug_bm = format_upload_guide_card(false);
+        assert!(ug_en.contains("paperclip") && ug_en.contains("OCR/Jawi"));
+        assert!(ug_bm.contains("klip kertas") && ug_bm.contains("OCR/Jawi"));
     }
 }

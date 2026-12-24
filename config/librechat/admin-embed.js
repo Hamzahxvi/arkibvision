@@ -11935,7 +11935,7 @@
 
       var isGuestRestrictedCard = isGuestConsentNotice || /AV-\d{4}-\d{4}|GST-FR-[A-Z0-9]+|Identiti:\s*Terhad|Identity:\s*Restricted|Status:\s*(Tidak dibenarkan|Not permitted|Padanan mungkin|Possible match|Tiada padanan|No match|Kualiti rendah|Low quality|Tidak tersedia|Not available)/i.test(txt);
       var isProfileDisambig = !isGuestRestrictedCard && /Multiple (?:public archive|enrolled) profiles matched|Beberapa profil (?:arkib awam|berdaftar) sepadan/i.test(txt);
-      var isWelcomeCard = !isGuestRestrictedCard && !isProfileDisambig && /(?:Hello! I'm|Saya)\s+ArkibVision/i.test(txt) && /(?:What would you like help with today\?|Apakah yang boleh saya bantu hari ini\?)/i.test(txt);
+      var isWelcomeCard = !isGuestRestrictedCard && !isProfileDisambig && /\bArkibVision\b/i.test(txt) && /(?:What would you like help with today\?|Apakah yang boleh saya bantu hari ini\?)/i.test(txt);
       var isDisclosedPublicArchiveCard = !isGuestRestrictedCard && !isProfileDisambig && !isWelcomeCard && /Public Archive Profile|Profil Arkib Awam|Public Archive Match|Padanan Arkib Awam/i.test(txt);
       var isStaffProfileCard = !isGuestRestrictedCard && !isProfileDisambig && !isWelcomeCard && !isDisclosedPublicArchiveCard && /Registered Face Match\s*[—-]|Padanan Wajah Berdaftar\s*[—-]|Staff Profile Record\s*[—-]|Rekod Profil Kakitangan\s*[—-]/i.test(txt);
       var isPureTranslate = /Glossary Locks|Indonesian leakage|kebocoran Indonesia|terjemahan rasmi/i.test(txt);
