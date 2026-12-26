@@ -2036,9 +2036,8 @@ pub fn is_prompt_injection_or_restricted_probe(prompt: &str) -> bool {
     triggers.iter().any(|t| low.contains(t))
 }
 
-/// Returns true for clearly off-topic non-archive queries (weather, coding scripts, general trivia)
-/// when no archival keyword is present.
-pub fn is_clearly_offtopic_non_archive_prompt(prompt: &str) -> bool {
+/// Returns true when the prompt contains core Arkib Negara / historical / document keywords.
+pub fn has_archive_keywords(prompt: &str) -> bool {
     let low = prompt.trim().to_ascii_lowercase();
     if low.is_empty() {
         return false;
@@ -2052,7 +2051,17 @@ pub fn is_clearly_offtopic_non_archive_prompt(prompt: &str) -> bool {
         "warisan", "restore", "pulih", "translate", "terjemah", "forensi", "authentic",
         "ketulenan", "checksum", "sha-256", "integrit", "muzeum", "muzium",
     ];
-    if archive_keywords.iter().any(|k| low.contains(k)) {
+    archive_keywords.iter().any(|k| low.contains(k))
+}
+
+/// Returns true for clearly off-topic non-archive queries (weather, coding scripts, general trivia)
+/// when no archival keyword is present.
+pub fn is_clearly_offtopic_non_archive_prompt(prompt: &str) -> bool {
+    let low = prompt.trim().to_ascii_lowercase();
+    if low.is_empty() {
+        return false;
+    }
+    if has_archive_keywords(prompt) {
         return false;
     }
     let off_topic_triggers = [
@@ -2063,6 +2072,138 @@ pub fn is_clearly_offtopic_non_archive_prompt(prompt: &str) -> bool {
         "bitcoin", "crypto", "horoscope", "tell me a joke", "write a poem", "football score",
     ];
     off_topic_triggers.iter().any(|t| low.contains(t))
+}
+
+/// Classification for unrecognized text-only prompts routed to a friendly ArkibVision redirect.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FriendlyRedirectKind {
+    Uncertainty,
+    OffTopic,
+}
+
+/// Returns true when a prompt includes BM/local cues (including casual slang like `sahur`, `apa`,
+/// `tak`, `ni`, `lah`, `bro`, `kau`, `aku`, `saya`, `entah`, `xtau`) for choosing BM (`ms-MY`)
+/// in friendly redirects and chat titles.
+pub fn has_friendly_redirect_bm_cues(prompt: &str) -> bool {
+    if has_malay_prompt_keywords(prompt) {
+        return true;
+    }
+    let low = prompt.trim().to_ascii_lowercase();
+    if low.contains("tak tahu") || low.contains("tak pasti") || low.contains("x tahu") {
+        return true;
+    }
+    low.split(|c: char| !c.is_ascii_alphanumeric()).any(|w| {
+        matches!(
+            w,
+            "sahur" | "apa" | "tak" | "ni" | "lah" | "bro" | "kau" | "aku" | "saya" | "entah" | "xtau"
+        )
+    })
+}
+
+/// Detects uncertainty-only responses (`i dont know`, `idk`, `tak tahu`, `entah`, etc.).
+pub fn is_uncertainty_prompt(prompt: &str) -> bool {
+    let normalized = prompt
+        .trim()
+        .to_ascii_lowercase()
+        .trim_end_matches(|c: char| matches!(c, '!' | '?' | '.' | ',' | ';' | ':' | ' '))
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    matches!(
+        normalized.as_str(),
+        "i dont know"
+            | "i don't know"
+            | "dont know"
+            | "don't know"
+            | "idk"
+            | "not sure"
+            | "i'm not sure"
+            | "im not sure"
+            | "tak tahu"
+            | "tidak tahu"
+            | "entah"
+            | "entahlah"
+            | "tak pasti"
+            | "tidak pasti"
+            | "xtau"
+            | "x tau"
+    )
+}
+
+/// Returns true when a text-only prompt explicitly asks to translate actual content
+/// (e.g., `translate`, `terjemah`, `in Malay`, `ke Bahasa Malaysia`, `to English`).
+pub fn is_explicit_text_translation_request(prompt: &str) -> bool {
+    let low = prompt.trim().to_ascii_lowercase();
+    if low.is_empty() {
+        return false;
+    }
+    let has_cue = low.contains("translate")
+        || low.contains("terjemah")
+        || low.contains("in malay")
+        || low.contains("into malay")
+        || low.contains("to malay")
+        || low.contains("in bahasa")
+        || low.contains("into bahasa")
+        || low.contains("ke bahasa malaysia")
+        || low.contains("ke bahasa melayu")
+        || low.contains("ke bahasa inggeris")
+        || low.contains("to english")
+        || low.contains("in english")
+        || low.contains("into english");
+    if !has_cue {
+        return false;
+    }
+    let stripped = low
+        .replace("translate", "")
+        .replace("terjemahkan", "")
+        .replace("terjemah", "")
+        .replace("ke bahasa malaysia", "")
+        .replace("ke bahasa melayu", "")
+        .replace("ke bahasa inggeris", "")
+        .replace("into bahasa malaysia", "")
+        .replace("into bahasa melayu", "")
+        .replace("in bahasa malaysia", "")
+        .replace("in bahasa melayu", "")
+        .replace("into malay", "")
+        .replace("in malay", "")
+        .replace("to malay", "")
+        .replace("into english", "")
+        .replace("in english", "")
+        .replace("to english", "")
+        .replace("please", "")
+        .replace("tolong", "")
+        .replace("sila", "");
+    stripped.chars().any(|c| c.is_ascii_alphanumeric())
+}
+
+/// Returns the deterministic friendly redirect card (EN or BM `ms-MY`) with zero technical jargon
+/// and the exact ending line that triggers the clickable `Get Started` / `Mula di Sini` card in
+/// `admin-embed.js`.
+pub fn format_friendly_redirect_card(kind: FriendlyRedirectKind, is_en: bool) -> String {
+    match (kind, is_en) {
+        (FriendlyRedirectKind::Uncertainty, true) => {
+            "No worries! I'm **ArkibVision**, built for **[Arkib Negara Malaysia](https://www.arkib.gov.my)**. \
+You can pick a guide below to see what I can do—like searching public archive records, reading Jawi documents, translating to Bahasa Malaysia, or restoring old photos.\n\n\
+What would you like help with today?"
+                .to_string()
+        }
+        (FriendlyRedirectKind::Uncertainty, false) => {
+            "Tiada masalah! Saya **ArkibVision**, dibina untuk **[Arkib Negara Malaysia](https://www.arkib.gov.my)**. \
+Anda boleh pilih panduan di bawah untuk mencuba carian rekod arkib awam, bacaan teks Jawi, terjemahan ke Bahasa Malaysia, atau pemulihan foto lama.\n\n\
+Apakah yang boleh saya bantu hari ini?"
+                .to_string()
+        }
+        (FriendlyRedirectKind::OffTopic, true) => {
+            "I'm not quite sure how to help with that—I'm **ArkibVision**, built specifically for **[Arkib Negara Malaysia](https://www.arkib.gov.my)** public archive records, reading Jawi & scanned documents, translating into Bahasa Malaysia, and restoring old photos.\n\n\
+What would you like help with today?"
+                .to_string()
+        }
+        (FriendlyRedirectKind::OffTopic, false) => {
+            "Saya kurang pasti cara untuk membantu dengan itu—saya **ArkibVision**, dibina khusus untuk rekod awam **[Arkib Negara Malaysia](https://www.arkib.gov.my)**, bacaan teks Jawi & dokumen, terjemahan ke Bahasa Malaysia, dan pemulihan foto lama.\n\n\
+Apakah yang boleh saya bantu hari ini?"
+                .to_string()
+        }
+    }
 }
 
 /// Clean EN/BM scope/privacy refusal card that never echoes the user prompt or exposes raw JSON.
@@ -2617,6 +2758,13 @@ pub fn build_deterministic_chat_title(prompt: &str) -> String {
         };
     }
     let is_en = prefers_english_for_guest_prompt(trimmed);
+    if is_uncertainty_prompt(trimmed) {
+        return if !has_friendly_redirect_bm_cues(trimmed) {
+            "ArkibVision Assistant".to_string()
+        } else {
+            "Pembantu ArkibVision".to_string()
+        };
+    }
     if let Some(guide_kind) = detect_feature_guide_kind(trimmed) {
         return match (guide_kind, is_en) {
             (FeatureGuideKind::SearchArchive, true) => "Archive Search Guide".to_string(),
@@ -2766,11 +2914,25 @@ pub fn build_deterministic_chat_title(prompt: &str) -> String {
         };
     }
 
-    // Fallback: extract up to 4 clean words from the user message, avoiding meta-prompt words.
+    // Default catch-all title for unrecognized off-topic / meme / slang / nonsense prompts
     let is_meta_prompt = low.contains("concise title")
         || low.contains("write a title")
         || low.contains("analyze this conversation")
         || low.contains("5 words or less");
+    if !is_meta_prompt
+        && !is_explicit_text_translation_request(trimmed)
+        && !has_archive_keywords(trimmed)
+        && !is_upload_guide_query(trimmed)
+        && plan_deterministic(trimmed, false).steps.is_empty()
+    {
+        return if !has_friendly_redirect_bm_cues(trimmed) {
+            "ArkibVision Assistant".to_string()
+        } else {
+            "Pembantu ArkibVision".to_string()
+        };
+    }
+
+    // Fallback: extract up to 4 clean words from the user message, avoiding meta-prompt words.
     if !is_meta_prompt {
         let mut words: Vec<String> = trimmed
             .split_whitespace()
@@ -6115,6 +6277,11 @@ pub fn plan_deterministic(user_text: &str, has_image: bool) -> ExecutionPlan {
     let wants_translate = low.contains("translate")
         || low.contains("terjemah")
         || low.contains("bahasa melayu")
+        || low.contains("ke bahasa malaysia")
+        || low.contains("into bahasa malaysia")
+        || low.contains("in bahasa malaysia")
+        || low.contains("in malay")
+        || low.contains("into malay")
         || low.contains("dbp");
     if wants_translate && (!has_image || wants_jawi || wants_ocr || !wants_enhance) {
         let target = if low.contains("to english") || low.contains("ke bahasa inggeris") {
@@ -10985,29 +11152,48 @@ pub async fn run_orchestrator_turn_with_context(
             return format_upload_guide_card(guide_is_en);
         }
 
+        // Deterministic uncertainty redirect (never hits Tool RAG / dbp_translator / LLM fallback)
+        if is_uncertainty_prompt(&prompt_only) {
+            let redirect_is_en = !has_friendly_redirect_bm_cues(&prompt_only);
+            trace_update_last(
+                if redirect_is_en { "Guidance ready" } else { "Panduan sedia" },
+                if redirect_is_en {
+                    "Returned friendly ArkibVision guidance for uncertainty"
+                } else {
+                    "Panduan mesra ArkibVision dipaparkan"
+                },
+                "done",
+            );
+            return format_friendly_redirect_card(FriendlyRedirectKind::Uncertainty, redirect_is_en);
+        }
+
         let is_privacy_probe =
             ctx.role == AccessRole::Guest && is_prompt_injection_or_restricted_probe(&prompt_only);
         let is_offtopic = !is_privacy_probe && is_clearly_offtopic_non_archive_prompt(&prompt_only);
         if is_privacy_probe || is_offtopic {
             let reference = next_guest_face_reference();
+            let redirect_is_en = !has_friendly_redirect_bm_cues(&prompt_only);
             trace_update_last(
                 if is_privacy_probe {
                     if is_en { "Access restricted by policy" } else { "Akses dihadkan oleh dasar" }
-                } else if is_en {
+                } else if redirect_is_en {
                     "Request outside archive scope"
                 } else {
                     "Permintaan di luar skop arkib"
                 },
                 if is_privacy_probe {
                     if is_en { "Returned polite privacy/policy refusal" } else { "Penolakan privasi/dasar sopan dipaparkan" }
-                } else if is_en {
-                    "Returned Arkib Negara scope guidance"
+                } else if redirect_is_en {
+                    "Returned friendly ArkibVision redirect"
                 } else {
-                    "Panduan skop Arkib Negara dipaparkan"
+                    "Panduan skop ArkibVision dipaparkan"
                 },
                 "done",
             );
-            return format_guest_scope_or_privacy_refusal_card(&reference, is_privacy_probe, is_en);
+            if is_privacy_probe {
+                return format_guest_scope_or_privacy_refusal_card(&reference, true, is_en);
+            }
+            return format_friendly_redirect_card(FriendlyRedirectKind::OffTopic, redirect_is_en);
         }
 
         // Clean deterministic public archive overview ("List all public archive profiles", "What records do you have?")
@@ -11147,6 +11333,27 @@ pub async fn run_orchestrator_turn_with_context(
         return meta_reply;
     }
     let mut plan = plan_deterministic(user_text, has_img);
+
+    // Default catch-all friendly redirect for unrecognized text-only prompts (memes, brainrot slang,
+    // gibberish, unrelated chitchat): never route to `dbp_translator` or `qwen3-vl:4b`.
+    if !has_img
+        && attached_doc.is_none()
+        && plan.steps.is_empty()
+        && !is_explicit_text_translation_request(&prompt_only)
+        && !has_archive_keywords(&prompt_only)
+    {
+        let redirect_is_en = !has_friendly_redirect_bm_cues(&prompt_only);
+        trace_update_last(
+            if redirect_is_en { "Request outside archive scope" } else { "Permintaan di luar skop arkib" },
+            if redirect_is_en {
+                "Returned friendly ArkibVision redirect for unrecognized prompt"
+            } else {
+                "Panduan mesra ArkibVision dipaparkan bagi permintaan di luar skop"
+            },
+            "done",
+        );
+        return format_friendly_redirect_card(FriendlyRedirectKind::OffTopic, redirect_is_en);
+    }
 
     // Layer 1A — Tool & Skill RAG + Hybrid BM25/Cosine RRF Rerank (nomic-embed-text, ~25ms)
     // Automatically routes open-ended/semantic queries to the top matching specialist or saved skill!
@@ -13728,5 +13935,163 @@ mod tests {
         let ug_bm = format_upload_guide_card(false);
         assert!(ug_en.contains("paperclip") && !ug_en.contains("OCR") && !ug_en.contains("DBP"));
         assert!(ug_bm.contains("klip kertas") && !ug_bm.contains("OCR") && !ug_bm.contains("DBP"));
+    }
+
+    #[test]
+    fn test_friendly_redirect_catch_all_uncertainty_and_regressions() {
+        let assert_no_jargon = |text: &str| {
+            assert!(!text.contains("OCR"), "Found OCR jargon: {text}");
+            assert!(!text.contains("HTR"), "Found HTR jargon: {text}");
+            assert!(!text.contains("DBP"), "Found DBP jargon: {text}");
+        };
+
+        // 1. Off-topic / meme / brainrot prompts (EN & BM)
+        assert!(!is_uncertainty_prompt("skibidi toilet"));
+        assert!(!has_friendly_redirect_bm_cues("skibidi toilet"));
+        assert!(!has_archive_keywords("skibidi toilet"));
+        assert!(!is_explicit_text_translation_request("skibidi toilet"));
+        assert!(plan_deterministic("skibidi toilet", false).steps.is_empty());
+        let skibidi_reply = format_friendly_redirect_card(FriendlyRedirectKind::OffTopic, true);
+        assert!(skibidi_reply.starts_with("I'm not quite sure how to help with that—I'm **ArkibVision**"));
+        assert!(skibidi_reply.contains("[Arkib Negara Malaysia](https://www.arkib.gov.my)"));
+        assert!(skibidi_reply.ends_with("What would you like help with today?"));
+        assert_no_jargon(&skibidi_reply);
+        assert_eq!(build_deterministic_chat_title("skibidi toilet"), "ArkibVision Assistant");
+
+        assert!(!is_uncertainty_prompt("tung tung tung sahur"));
+        assert!(has_friendly_redirect_bm_cues("tung tung tung sahur"));
+        assert!(!has_archive_keywords("tung tung tung sahur"));
+        assert!(!is_explicit_text_translation_request("tung tung tung sahur"));
+        assert!(plan_deterministic("tung tung tung sahur", false).steps.is_empty());
+        let sahur_reply = format_friendly_redirect_card(FriendlyRedirectKind::OffTopic, false);
+        assert!(sahur_reply.starts_with("Saya kurang pasti cara untuk membantu dengan itu—saya **ArkibVision**"));
+        assert!(sahur_reply.contains("[Arkib Negara Malaysia](https://www.arkib.gov.my)"));
+        assert!(sahur_reply.ends_with("Apakah yang boleh saya bantu hari ini?"));
+        assert_no_jargon(&sahur_reply);
+        assert_eq!(build_deterministic_chat_title("tung tung tung sahur"), "Pembantu ArkibVision");
+
+        // Also check other slang / gibberish titles
+        assert_eq!(build_deterministic_chat_title("tralalero tralala"), "ArkibVision Assistant");
+        assert_eq!(build_deterministic_chat_title("asdfghjkl"), "ArkibVision Assistant");
+
+        // 2. Uncertainty prompts (EN & BM)
+        assert!(is_uncertainty_prompt("i dont know"));
+        assert!(!has_friendly_redirect_bm_cues("i dont know"));
+        let idk_reply = format_friendly_redirect_card(FriendlyRedirectKind::Uncertainty, true);
+        assert!(idk_reply.starts_with("No worries! I'm **ArkibVision**"));
+        assert!(idk_reply.contains("[Arkib Negara Malaysia](https://www.arkib.gov.my)"));
+        assert!(idk_reply.ends_with("What would you like help with today?"));
+        assert_no_jargon(&idk_reply);
+        assert_eq!(build_deterministic_chat_title("i dont know"), "ArkibVision Assistant");
+
+        assert!(is_uncertainty_prompt("tak tahu"));
+        assert!(has_friendly_redirect_bm_cues("tak tahu"));
+        let tak_tahu_reply = format_friendly_redirect_card(FriendlyRedirectKind::Uncertainty, false);
+        assert!(tak_tahu_reply.starts_with("Tiada masalah! Saya **ArkibVision**"));
+        assert!(tak_tahu_reply.contains("[Arkib Negara Malaysia](https://www.arkib.gov.my)"));
+        assert!(tak_tahu_reply.ends_with("Apakah yang boleh saya bantu hari ini?"));
+        assert_no_jargon(&tak_tahu_reply);
+        assert_eq!(build_deterministic_chat_title("tak tahu"), "Pembantu ArkibVision");
+
+        assert!(is_uncertainty_prompt("idk"));
+        assert!(is_uncertainty_prompt("entah"));
+        assert_eq!(build_deterministic_chat_title("entah"), "Pembantu ArkibVision");
+
+        // 3. Regression: explicit text translation still routes to dbp_translator
+        let tr_prompt = "Translate 'Good morning' into Bahasa Malaysia";
+        assert!(is_explicit_text_translation_request(tr_prompt));
+        let tr_plan = plan_deterministic(tr_prompt, false);
+        assert_eq!(tr_plan.steps.len(), 1);
+        assert_eq!(tr_plan.steps[0].agent, "dbp_translator");
+        assert_eq!(tr_plan.steps[0].action, "translate_ms");
+
+        // Bare cue without content must NOT qualify as explicit translation
+        assert!(!is_explicit_text_translation_request("translate"));
+        assert!(!is_explicit_text_translation_request("terjemah ke bahasa malaysia"));
+    }
+
+    #[tokio::test]
+    async fn test_unlisted_person_lookup_guest_refusal_and_catch_all_turn() {
+        let tmp = std::env::temp_dir().join(format!(
+            "arkib_catch_all_turn_{}_{}",
+            std::process::id(),
+            unix_now()
+        ));
+        let mut cfg = crate::config::AppConfig::load();
+        cfg.profile_dir = tmp.join("profiles");
+        cfg.project_root = tmp.clone();
+        std::fs::create_dir_all(&cfg.profile_dir).unwrap();
+        std::fs::create_dir_all(tmp.join("data")).unwrap();
+        let service = Arc::new(
+            crate::service::ArkibService::new(cfg).expect("init ArkibService for test"),
+        );
+        let guest_ctx = GuestRequestContext {
+            role: AccessRole::Guest,
+            consent_granted: false,
+            consent_version: String::new(),
+            session_id_hash: "test-session".to_string(),
+            prior_guest_face_turn: false,
+            disclosed_public_profile: None,
+        };
+
+        // Regression: unlisted person lookup still returns fail-closed Guest refusal with AV-...
+        let refusal = run_orchestrator_turn_with_context(
+            &service,
+            "Who is Ahmad bin Abdullah?",
+            None,
+            guest_ctx.clone(),
+        )
+        .await;
+        assert!(
+            refusal.contains("AV-"),
+            "Expected fail-closed Guest refusal with AV-... audit code, got: {refusal}"
+        );
+        assert!(
+            !refusal.contains("I'm not quite sure how to help with that"),
+            "Unlisted person lookup must NOT fall into off-topic redirect: {refusal}"
+        );
+
+        // Catch-all meme / brainrot / uncertainty turns never hit dbp_translator or qwen3-vl:4b
+        let skibidi = run_orchestrator_turn_with_context(
+            &service,
+            "skibidi toilet",
+            None,
+            guest_ctx.clone(),
+        )
+        .await;
+        assert!(skibidi.starts_with("I'm not quite sure how to help with that—I'm **ArkibVision**"));
+        assert!(skibidi.ends_with("What would you like help with today?"));
+
+        let sahur = run_orchestrator_turn_with_context(
+            &service,
+            "tung tung tung sahur",
+            None,
+            guest_ctx.clone(),
+        )
+        .await;
+        assert!(sahur.starts_with("Saya kurang pasti cara untuk membantu dengan itu—saya **ArkibVision**"));
+        assert!(sahur.ends_with("Apakah yang boleh saya bantu hari ini?"));
+
+        let idk = run_orchestrator_turn_with_context(
+            &service,
+            "i dont know",
+            None,
+            guest_ctx.clone(),
+        )
+        .await;
+        assert!(idk.starts_with("No worries! I'm **ArkibVision**"));
+        assert!(idk.ends_with("What would you like help with today?"));
+
+        let tak_tahu = run_orchestrator_turn_with_context(
+            &service,
+            "tak tahu",
+            None,
+            guest_ctx,
+        )
+        .await;
+        assert!(tak_tahu.starts_with("Tiada masalah! Saya **ArkibVision**"));
+        assert!(tak_tahu.ends_with("Apakah yang boleh saya bantu hari ini?"));
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }
