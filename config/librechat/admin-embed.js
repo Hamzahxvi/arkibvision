@@ -11759,6 +11759,147 @@
       window.__arkibClosedQNodes = new WeakSet();
     }
 
+    // ─── SDUI Envelope & HMAC Consent Token Extraction Helpers ───
+    function extractRawMarkdownFromFiber(startEl) {
+      var collected = [];
+      try {
+        var el = startEl;
+        for (var up = 0; el && up < 5; up++, el = el.parentElement) {
+          var keys = Object.keys(el);
+          var fKey = '';
+          for (var ki = 0; ki < keys.length; ki++) {
+            if (keys[ki].indexOf('__reactFiber$') === 0 || keys[ki].indexOf('__reactProps$') === 0) {
+              fKey = keys[ki];
+              break;
+            }
+          }
+          if (!fKey) continue;
+          var node = el[fKey];
+          for (var hop = 0; node && hop < 14; hop++, node = node.return) {
+            var props = node.memoizedProps || node.pendingProps || node;
+            if (!props || typeof props !== 'object') continue;
+            var cands = [props.content, props.text, props.markdown, typeof props.children === 'string' ? props.children : null];
+            for (var ci = 0; ci < cands.length; ci++) {
+              if (typeof cands[ci] === 'string' && (cands[ci].indexOf('ARKIB_UI:') !== -1 || cands[ci].indexOf('ARKIB_CONSENT:') !== -1)) {
+                collected.push(cands[ci]);
+              }
+            }
+          }
+          if (collected.length) break;
+        }
+      } catch (_) {}
+      return collected.join('\n');
+    }
+
+    function collectArkibCommentCandidates(box, msgWrap) {
+      var sources = [];
+      if (box) {
+        try {
+          var tw = document.createTreeWalker(box, NodeFilter.SHOW_COMMENT, null);
+          var cm;
+          while ((cm = tw.nextNode())) {
+            if (cm.nodeValue) sources.push('<!--' + cm.nodeValue + '-->');
+          }
+        } catch (_) {}
+        if (box.innerHTML) sources.push(box.innerHTML);
+        if (box.textContent) sources.push(box.textContent);
+      }
+      if (msgWrap && msgWrap !== box) {
+        try {
+          var tw2 = document.createTreeWalker(msgWrap, NodeFilter.SHOW_COMMENT, null);
+          var cm2;
+          while ((cm2 = tw2.nextNode())) {
+            if (cm2.nodeValue) sources.push('<!--' + cm2.nodeValue + '-->');
+          }
+        } catch (_) {}
+      }
+      var fiberRaw = extractRawMarkdownFromFiber(box || msgWrap);
+      if (fiberRaw) sources.push(fiberRaw);
+      return sources;
+    }
+
+    function stripArkibHiddenCommentsFromDom(box) {
+      if (!box) return;
+      var commentRe = /<!--\s*ARKIB_(?:UI|CONSENT):[\s\S]*?-->/gi;
+      try {
+        var tw = document.createTreeWalker(box, NodeFilter.SHOW_TEXT, null);
+        var toClean = [];
+        var tn;
+        while ((tn = tw.nextNode())) {
+          if (tn.nodeValue && /ARKIB_(?:UI|CONSENT):/i.test(tn.nodeValue)) {
+            toClean.push(tn);
+          }
+        }
+        toClean.forEach(function (node) {
+          var nextVal = node.nodeValue.replace(commentRe, '').trim();
+          node.nodeValue = nextVal;
+          var p = node.parentElement;
+          if (p && p.tagName === 'P' && !(p.textContent || '').trim() && !p.querySelector('img, button, svg')) {
+            p.remove();
+          }
+        });
+      } catch (_) {}
+    }
+
+    function extractArkibUiEnvelope(box, msgWrap) {
+      if (box && box.__arkibUiEnvelope) return box.__arkibUiEnvelope;
+      var sources = collectArkibCommentCandidates(box, msgWrap);
+      var re = /<!--\s*ARKIB_UI:(\{[\s\S]*?\})\s*-->/i;
+      for (var i = 0; i < sources.length; i++) {
+        var m = String(sources[i] || '').match(re);
+        if (m && m[1]) {
+          try {
+            var parsed = JSON.parse(m[1]);
+            if (parsed && typeof parsed === 'object' && Array.isArray(parsed.actions)) {
+              if (box) box.__arkibUiEnvelope = parsed;
+              return parsed;
+            }
+          } catch (_) {}
+        }
+      }
+      return null;
+    }
+
+    function extractArkibConsentToken(box, msgWrap) {
+      var sources = collectArkibCommentCandidates(box, msgWrap);
+      var re = /<!--\s*ARKIB_CONSENT:([A-Za-z0-9._-]+)\s*-->/i;
+      for (var i = 0; i < sources.length; i++) {
+        var m = String(sources[i] || '').match(re);
+        if (m && m[1]) return m[1].trim();
+      }
+      return '';
+    }
+
+    function buildChoicesFromArkibUiEnvelope(env) {
+      if (!env || !Array.isArray(env.actions)) return null;
+      var isEn = String(env.lang || '').toLowerCase() === 'en';
+      var faces = Number(env.faces_detected) || 0;
+      var catalogEn = {
+        identify_face: { label: 'Identify Registered Face', sub: 'Match detected faces against registered archive records', prompt: 'Identify registered faces in this image.' },
+        restore_face: { label: 'Restore Face', sub: 'Restore blurry facial clarity while preserving original identity', prompt: 'Restore facial clarity in this image using mode face_restore and show before & after comparison.' },
+        restore_photo: { label: 'Restore & Enhance Photograph', sub: 'Sharpen, denoise, and improve clarity with before & after comparison', prompt: 'Restore and enhance the last uploaded photograph, and show before & after comparison.' },
+        check_auth: { label: 'Check Authenticity & AI Signs', sub: 'Analyze authenticity, metadata, tampering, or AI-generation signs', prompt: 'Check the authenticity of this image and analyze any signs of editing or AI generation.' },
+        assess_quality: { label: 'Assess Image Quality', sub: 'Inspect resolution, lighting, blur, and image clarity', prompt: 'Assess the resolution, lighting, blur, and overall quality of this image.' }
+      };
+      var catalogMs = {
+        identify_face: { label: 'Kenal Pasti Wajah Berdaftar', sub: 'Padankan wajah dengan rekod arkib berdaftar', prompt: 'Kenal pasti wajah berdaftar dalam gambar ini.' },
+        restore_face: { label: 'Pulihara Wajah (Pemulihan Wajah)', sub: 'Pulihkan kejelasan wajah kabur sambil mengekalkan identiti asal', prompt: 'Pulihkan kejelasan wajah dalam gambar ini menggunakan mode face_restore dan paparkan perbandingan sebelum & selepas.' },
+        restore_photo: { label: 'Pulihara & Tingkatkan Kualiti Foto', sub: 'Tajamkan dan tingkatkan kejelasan foto serta bandingkan sebelum & selepas', prompt: 'Pulihkan dan tingkatkan kualiti foto yang dimuat naik serta paparkan perbandingan sebelum dan selepas.' },
+        check_auth: { label: 'Semak Ketulenan & Tanda AI', sub: 'Analisis ketulenan gambar, metadata, atau tanda janaan AI', prompt: 'Semak ketulenan gambar ini dan analisis sebarang tanda suntingan atau AI.' },
+        assess_quality: { label: 'Nilai Kualiti Imej', sub: 'Semak resolusi, pencahayaan, dan tahap kejelasan foto', prompt: 'Nilai kualiti resolusi, pencahayaan, dan kejelasan gambar ini.' }
+      };
+      var cat = isEn ? catalogEn : catalogMs;
+      var out = [];
+      for (var i = 0; i < env.actions.length; i++) {
+        var act = String(env.actions[i] || '').trim();
+        if ((act === 'identify_face' || act === 'restore_face') && faces <= 0) continue;
+        var def = cat[act];
+        if (!def) continue;
+        out.push({ key: String(out.length + 1), label: def.label, sub: def.sub, prompt: def.prompt });
+      }
+      return out.length ? { isEn: isEn, choices: out } : null;
+    }
+
     // Smart Context-Aware shadcn Questionnaire (independent pass so async ROI/Metrics cards always trigger it!)
     var allTurnNodes = Array.prototype.slice.call(document.querySelectorAll('main .agent-turn, main [data-testid*="message"]'));
     var curPathNorm = String(window.location.pathname || '').replace(/\/+$/, '');
@@ -11769,8 +11910,11 @@
       if (box.classList.contains('result-streaming') || box.classList.contains('submitting')) return;
       // Avoid duplicate or re-mounting after user dismissed/ran an action on THIS specific message
       var msgWrap = box.closest('[data-testid*="message"], .message-render, .agent-turn, article, .group') || box;
+      var sduiEnvelope = extractArkibUiEnvelope(box, msgWrap);
+      var embeddedConsentToken = extractArkibConsentToken(box, msgWrap);
+      stripArkibHiddenCommentsFromDom(box);
       if (msgWrap.querySelector('.sh-q-inline') || msgWrap.getAttribute('data-arkib-q-closed') === '1' || window.__arkibClosedQNodes.has(msgWrap)) return;
-      var txt = (box.innerText || '').trim();
+      var txt = (box.innerText || '').replace(/<!--\s*ARKIB_(?:UI|CONSENT):[\s\S]*?-->/gi, '').trim();
       if (txt.length < 18) return;
       var turnIdx = allTurnNodes.indexOf(msgWrap);
       var msgNodeId = msgWrap.getAttribute('data-message-id') || msgWrap.id || ('turn_' + (turnIdx >= 0 ? turnIdx : 'x'));
@@ -11790,12 +11934,14 @@
         var isEnConsent = /This guest session may check/i.test(txt);
         var cWrap = document.createElement('div');
         cWrap.className = 'arkib-guest-consent-wrap';
+        if (embeddedConsentToken) cWrap.setAttribute('data-arkib-consent-token', embeddedConsentToken);
         cWrap.style.cssText = 'margin-top:10px;display:flex;flex-direction:column;gap:8px;';
         var cBtn = document.createElement('button');
         cBtn.type = 'button';
         cBtn.className = 'sh-q-btn-submit arkib-guest-consent-btn';
         cBtn.setAttribute('data-arkib-guest-consent', '1');
         cBtn.setAttribute('data-arkib-consent-lang', isEnConsent ? 'en' : 'bm');
+        if (embeddedConsentToken) cBtn.setAttribute('data-arkib-consent-token', embeddedConsentToken);
         cBtn.style.cssText = 'align-self:flex-start;padding:7px 14px;font-size:13px;';
         cBtn.textContent = isEnConsent ? 'I Consent — Check Face Match' : 'Saya Bersetuju — Semak Padanan Wajah';
         var cRes = document.createElement('div');
@@ -11805,6 +11951,15 @@
         cWrap.appendChild(cRes);
         box.appendChild(cWrap);
         hydrateGuestConsentFromCache(cWrap, cBtn, cRes, msgWrap, isEnConsent);
+      } else if (isGuestConsentNotice && embeddedConsentToken) {
+        var existingCWrap = msgWrap.querySelector('.arkib-guest-consent-wrap');
+        var existingCBtn = msgWrap.querySelector('.arkib-guest-consent-btn');
+        if (existingCWrap && !existingCWrap.getAttribute('data-arkib-consent-token')) {
+          existingCWrap.setAttribute('data-arkib-consent-token', embeddedConsentToken);
+        }
+        if (existingCBtn && !existingCBtn.getAttribute('data-arkib-consent-token')) {
+          existingCBtn.setAttribute('data-arkib-consent-token', embeddedConsentToken);
+        }
       }
       // Render clickable quick-action chips for zero-face non-human image descriptions in standard chat replies
       // Guard: NEVER mount a second chip row on the outer message box when `.arkib-guest-consent-wrap` /
@@ -11940,7 +12095,10 @@
       var isStaffProfileCard = !isGuestRestrictedCard && !isProfileDisambig && !isWelcomeCard && !isDisclosedPublicArchiveCard && /Registered Face Match\s*[—-]|Padanan Wajah Berdaftar\s*[—-]|Staff Profile Record\s*[—-]|Rekod Profil Kakitangan\s*[—-]/i.test(txt);
       var isPureTranslate = /Glossary Locks|Indonesian leakage|kebocoran Indonesia|terjemahan rasmi/i.test(txt);
       var chatHasImage = !!document.querySelector('main img[src*="/images/"], main img[src*="/uploads/"], main img[src*="/media/"], main img[src*="/api/files/"], main img[src^="blob:"], main img[src^="data:image/"]');
-      if (isGuestRestrictedCard || isPureTranslate || (!chatHasImage && !isWelcomeCard && !isProfileDisambig && !isDisclosedPublicArchiveCard && !isStaffProfileCard)) return;
+      var sduiSpec = (!isGuestRestrictedCard && !isWelcomeCard && !isProfileDisambig && !isDisclosedPublicArchiveCard && !isStaffProfileCard && !box.querySelector('.arkib-zerof-actions'))
+        ? buildChoicesFromArkibUiEnvelope(sduiEnvelope)
+        : null;
+      if (isGuestRestrictedCard || isPureTranslate || (!chatHasImage && !sduiSpec && !isWelcomeCard && !isProfileDisambig && !isDisclosedPublicArchiveCard && !isStaffProfileCard)) return;
       var isSceneSignEnhanced = /Isolated Signboard ROI|Scene Photo Preserved|Original Quality Preserved|Cropped Signboard ROI|papan tanda/i.test(txt) || !!box.querySelector('[data-a2ui-signboard-card="1"]');
       var isGeneralEnhanced = /Before\s*·\s*Original|After\s*·\s*Enhanced|Sebelum\s*·\s*Asal|Selepas\s*·\s*Dipertingkat|Pemulihan imej selesai|Conservation & Integrity/i.test(txt) || !!box.querySelector('[data-a2ui-ba-grid="1"]');
       var isForensicReply = /fraud_risk|Forensic Verdict|Verdict:\s*(LOW|MEDIUM|HIGH)|Error Level Analysis|\bELA\b|Copy-Move|Double JPEG|Skor Ketulenan|C2PA Manifest/i.test(txt);
@@ -11960,7 +12118,7 @@
       var hasPositiveHumanEvidence = !noFacesDetected && !isAnimal && (hasPositiveFaceTrace || (hasHumanTextCue && (!isObjectScene || hasExplicitPersonCue)));
       var isHuman = hasPositiveHumanEvidence && !hasOcrText;
       var hasHumanOrObj = isHuman || isAnimal || isObjectScene || (!hasOcrText && /\b(photo|foto|image|gambar|blurry|kabur)\b/i.test(txtNoUnknownTag));
-      if (!isForensicReply && (isWelcomeCard || isProfileDisambig || isDisclosedPublicArchiveCard || isStaffProfileCard || isSceneSignEnhanced || isGeneralEnhanced || hasOcrText || hasHumanOrObj)) {
+      if (!isForensicReply && (sduiSpec || isWelcomeCard || isProfileDisambig || isDisclosedPublicArchiveCard || isStaffProfileCard || isSceneSignEnhanced || isGeneralEnhanced || hasOcrText || hasHumanOrObj)) {
         var qChoices = [];
         var qIsEn = false;
         var qTitleOverride = '';
@@ -11997,7 +12155,11 @@
           if (rtEn > rtBm) return true;
           return false;
         };
-        if (isWelcomeCard) {
+        if (sduiSpec) {
+          // Server-Driven UI (SDUI) contract takes deterministic precedence over DOM heuristics
+          qIsEn = sduiSpec.isEn;
+          qChoices = sduiSpec.choices;
+        } else if (isWelcomeCard) {
           qIsEn = /What would you like help with today\?/i.test(txt);
           qTitleOverride = qIsEn ? 'Get Started' : 'Mula di Sini';
           qDescOverride = qIsEn ? 'Choose a guide to see how each feature works:' : 'Pilih panduan ciri yang ingin anda cuba:';
@@ -13267,6 +13429,7 @@
         .replace(/'/g, '&#39;');
     };
     var trimmedReply = String(replyTxt || '')
+      .replace(/<!--\s*ARKIB_(?:UI|CONSENT):[\s\S]*?-->/gi, '')
       .replace(/\n+(?:###\s*)?(?:Next Steps|Langkah Seterusnya)[\s\S]*$/i, '')
       .replace(/\n+(?:###\s*)?(?:What would you like to do with this image\?|Apa yang anda ingin lakukan dengan gambar ini\?)[\s\S]*$/i, '')
       .trim();
@@ -13447,15 +13610,21 @@
         ];
         var apiOrigin = (window.__arkibShared && window.__arkibShared.API_ORIGIN) ||
           (window.location.protocol + '//' + window.location.hostname + ':8005');
+        var zfParentConsentWrap = actionsWrap.closest('.arkib-guest-consent-wrap');
+        var zfConsentToken = zfParentConsentWrap ? (zfParentConsentWrap.getAttribute('data-arkib-consent-token') || '') : '';
+        var zfHeaders = {
+          'Content-Type': 'application/json',
+          'X-Arkib-Guest-Consent': 'true',
+          'X-Arkib-Consent-Version': 'v1'
+        };
+        if (zfConsentToken) {
+          zfHeaders['X-Arkib-Consent-Token'] = zfConsentToken;
+        }
         var r = await fetch(apiOrigin + '/v1/chat/completions', {
           method: 'POST',
           credentials: 'include',
           signal: abortCtrl ? abortCtrl.signal : undefined,
-          headers: {
-            'Content-Type': 'application/json',
-            'X-Arkib-Guest-Consent': 'true',
-            'X-Arkib-Consent-Version': 'v1'
-          },
+          headers: zfHeaders,
           body: JSON.stringify({
             model: 'arkib-orchestrator',
             stream: false,
@@ -13639,15 +13808,30 @@
         ];
         var apiOrigin = (window.__arkibShared && window.__arkibShared.API_ORIGIN) ||
           (window.location.protocol + '//' + window.location.hostname + ':8005');
+        var consentToken = btn.getAttribute('data-arkib-consent-token')
+          || (wrap && wrap.getAttribute('data-arkib-consent-token'))
+          || '';
+        if (!consentToken) {
+          try {
+            var cParentBox = btn.closest('.arkib-reply-box, .agent-turn .markdown.prose.message-content, [data-testid*="message"], .agent-turn');
+            var cRaw = (cParentBox && cParentBox.innerHTML ? cParentBox.innerHTML : '') + '\n' + (cParentBox && cParentBox.textContent ? cParentBox.textContent : '');
+            var cMatch = cRaw.match(/<!--\s*ARKIB_CONSENT:([A-Za-z0-9._-]+)\s*-->/i);
+            if (cMatch && cMatch[1]) consentToken = cMatch[1].trim();
+          } catch (_) {}
+        }
+        var consentHeaders = {
+          'Content-Type': 'application/json',
+          'X-Arkib-Guest-Consent': 'true',
+          'X-Arkib-Consent-Version': 'v1'
+        };
+        if (consentToken) {
+          consentHeaders['X-Arkib-Consent-Token'] = consentToken;
+        }
         var r = await fetch(apiOrigin + '/v1/chat/completions', {
           method: 'POST',
           credentials: 'include',
           signal: abortCtrl ? abortCtrl.signal : undefined,
-          headers: {
-            'Content-Type': 'application/json',
-            'X-Arkib-Guest-Consent': 'true',
-            'X-Arkib-Consent-Version': 'v1'
-          },
+          headers: consentHeaders,
           body: JSON.stringify({
             model: 'arkib-orchestrator',
             stream: false,
@@ -13668,6 +13852,19 @@
         if (!replyTxt.trim()) {
           throw new Error(isEnConsent ? 'Empty verification response from server.' : 'Jawapan semakan kosong daripada pelayan.');
         }
+        // If server returned a fresh consent gate (e.g., 5-minute HMAC token expired), store the new token and prompt re-click
+        var refreshedTokMatch = replyTxt.match(/<!--\s*ARKIB_CONSENT:([A-Za-z0-9._-]+)\s*-->/i);
+        if (refreshedTokMatch && refreshedTokMatch[1] && /Confirm consent before proceeding|Sahkan persetujuan sebelum meneruskan/i.test(replyTxt)) {
+          var freshTok = refreshedTokMatch[1].trim();
+          btn.setAttribute('data-arkib-consent-token', freshTok);
+          if (wrap) wrap.setAttribute('data-arkib-consent-token', freshTok);
+          showConsentError(isEnConsent
+            ? 'Consent session expired (5-minute limit). A fresh consent token has been issued — click the button again to confirm.'
+            : 'Sesi persetujuan telah tamat tempoh (had 5 minit). Token persetujuan baharu telah dijana — klik butang sekali lagi untuk mengesahkan.');
+          btn.textContent = origLabel;
+          completedOk = true;
+          return;
+        }
         var isZeroFace = /No human face detected|Tiada wajah manusia dikesan|No face detected|Tiada wajah dikesan/i.test(replyTxt);
         var isVlmFallback = /temporarily unavailable|tidak tersedia buat masa ini/i.test(replyTxt);
         var savedDynamicLabels = [];
@@ -13684,9 +13881,10 @@
               .replace(/"/g, '&quot;')
               .replace(/'/g, '&#39;');
           };
-          // Omit trailing Next Steps list inside the compact inline consent result box;
+          // Omit trailing Next Steps list and hidden SDUI/consent envelopes inside the compact inline consent result box;
           // for zero-face non-human images, replace the plain list with clickable quick-action chips.
           var trimmedReply = replyTxt
+            .replace(/<!--\s*ARKIB_(?:UI|CONSENT):[\s\S]*?-->/gi, '')
             .replace(/\n+(?:###\s*)?(?:Next Steps|Langkah Seterusnya)[\s\S]*$/i, '')
             .replace(/\n+(?:###\s*)?(?:What would you like to do with this image\?|Apa yang anda ingin lakukan dengan gambar ini\?)[\s\S]*$/i, '')
             .trim();

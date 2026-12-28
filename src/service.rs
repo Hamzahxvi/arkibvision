@@ -115,6 +115,28 @@ pub fn parse_photo_meta_map(metadata: &Map<String, Value>) -> BTreeMap<String, P
     out
 }
 
+/// Reads `ARKIB_STRICT_FACE_MODEL` env flag (default `false` so local demo continues
+/// working until `models/w600k_mbf.onnx` is installed).
+pub fn strict_face_model_enabled() -> bool {
+    std::env::var("ARKIB_STRICT_FACE_MODEL")
+        .ok()
+        .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+}
+
+/// Evaluates the strict biometric model guard. When `strict_mode` is enabled and the
+/// engine is running in 768-D CLIP fallback mode (`w600k_mbf.onnx` missing), fails closed.
+pub fn check_strict_face_model_guard(
+    strict_mode: bool,
+    fallback_active: bool,
+) -> Result<(), String> {
+    if strict_mode && fallback_active {
+        return Err(
+            "Face identification blocked by ARKIB_STRICT_FACE_MODEL=true: MobileFaceNet model (models/w600k_mbf.onnx) is missing; refusing silent 768-D CLIP fallback.".to_string(),
+        );
+    }
+    Ok(())
+}
+
 pub struct ArkibService {
     pub cfg: AppConfig,
     pub engine: Arc<FaceEngine>,
@@ -835,6 +857,10 @@ impl ArkibService {
     // ─── Core Biometric Operations ──────────────────────────────────────────
 
     fn recognize_path(&self, path: &Path, threshold: f32) -> Result<Vec<Value>, String> {
+        check_strict_face_model_guard(
+            strict_face_model_enabled(),
+            self.engine.is_face_model_fallback_active(),
+        )?;
         let faces = self.engine.extract_features_from_path(path)?;
         let mut out = Vec::with_capacity(faces.len());
         for face in faces {
@@ -2000,6 +2026,7 @@ impl ArkibService {
 
         let mut vlm_desc: Option<String> = None;
         if let Some(b64) = img_b64_opt {
+            let _inference_permit = crate::orchestrator::acquire_inference_permit().await;
             let _guard = crate::memory::acquire_ollama_guard().await;
             let body = json!({
                 "model": self.cfg.vision_model,
@@ -2682,6 +2709,18 @@ impl ArkibService {
         threshold: f32,
         save_new_image: bool,
     ) -> Value {
+        if let Err(reason) = check_strict_face_model_guard(
+            strict_face_model_enabled(),
+            self.engine.is_face_model_fallback_active(),
+        ) {
+            return json!({
+                "status": "error",
+                "error": reason,
+                "reason": reason,
+                "database_status": "STRICT_FACE_MODEL_REQUIRED",
+                "face_model_fallback_active": true,
+            });
+        }
         let resolved = match self.resolve_image_path(image_path) {
             Ok(p) => p,
             Err(reason) => return json!({ "status": "unresolved", "reason": reason }),

@@ -76,7 +76,7 @@ pub fn apply_strict_cors_headers(
                 );
                 headers.insert(
                     header::ACCESS_CONTROL_ALLOW_HEADERS,
-                    HeaderValue::from_static("Content-Type, Authorization, x-arkib-api-key, X-Arkib-Guest-Consent, X-Arkib-Consent-Version, X-LibreChat-User-Id"),
+                    HeaderValue::from_static("Content-Type, Authorization, x-arkib-api-key, X-Arkib-Guest-Consent, X-Arkib-Consent-Version, X-Arkib-Consent-Token, X-LibreChat-User-Id"),
                 );
             }
         }
@@ -289,7 +289,15 @@ fn build_guest_request_context(
         return crate::orchestrator::GuestRequestContext::staff();
     }
 
-    let consent_granted = headers
+    // Do NOT trust a bare `X-Arkib-Guest-Consent: true` header alone: require a server-signed
+    // `X-Arkib-Consent-Token` (verified cryptographically against image_sha256 + 5-min TTL in orchestrator).
+    let consent_token = headers
+        .get("x-arkib-consent-token")
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let consent_header_flag = headers
         .get("x-arkib-guest-consent")
         .and_then(|v| v.to_str().ok())
         .is_some_and(|v| {
@@ -298,6 +306,7 @@ fn build_guest_request_context(
                 "true" | "1" | "granted" | "yes"
             )
         });
+    let consent_granted = consent_header_flag && consent_token.is_some();
     let consent_version = headers
         .get("x-arkib-consent-version")
         .and_then(|v| v.to_str().ok())
@@ -326,6 +335,7 @@ fn build_guest_request_context(
         prior_guest_face_turn,
         disclosed_public_name,
     )
+    .with_consent_token(consent_token)
 }
 
 fn guest_retain_images_enabled() -> bool {

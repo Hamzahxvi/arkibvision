@@ -603,12 +603,63 @@ fn check_fasttext_id_score(cfg: &AppConfig, sentence: &str) -> Option<f32> {
     Some(0.0)
 }
 
+/// Compact DBP historical glossary injected directly into Bahasa Malaysia (`ms-MY`)
+/// translation system prompts so key historical terms translate accurately upstream.
+pub const DBP_HISTORICAL_GLOSSARY_PAIRS: &[(&str, &str)] = &[
+    ("Federation of Malaya", "Persekutuan Tanah Melayu"),
+    ("Civil Rights", "Hak Asasi Sivil"),
+    ("Space Race", "Perlumbaan Angkasa"),
+    ("outer space", "angkasa lepas"),
+    ("Soviet Union", "Kesatuan Soviet"),
+    ("United States", "Amerika Syarikat"),
+    ("Treaty of Rome", "Perjanjian Rom"),
+];
+
+/// Renders the compact DBP historical glossary block for upstream system-prompt injection.
+pub fn dbp_historical_glossary_prompt_block() -> String {
+    let mut out = String::from(
+        "\nDBP Historical Glossary (ALWAYS translate these terms accurately in ms-MY):\n",
+    );
+    for (en, ms) in DBP_HISTORICAL_GLOSSARY_PAIRS {
+        out.push_str(&format!("- \"{en}\" -> \"{ms}\"\n"));
+    }
+    out
+}
+
+/// Builds the regionalized Bahasa Malaysia (`ms-MY`) translation system prompt with the
+/// compact DBP historical glossary and per-document locked terms injected upstream.
+pub fn build_ms_my_translation_system_prompt(locked_terms: &[(String, String)]) -> String {
+    let historical_block = dbp_historical_glossary_prompt_block();
+    let glossary_block = if locked_terms.is_empty() {
+        String::new()
+    } else {
+        let lines: Vec<String> = locked_terms
+            .iter()
+            .map(|(k, v)| format!("- \"{k}\" => \"{v}\""))
+            .collect();
+        format!(
+            "\nMandatory DBP Malaysian Glossary (MUST use these exact translations):\n{}\n",
+            lines.join("\n")
+        )
+    };
+    format!(
+        "You are a professional Malaysian government translator for Arkib Negara Malaysia.\n\
+         Translate the user's text into strict Standard Bahasa Melayu Malaysia (locale: ms-MY, Dewan Bahasa dan Pustaka).\n\
+         STRICT RULES:\n\
+         - Output ONLY Latin-script Bahasa Melayu Malaysia (DBP). NEVER output Chinese, Japanese, or Korean characters.\n\
+         - Preserve all proper nouns, titles, acronyms, and historical names verbatim (e.g. Tunku Abdul Rahman — NEVER shorten to Tun, Stadium Merdeka, Sputnik 1, Laika, EEC, Little Rock Nine).\n\
+         - NEVER use Indonesian vocabulary (NO: arsip, konservasi, informasi, kualitas, aktivitas, efektivitas, formulir, kantor, rumah sakit, berkas, seputar, setelah, bisa, butuh, kemarin, jamur, merusak, mengunduh, silakan, kamu, Uni Soviet, Amerika Serikat, meluncurkan, diluncurkan, hewan, resmi, Stadion, Maret, Perjanjian Roma — use Kesatuan Soviet, Amerika Syarikat, melancarkan, dilancarkan, haiwan, rasmi, Stadium, Mac, Perjanjian Rom, Asia Tenggara, British).\n\
+         - Output ONLY the translated text without explanations or markdown wrappers.{historical_block}{glossary_block}"
+    )
+}
+
 async fn call_translation_llm(
     http: &Client,
     cfg: &AppConfig,
     system_prompt: &str,
     user_prompt: &str,
 ) -> Result<(String, String), String> {
+    let _inference_permit = crate::orchestrator::acquire_inference_permit().await;
     let url = std::env::var("ARKIB_TRANSLATE_URL")
         .ok()
         .filter(|s| !s.trim().is_empty())
@@ -699,18 +750,6 @@ pub async fn run_dbp_translation_pipeline(
     } else {
         Vec::new()
     };
-    let glossary_block = if locked_terms.is_empty() {
-        String::new()
-    } else {
-        let lines: Vec<String> = locked_terms
-            .iter()
-            .map(|(k, v)| format!("- \"{k}\" => \"{v}\""))
-            .collect();
-        format!(
-            "\nMandatory DBP Malaysian Glossary (MUST use these exact translations):\n{}\n",
-            lines.join("\n")
-        )
-    };
     stages.push(format!(
         "Step 1 · DBP Archival Glossary Pre-Injection ({} term(s) locked)",
         locked_terms.len()
@@ -718,15 +757,7 @@ pub async fn run_dbp_translation_pipeline(
 
     // Step 2: Regionalized Neural Translation (ms-MY or en-GB)
     let sys_prompt = if to_malay {
-        format!(
-            "You are a professional Malaysian government translator for Arkib Negara Malaysia.\n\
-             Translate the user's text into strict Standard Bahasa Melayu Malaysia (locale: ms-MY, Dewan Bahasa dan Pustaka).\n\
-             STRICT RULES:\n\
-             - Output ONLY Latin-script Bahasa Melayu Malaysia (DBP). NEVER output Chinese, Japanese, or Korean characters.\n\
-             - Preserve all proper nouns, titles, acronyms, and historical names verbatim (e.g. Tunku Abdul Rahman — NEVER shorten to Tun, Stadium Merdeka, Sputnik 1, Laika, EEC, Little Rock Nine).\n\
-             - NEVER use Indonesian vocabulary (NO: arsip, konservasi, informasi, kualitas, aktivitas, efektivitas, formulir, kantor, rumah sakit, berkas, seputar, setelah, bisa, butuh, kemarin, jamur, merusak, mengunduh, silakan, kamu, Uni Soviet, Amerika Serikat, meluncurkan, diluncurkan, hewan, resmi, Stadion, Maret, Perjanjian Roma — use Kesatuan Soviet, Amerika Syarikat, melancarkan, dilancarkan, haiwan, rasmi, Stadium, Mac, Perjanjian Rom, Asia Tenggara, British).\n\
-             - Output ONLY the translated text without explanations or markdown wrappers.{glossary_block}"
-        )
+        build_ms_my_translation_system_prompt(&locked_terms)
     } else {
         "You are a professional archival translator for the National Archives of Malaysia. \
          Translate the user's text into clear, formal English preserving all names, dates, and archival accuracy. \
@@ -1018,5 +1049,31 @@ mod tests {
         );
         assert_eq!(ff, "Jawatankuasa telah menyemak laporan tersebut.");
         assert_eq!(ff_fixes.len(), 1);
+    }
+
+    #[test]
+    fn test_phase1_dbp_historical_glossary_prompt_injection() {
+        let block = dbp_historical_glossary_prompt_block();
+        let prompt = build_ms_my_translation_system_prompt(&[]);
+        let expected_pairs = [
+            ("Federation of Malaya", "Persekutuan Tanah Melayu"),
+            ("Civil Rights", "Hak Asasi Sivil"),
+            ("Space Race", "Perlumbaan Angkasa"),
+            ("outer space", "angkasa lepas"),
+            ("Soviet Union", "Kesatuan Soviet"),
+            ("United States", "Amerika Syarikat"),
+            ("Treaty of Rome", "Perjanjian Rom"),
+        ];
+        for (en, ms) in expected_pairs {
+            let needle = format!("\"{en}\" -> \"{ms}\"");
+            assert!(
+                block.contains(&needle),
+                "Historical glossary block missing {needle}: {block}"
+            );
+            assert!(
+                prompt.contains(&needle),
+                "ms-MY translation system prompt missing {needle}: {prompt}"
+            );
+        }
     }
 }

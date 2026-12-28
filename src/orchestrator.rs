@@ -42,6 +42,7 @@ pub struct GuestRequestContext {
     pub role: AccessRole,
     pub consent_granted: bool,
     pub consent_version: String,
+    pub consent_token: Option<String>,
     pub session_id_hash: String,
     pub prior_guest_face_turn: bool,
     pub disclosed_public_profile: Option<String>,
@@ -53,6 +54,7 @@ impl GuestRequestContext {
             role: AccessRole::Staff,
             consent_granted: true,
             consent_version: "staff".to_string(),
+            consent_token: None,
             session_id_hash: "staff".to_string(),
             prior_guest_face_turn: false,
             disclosed_public_profile: None,
@@ -64,6 +66,7 @@ impl GuestRequestContext {
             role: AccessRole::Guest,
             consent_granted,
             consent_version: consent_version.into(),
+            consent_token: None,
             session_id_hash: session_id_hash.into(),
             prior_guest_face_turn,
             disclosed_public_profile: None,
@@ -81,15 +84,275 @@ impl GuestRequestContext {
             role: AccessRole::Guest,
             consent_granted,
             consent_version: consent_version.into(),
+            consent_token: None,
             session_id_hash: session_id_hash.into(),
             prior_guest_face_turn,
             disclosed_public_profile,
         }
     }
 
+    pub fn with_consent_token(mut self, consent_token: Option<String>) -> Self {
+        self.consent_token = consent_token;
+        self
+    }
+
     pub fn guest_unconsented() -> Self {
         Self::guest(false, "none", "gsess_anon", false)
     }
+}
+
+// ─── Server-Driven UI (SDUI) Contract ───────────────────────────────────────
+
+/// Structured Server-Driven UI metadata envelope embedded as a hidden HTML comment
+/// at the end of image-analysis responses so `admin-embed.js` renders follow-up actions
+/// deterministically without scraping DOM prose or collapsed `Thought` blocks.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ArkibUiEnvelope {
+    pub lang: String,
+    pub faces_detected: usize,
+    pub actions: Vec<String>,
+}
+
+/// Builds the hidden SDUI metadata envelope:
+/// `<!-- ARKIB_UI:{"lang":"en"|"ms","faces_detected":<usize>,"actions":[...]} -->`
+/// - Includes `identify_face` and `restore_face` ONLY when `faces_detected > 0`.
+/// - When `faces_detected == 0`, emits `["restore_photo", "check_auth", "assess_quality"]`.
+pub fn format_arkib_ui_envelope(is_en: bool, faces_detected: usize) -> String {
+    let lang = if is_en { "en" } else { "ms" }.to_string();
+    let actions = if faces_detected > 0 {
+        vec![
+            "identify_face".to_string(),
+            "restore_face".to_string(),
+            "check_auth".to_string(),
+            "assess_quality".to_string(),
+        ]
+    } else {
+        vec![
+            "restore_photo".to_string(),
+            "check_auth".to_string(),
+            "assess_quality".to_string(),
+        ]
+    };
+    let env = ArkibUiEnvelope {
+        lang,
+        faces_detected,
+        actions,
+    };
+    let json_str = serde_json::to_string(&env).unwrap_or_else(|_| {
+        if faces_detected > 0 {
+            format!(
+                r#"{{"lang":"{}","faces_detected":{},"actions":["identify_face","restore_face","check_auth","assess_quality"]}}"#,
+                if is_en { "en" } else { "ms" },
+                faces_detected
+            )
+        } else {
+            format!(
+                r#"{{"lang":"{}","faces_detected":0,"actions":["restore_photo","check_auth","assess_quality"]}}"#,
+                if is_en { "en" } else { "ms" }
+            )
+        }
+    });
+    format!("<!-- ARKIB_UI:{json_str} -->")
+}
+
+/// Appends the hidden SDUI envelope to an image-analysis response body if not already present.
+pub fn append_arkib_ui_envelope(body: &str, is_en: bool, faces_detected: usize) -> String {
+    let env = format_arkib_ui_envelope(is_en, faces_detected);
+    if body.contains("<!-- ARKIB_UI:") {
+        return body.to_string();
+    }
+    format!("{}\n\n{env}", body.trim_end())
+}
+
+// ─── Server-Signed HMAC-SHA256 Guest Consent Nonces (5-minute TTL) ─────────
+
+pub const GUEST_CONSENT_TOKEN_TTL_SECS: u64 = 300;
+const GUEST_CONSENT_MAX_CLOCK_SKEW_SECS: u64 = 30;
+
+fn hmac_sha256(key: &[u8], msg: &[u8]) -> [u8; 32] {
+    use sha2::{Digest as _, Sha256};
+    const BLOCK_SIZE: usize = 64;
+    let mut key_block = [0u8; BLOCK_SIZE];
+    if key.len() > BLOCK_SIZE {
+        let hashed = Sha256::digest(key);
+        key_block[..32].copy_from_slice(&hashed);
+    } else {
+        key_block[..key.len()].copy_from_slice(key);
+    }
+    let mut i_pad = [0x36u8; BLOCK_SIZE];
+    let mut o_pad = [0x5cu8; BLOCK_SIZE];
+    for i in 0..BLOCK_SIZE {
+        i_pad[i] ^= key_block[i];
+        o_pad[i] ^= key_block[i];
+    }
+    let mut inner = Sha256::new();
+    inner.update(i_pad);
+    inner.update(msg);
+    let inner_hash = inner.finalize();
+
+    let mut outer = Sha256::new();
+    outer.update(o_pad);
+    outer.update(inner_hash);
+    let mut out = [0u8; 32];
+    out.copy_from_slice(&outer.finalize());
+    out
+}
+
+fn hex_encode_bytes(bytes: &[u8]) -> String {
+    let mut s = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        use std::fmt::Write as _;
+        let _ = write!(s, "{b:02x}");
+    }
+    s
+}
+
+fn guest_consent_secret() -> Vec<u8> {
+    if let Ok(env_secret) = std::env::var("ARKIB_CONSENT_SECRET") {
+        let trimmed = env_secret.trim();
+        if !trimmed.is_empty() {
+            return trimmed.as_bytes().to_vec();
+        }
+    }
+    static PROCESS_FALLBACK: OnceLock<[u8; 32]> = OnceLock::new();
+    PROCESS_FALLBACK
+        .get_or_init(|| {
+            use rand::RngCore as _;
+            let mut buf = [0u8; 32];
+            rand::rng().fill_bytes(&mut buf);
+            buf
+        })
+        .to_vec()
+}
+
+/// Computes lowercase hex SHA-256 of a file on disk for consent-token binding.
+pub fn sha256_file_hex(path: &Path) -> Option<String> {
+    let bytes = std::fs::read(path).ok()?;
+    Some(crate::forensics::sha256_bytes(&bytes))
+}
+
+/// Issues an HMAC-SHA256 signed Guest consent token bound to `(image_sha256, consent_version, issued_at)`.
+pub fn issue_guest_consent_token_with_secret(
+    image_sha256: &str,
+    consent_version: &str,
+    issued_at: u64,
+    secret: &[u8],
+) -> String {
+    let sha_norm = image_sha256.trim().to_ascii_lowercase();
+    let ver_norm = consent_version.trim();
+    let ver = if ver_norm.is_empty() { "v1" } else { ver_norm };
+    let payload = format!("{sha_norm}|{ver}|{issued_at}");
+    let payload_b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(payload.as_bytes());
+    let sig_hex = hex_encode_bytes(&hmac_sha256(secret, payload.as_bytes()));
+    format!("{payload_b64}.{sig_hex}")
+}
+
+/// Issues an HMAC-SHA256 signed Guest consent token using the configured server secret
+/// (`ARKIB_CONSENT_SECRET` or secure per-process random fallback) and current timestamp.
+pub fn issue_guest_consent_token(image_sha256: &str, consent_version: &str) -> String {
+    let secret = guest_consent_secret();
+    issue_guest_consent_token_with_secret(image_sha256, consent_version, unix_now(), &secret)
+}
+
+/// Verifies an HMAC-SHA256 Guest consent token against signature, 5-minute TTL, and `expected_image_sha256`.
+/// Fails closed (`Err`) on missing/malformed/tampered/wrong-image/expired tokens.
+pub fn verify_guest_consent_token_with_secret(
+    token: &str,
+    expected_image_sha256: &str,
+    now_secs: u64,
+    secret: &[u8],
+) -> Result<String, &'static str> {
+    let tok = token.trim();
+    let exp_sha = expected_image_sha256.trim().to_ascii_lowercase();
+    if tok.is_empty() || exp_sha.is_empty() {
+        return Err("missing_token_or_image_hash");
+    }
+    let Some((payload_b64, sig_hex)) = tok.split_once('.') else {
+        return Err("malformed_token");
+    };
+    if sig_hex.len() != 64 || !sig_hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("malformed_signature");
+    }
+    let Ok(payload_bytes) = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(payload_b64)
+    else {
+        return Err("invalid_payload_encoding");
+    };
+    let Ok(payload_str) = String::from_utf8(payload_bytes) else {
+        return Err("invalid_payload_utf8");
+    };
+
+    let expected_sig_hex = hex_encode_bytes(&hmac_sha256(secret, payload_str.as_bytes()));
+    if !crate::direct_chat::constant_time_eq(
+        sig_hex.to_ascii_lowercase().as_bytes(),
+        expected_sig_hex.as_bytes(),
+    ) {
+        return Err("invalid_signature");
+    }
+
+    let mut parts = payload_str.split('|');
+    let Some(tok_sha) = parts.next() else {
+        return Err("malformed_payload");
+    };
+    let Some(tok_ver) = parts.next() else {
+        return Err("malformed_payload");
+    };
+    let Some(tok_ts_str) = parts.next() else {
+        return Err("malformed_payload");
+    };
+    if parts.next().is_some() || tok_ver.trim().is_empty() {
+        return Err("malformed_payload");
+    }
+    let Ok(issued_at) = tok_ts_str.parse::<u64>() else {
+        return Err("invalid_timestamp");
+    };
+
+    if issued_at > now_secs.saturating_add(GUEST_CONSENT_MAX_CLOCK_SKEW_SECS) {
+        return Err("token_issued_in_future");
+    }
+    if now_secs.saturating_sub(issued_at) > GUEST_CONSENT_TOKEN_TTL_SECS {
+        return Err("token_expired");
+    }
+    if !crate::direct_chat::constant_time_eq(tok_sha.as_bytes(), exp_sha.as_bytes()) {
+        return Err("image_hash_mismatch");
+    }
+    Ok(tok_ver.to_string())
+}
+
+/// Verifies an HMAC-SHA256 Guest consent token using the active server secret and current time.
+pub fn verify_guest_consent_token(
+    token: &str,
+    expected_image_sha256: &str,
+) -> Result<String, &'static str> {
+    let secret = guest_consent_secret();
+    verify_guest_consent_token_with_secret(token, expected_image_sha256, unix_now(), &secret)
+}
+
+// ─── Async Inference Concurrency Guard ──────────────────────────────────────
+
+/// Reads `ARKIB_MAX_CONCURRENT_INFERENCE` (default `2`, clamped `1..=16`).
+pub fn max_concurrent_inference() -> usize {
+    std::env::var("ARKIB_MAX_CONCURRENT_INFERENCE")
+        .ok()
+        .and_then(|v| v.trim().parse::<usize>().ok())
+        .unwrap_or(2)
+        .clamp(1, 16)
+}
+
+/// Global async semaphore bounding concurrent heavy local Ollama vision/translation
+/// and photo-restoration calls so concurrent requests queue cleanly instead of thrashing RAM/CPU.
+pub fn inference_concurrency_semaphore() -> Arc<tokio::sync::Semaphore> {
+    static INFERENCE_SEM: OnceLock<Arc<tokio::sync::Semaphore>> = OnceLock::new();
+    INFERENCE_SEM
+        .get_or_init(|| Arc::new(tokio::sync::Semaphore::new(max_concurrent_inference())))
+        .clone()
+}
+
+/// Acquires an owned permit from the global inference concurrency semaphore.
+pub async fn acquire_inference_permit() -> tokio::sync::OwnedSemaphorePermit {
+    inference_concurrency_semaphore()
+        .acquire_owned()
+        .await
+        .expect("global inference concurrency semaphore is never closed")
 }
 
 /// RAII temp-file guard ensuring ephemeral guest images are deleted immediately after inference
@@ -3170,6 +3433,18 @@ pub fn guest_consent_notice(is_en: bool) -> String {
     }
 }
 
+/// Bilingual consent notice embedding the short-lived server-signed HMAC-SHA256 consent nonce
+/// as a hidden comment (`<!-- ARKIB_CONSENT:<token> -->`) for `admin-embed.js` to return via
+/// `X-Arkib-Consent-Token`.
+pub fn guest_consent_notice_with_token(is_en: bool, consent_token: Option<&str>) -> String {
+    let base = guest_consent_notice(is_en);
+    if let Some(tok) = consent_token.map(str::trim).filter(|s| !s.is_empty()) {
+        format!("{base}\n\n<!-- ARKIB_CONSENT:{tok} -->")
+    } else {
+        base
+    }
+}
+
 /// Returns true when a Guest Mode prompt asks to visually describe an individual's appearance.
 /// Always prohibited in Guest Mode (even with an attached image) to close the VLM description oracle.
 pub fn is_guest_describe_person_prompt(prompt: &str) -> bool {
@@ -3603,7 +3878,7 @@ pub fn format_zero_face_nonhuman_card(
         .collect::<Vec<_>>()
         .join("\n");
 
-    if is_en {
+    let card = if is_en {
         let hist_note = if a.historical_relevance {
             "\n\n*Note: AI-assisted visual description — please verify any historical or archival context against official records.*"
         } else {
@@ -3631,7 +3906,8 @@ pub fn format_zero_face_nonhuman_card(
              *Atau taip sebarang soalan tersuai tentang gambar ini dalam ruangan sembang.*",
             a.description.trim()
         )
-    }
+    };
+    append_arkib_ui_envelope(&card, is_en, 0)
 }
 
 /// Calls `qwen3-vl:4b` on a fast downscaled JPEG copy (max side 512px, quality 80, original file
@@ -3656,6 +3932,7 @@ async fn describe_zero_face_image_with_vlm(
     let b64_img = crate::vision_ops::encode_image_bytes_b64(&bytes, 384, 80)
         .unwrap_or_else(|_| base64::engine::general_purpose::STANDARD.encode(&bytes));
     let (sys_prompt, usr_prompt) = build_zero_face_nonhuman_vlm_prompts(is_en);
+    let _inference_permit = acquire_inference_permit().await;
     let _guard = acquire_ollama_guard().await;
     let body = json!({
         "model": service.cfg.vision_model,
@@ -3853,11 +4130,52 @@ pub fn format_guest_text_lookup_out_of_scope_card(reference: &str, is_en: bool) 
     }
 }
 
-/// Appends a zero-PII JSONL audit record to `<base_data_dir>/guest_face_audit.jsonl`.
+/// Persisted tamper-evident hash-chained JSONL entry for `guest_face_audit.jsonl`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChainedGuestFaceAuditRecord {
+    #[serde(flatten)]
+    pub record: GuestFaceAuditRecord,
+    pub prev_hash: String,
+    pub entry_hash: String,
+}
+
+static GUEST_AUDIT_WRITE_LOCK: OnceLock<std::sync::Mutex<()>> = OnceLock::new();
+
+/// Appends a zero-PII, tamper-evident hash-chained JSONL audit record to
+/// `<base_data_dir>/guest_face_audit.jsonl`.
+/// Every record stores:
+/// - `prev_hash`: SHA-256 hex digest of the previous line (or `"GENESIS"` for the first entry)
+/// - `entry_hash`: SHA-256 hex digest of `prev_hash + canonical_entry_payload`
 pub fn append_guest_face_audit(base_data_dir: &Path, rec: &GuestFaceAuditRecord) {
+    let lock = GUEST_AUDIT_WRITE_LOCK.get_or_init(|| std::sync::Mutex::new(()));
+    let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
     let _ = std::fs::create_dir_all(base_data_dir);
     let path = base_data_dir.join("guest_face_audit.jsonl");
-    if let Ok(line) = serde_json::to_string(rec)
+
+    let prev_hash = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|raw| {
+            raw.lines()
+                .rev()
+                .map(|l| l.trim_end_matches(&['\r', '\n'][..]))
+                .find(|l| !l.trim().is_empty())
+                .map(|prev_line| crate::forensics::sha256_bytes(prev_line.as_bytes()))
+        })
+        .unwrap_or_else(|| "GENESIS".to_string());
+
+    let Ok(canonical_payload) = serde_json::to_string(rec) else {
+        return;
+    };
+    let entry_hash = crate::forensics::sha256_bytes(
+        format!("{prev_hash}{canonical_payload}").as_bytes(),
+    );
+    let chained = ChainedGuestFaceAuditRecord {
+        record: rec.clone(),
+        prev_hash,
+        entry_hash,
+    };
+
+    if let Ok(line) = serde_json::to_string(&chained)
         && let Ok(mut f) = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
@@ -3866,6 +4184,63 @@ pub fn append_guest_face_audit(base_data_dir: &Path, rec: &GuestFaceAuditRecord)
         use std::io::Write as _;
         let _ = writeln!(f, "{line}");
     }
+}
+
+/// Verifies the full SHA-256 hash chain of a `guest_face_audit.jsonl` file.
+/// Returns `Ok(verified_entries)` if every entry's `prev_hash` and `entry_hash` are intact,
+/// or `Err(reason)` naming the first line where tampering, insertion, deletion, or corruption occurred.
+pub fn verify_audit_log_chain(path: &Path) -> Result<usize, String> {
+    if !path.exists() {
+        return Ok(0);
+    }
+    let raw = std::fs::read_to_string(path)
+        .map_err(|e| format!("Failed reading audit log '{}': {e}", path.display()))?;
+    let mut prev_raw_line: Option<&str> = None;
+    let mut verified_count = 0usize;
+
+    for (idx, raw_line) in raw.lines().enumerate() {
+        let line = raw_line.trim_end_matches(&['\r', '\n'][..]);
+        if line.trim().is_empty() {
+            continue;
+        }
+        let line_no = idx + 1;
+        let obj: serde_json::Map<String, Value> = serde_json::from_str(line)
+            .map_err(|e| format!("Line {line_no}: invalid JSON object: {e}"))?;
+        if obj.len() != 11 {
+            return Err(format!(
+                "Line {line_no}: unexpected field count {} (expected 11)",
+                obj.len()
+            ));
+        }
+        let parsed: ChainedGuestFaceAuditRecord = serde_json::from_str(line)
+            .map_err(|e| format!("Line {line_no}: missing or invalid audit/hash fields: {e}"))?;
+
+        let expected_prev_hash = match prev_raw_line {
+            None => "GENESIS".to_string(),
+            Some(prev) => crate::forensics::sha256_bytes(prev.as_bytes()),
+        };
+        if parsed.prev_hash != expected_prev_hash {
+            return Err(format!(
+                "Line {line_no}: prev_hash mismatch (expected {expected_prev_hash}, found {})",
+                parsed.prev_hash
+            ));
+        }
+        let canonical_payload = serde_json::to_string(&parsed.record)
+            .map_err(|e| format!("Line {line_no}: canonical serialization failed: {e}"))?;
+        let expected_entry_hash = crate::forensics::sha256_bytes(
+            format!("{}{}", parsed.prev_hash, canonical_payload).as_bytes(),
+        );
+        if parsed.entry_hash != expected_entry_hash {
+            return Err(format!(
+                "Line {line_no}: entry_hash mismatch (expected {expected_entry_hash}, found {})",
+                parsed.entry_hash
+            ));
+        }
+        prev_raw_line = Some(line);
+        verified_count += 1;
+    }
+
+    Ok(verified_count)
 }
 
 /// Runs the governed Guest Mode face-check flow (consent gate -> quality gate -> calibrated status ->
@@ -4156,15 +4531,39 @@ pub async fn evaluate_guest_face_turn(
         return Some(format_guest_text_lookup_out_of_scope_card(&reference, is_en));
     }
 
-    // 1–2. Pre-inference Guest Mode policy & server-side consent gate (runs BEFORE YuNet,
-    // patch32_v1.onnx, or qwen3-vl:4b!). Natural EN/BM person-identification phrases paired
-    // with an attached image route into the consent -> public_archive face-match flow, while
-    // description prompts, no-image identity prompts, and sticky follow-ups remain fail-closed.
+    // 1–2. Pre-inference Guest Mode policy & server-side cryptographic consent gate (runs BEFORE YuNet,
+    // patch32_v1.onnx, or qwen3-vl:4b!). Never trusts bare `X-Arkib-Guest-Consent: true` alone:
+    // verifies the server-signed HMAC-SHA256 `X-Arkib-Consent-Token` against (image_sha256, consent_version, 5-min TTL).
+    let image_sha256 = if !img_p.is_empty() {
+        sha256_file_hex(Path::new(img_p))
+    } else {
+        None
+    };
+    let mut consent_token_reject_reason: Option<&'static str> = None;
+    let (verified_consent, verified_consent_version) = if !img_p.is_empty() {
+        if let (Some(tok), Some(img_sha)) = (ctx.consent_token.as_deref(), image_sha256.as_deref()) {
+            match verify_guest_consent_token(tok, img_sha) {
+                Ok(ver) => (true, ver),
+                Err(reason) => {
+                    consent_token_reject_reason = Some(reason);
+                    (false, "none".to_string())
+                }
+            }
+        } else {
+            if ctx.consent_granted || ctx.consent_token.is_some() {
+                consent_token_reject_reason = Some("missing_token_or_image_hash");
+            }
+            (false, "none".to_string())
+        }
+    } else {
+        (ctx.consent_granted, ctx.consent_version.clone())
+    };
+
     match evaluate_guest_face_pre_consent_status(
         prompt_only,
         !img_p.is_empty(),
         sticky,
-        ctx.consent_granted,
+        verified_consent,
         force_face_flow,
     ) {
         Some(GuestFaceStatus::NotPermitted) => {
@@ -4185,14 +4584,21 @@ pub async fn evaluate_guest_face_turn(
                     confidence_band: ConfidenceBand::None.as_str().to_string(),
                     timestamp: chrono::Utc::now().to_rfc3339(),
                     policy_decision: "denied_identity_query".to_string(),
-                    consent_granted: ctx.consent_granted,
-                    consent_version: ctx.consent_version.clone(),
+                    consent_granted: verified_consent,
+                    consent_version: verified_consent_version.clone(),
                 },
             );
             return Some(format_guest_face_card(GuestFaceStatus::NotPermitted, &reference, is_en));
         }
         Some(GuestFaceStatus::ConsentRequired) => {
             let reference = next_guest_face_reference();
+            let issued_token = image_sha256
+                .as_deref()
+                .map(|sha| issue_guest_consent_token(sha, "v1"));
+            let decision_lbl = match consent_token_reject_reason {
+                Some(reason) => format!("consent_token_rejected:{reason}"),
+                None => "consent_required".to_string(),
+            };
             trace_update_last(
                 if is_en { "Checking guest session policy" } else { "Menyemak dasar sesi tetamu" },
                 if is_en { "Guest consent required before face check" } else { "Persetujuan tetamu diperlukan sebelum semakan wajah" },
@@ -4207,12 +4613,12 @@ pub async fn evaluate_guest_face_turn(
                     status: GuestFaceStatus::ConsentRequired.as_en_label().to_string(),
                     confidence_band: ConfidenceBand::None.as_str().to_string(),
                     timestamp: chrono::Utc::now().to_rfc3339(),
-                    policy_decision: "consent_required".to_string(),
+                    policy_decision: decision_lbl,
                     consent_granted: false,
-                    consent_version: ctx.consent_version.clone(),
+                    consent_version: verified_consent_version.clone(),
                 },
             );
-            return Some(guest_consent_notice(is_en));
+            return Some(guest_consent_notice_with_token(is_en, issued_token.as_deref()));
         }
         _ => {}
     }
@@ -7618,6 +8024,7 @@ pub fn should_run_dual_track_scene_and_text(is_natural_scene: bool, text_ratio: 
 }
 
 pub async fn call_jawi_qwen_guarded(image_path: &str, expected_lines: usize) -> Option<String> {
+    let _inference_permit = acquire_inference_permit().await;
     let _guard = acquire_ollama_guard().await;
     let client = reqwest::Client::builder()
         .no_proxy()
@@ -8244,6 +8651,7 @@ async fn extract_printed_text_with_vlm_fallback(
     let bytes = std::fs::read(img_path).ok()?;
     let b64_img = crate::vision_ops::encode_image_bytes_b64(&bytes, 1024, 85)
         .unwrap_or_else(|_| base64::engine::general_purpose::STANDARD.encode(&bytes));
+    let _inference_permit = acquire_inference_permit().await;
     let _guard = acquire_ollama_guard().await;
     let body = json!({
         "model": service.cfg.vision_model,
@@ -8653,6 +9061,7 @@ async fn call_layer1_reasoning(base: &Path, user_text: &str) -> String {
         let r = crate::rag_router::retrieve_relevant_reflections(base, user_text, 2).await;
         (e, r)
     };
+    let _inference_permit = acquire_inference_permit().await;
     let _guard = acquire_ollama_guard().await;
     let mut mem_ctx = String::new();
     if !eps.is_empty() {
@@ -8853,12 +9262,15 @@ pub async fn execute_plan(
                         restoration_mode_trace_desc(mode, false, is_en, None),
                         "tool",
                     );
-                    let res = call_tool(
-                        service,
-                        "arkib_enhance_image",
-                        json!({ "image_path": current_image, "mode": mode }),
-                    )
-                    .await;
+                    let res = {
+                        let _inference_permit = acquire_inference_permit().await;
+                        call_tool(
+                            service,
+                            "arkib_enhance_image",
+                            json!({ "image_path": current_image, "mode": mode }),
+                        )
+                        .await
+                    };
                     let enh_elapsed = t_enh.elapsed();
                     let mode_applied = res
                         .get("mode_applied")
@@ -9932,6 +10344,7 @@ pub async fn execute_plan(
 
                     // Stage 2b (non-text photos): Fast local YuNet + registered face DB check (<1-2s)
                     let mut face_match_banner = String::new();
+                    let mut holistic_faces_detected: usize = 0;
                     if !has_text {
                         let t_face = Instant::now();
                         trace_push(
@@ -9951,6 +10364,7 @@ pub async fn execute_plan(
                         .await;
                         let face_dur = format_elapsed_secs(t_face.elapsed());
                         let face_cnt = face_res.get("faces_detected").and_then(Value::as_u64).unwrap_or(0);
+                        holistic_faces_detected = face_cnt as usize;
                         let matched: Vec<(String, f64)> = face_res
                             .get("matches")
                             .and_then(Value::as_array)
@@ -10036,6 +10450,7 @@ pub async fn execute_plan(
 
                     let vlm_result: Result<String, String> = match img_b64_res {
                         Ok(b64_img) => {
+                            let _inference_permit = acquire_inference_permit().await;
                             let _guard = acquire_ollama_guard().await;
                             let body = json!({
                                 "model": service.cfg.vision_model,
@@ -10113,10 +10528,16 @@ pub async fn execute_plan(
                             let polished = polish_holistic_vlm_reply_with_mode(&reply, is_en, has_text);
                             let pol_dur = format_elapsed_secs(t_pol.elapsed());
                             trace_update_last(pol_title, format!("{pol_desc} {pol_dur}"), "done");
-                            sections.push(format!("{face_match_banner}{polished}"));
+                            let combined = format!("{face_match_banner}{polished}");
+                            sections.push(append_arkib_ui_envelope(
+                                &combined,
+                                is_en,
+                                holistic_faces_detected,
+                            ));
                             bus_msg.payload = json!({
                                 "engine": service.cfg.vision_model,
                                 "language": if is_en { "en" } else { "ms-MY" },
+                                "faces_detected": holistic_faces_detected,
                                 "chars": polished.chars().count(),
                             });
                         }
@@ -10495,12 +10916,15 @@ pub async fn execute_plan(
                                 "Running adaptive archival sharpening & restoration",
                                 "tool",
                             );
-                            let res = call_tool(
-                                service,
-                                "arkib_enhance_image",
-                                json!({ "image_path": current_image, "mode": "general" }),
-                            )
-                            .await;
+                            let res = {
+                                let _inference_permit = acquire_inference_permit().await;
+                                call_tool(
+                                    service,
+                                    "arkib_enhance_image",
+                                    json!({ "image_path": current_image, "mode": "general" }),
+                                )
+                                .await
+                            };
                             trace_update_last("Enhancing & restoring blurry photo", "Photo restoration complete", "done");
                             let mut md = String::from("### Pemulihan Imej Kabur (Auto-Triage)\n\n");
                             if let Some(o) = res.get("original_image_url").and_then(Value::as_str) {
@@ -10539,7 +10963,7 @@ pub async fn execute_plan(
                                 } else {
                                     md.push_str(&serde_json::to_string_pretty(&face_res).unwrap_or_default());
                                 }
-                                sections.push(md);
+                                sections.push(append_arkib_ui_envelope(&md, false, face_cnt as usize));
                                 bus_msg.payload = face_res;
                             } else {
                                 // Stylized Jawi graphic / poster / pantun card fallback before Scene Description:
@@ -10728,7 +11152,7 @@ pub async fn execute_plan(
                                         "Scene description complete",
                                         "done",
                                     );
-                                    sections.push(scene_md);
+                                    sections.push(append_arkib_ui_envelope(&scene_md, false, 0));
                                     bus_msg.payload = sc;
                                 }
                             }
@@ -10973,12 +11397,15 @@ pub async fn execute_plan(
                     );
                     (sys_exec, usr_exec)
                 } else if pure_translation && malay_postprocess_target.is_some() {
-                    let sys_tr = "You are ArkibVision DBP Bahasa Melayu Malaysia (ms-MY) Document Translator.\n\
+                    let historical_glossary = crate::translate::dbp_historical_glossary_prompt_block();
+                    let sys_tr = format!(
+                        "You are ArkibVision DBP Bahasa Melayu Malaysia (ms-MY) Document Translator.\n\
                         STRICT RULES:\n\
                         1. Translate the full content inside <ATTACHED_DOCUMENT>...</ATTACHED_DOCUMENT> into Standard Bahasa Melayu Malaysia (DBP) ONLY (zero Indonesianisms).\n\
                         2. Preserve all names, numbers, dates, and document structure faithfully.\n\
                         3. Do NOT output unlocalized English headings like 'Translation of Document' and do NOT append date-detection notes or commentary.\n\
-                        4. Format cleanly in Markdown using Bahasa Melayu headings (e.g. '## Terjemahan Dokumen') only when appropriate.".to_string();
+                        4. Format cleanly in Markdown using Bahasa Melayu headings (e.g. '## Terjemahan Dokumen') only when appropriate.{historical_glossary}"
+                    );
                     let usr_tr = format!(
                         "User Request:\n{prompt_only}\n\n<ATTACHED_DOCUMENT>\n{llm_doc_context}\n</ATTACHED_DOCUMENT>"
                     );
@@ -11007,6 +11434,7 @@ pub async fn execute_plan(
                     "tool",
                 );
                 let llm_reply = {
+                    let _inference_permit = acquire_inference_permit().await;
                     let _guard = acquire_ollama_guard().await;
                     let body = json!({
                         "model": "qwen2.5:3b",
@@ -14537,6 +14965,7 @@ mod tests {
             role: AccessRole::Guest,
             consent_granted: false,
             consent_version: String::new(),
+            consent_token: None,
             session_id_hash: "test-session".to_string(),
             prior_guest_face_turn: false,
             disclosed_public_profile: None,
@@ -14719,5 +15148,203 @@ mod tests {
             caps,
             "KESATUAN SOVIET, AMERIKA SYARIKAT, STADIUM, MELANCARKAN, DILANCARKAN, HAIWAN, RASMI, MAC, PERJANJIAN ROM"
         );
+    }
+
+    #[test]
+    fn test_phase1_sdui_envelope_emission_faces_and_languages() {
+        // 1. faces_detected == 0 (EN) -> restore_photo, check_auth, assess_quality ONLY (no identify_face / restore_face)
+        let env_zero_en = format_arkib_ui_envelope(true, 0);
+        assert!(env_zero_en.starts_with("<!-- ARKIB_UI:") && env_zero_en.ends_with(" -->"));
+        let json_zero_en = env_zero_en
+            .trim_start_matches("<!-- ARKIB_UI:")
+            .trim_end_matches(" -->");
+        let parsed_zero_en: ArkibUiEnvelope = serde_json::from_str(json_zero_en).expect("valid SDUI JSON");
+        assert_eq!(parsed_zero_en.lang, "en");
+        assert_eq!(parsed_zero_en.faces_detected, 0);
+        assert_eq!(
+            parsed_zero_en.actions,
+            vec!["restore_photo", "check_auth", "assess_quality"]
+        );
+        assert!(!parsed_zero_en.actions.contains(&"identify_face".to_string()));
+        assert!(!parsed_zero_en.actions.contains(&"restore_face".to_string()));
+
+        // 2. faces_detected == 0 (BM) -> lang == "ms"
+        let env_zero_ms = format_arkib_ui_envelope(false, 0);
+        let parsed_zero_ms: ArkibUiEnvelope = serde_json::from_str(
+            env_zero_ms
+                .trim_start_matches("<!-- ARKIB_UI:")
+                .trim_end_matches(" -->"),
+        )
+        .expect("valid SDUI JSON");
+        assert_eq!(parsed_zero_ms.lang, "ms");
+        assert_eq!(parsed_zero_ms.faces_detected, 0);
+        assert_eq!(
+            parsed_zero_ms.actions,
+            vec!["restore_photo", "check_auth", "assess_quality"]
+        );
+
+        // 3. faces_detected > 0 (EN & BM) -> includes identify_face & restore_face, excludes restore_photo
+        for (is_en, expected_lang, cnt) in [(true, "en", 1usize), (false, "ms", 3usize)] {
+            let env = format_arkib_ui_envelope(is_en, cnt);
+            let parsed: ArkibUiEnvelope = serde_json::from_str(
+                env.trim_start_matches("<!-- ARKIB_UI:")
+                    .trim_end_matches(" -->"),
+            )
+            .expect("valid SDUI JSON");
+            assert_eq!(parsed.lang, expected_lang);
+            assert_eq!(parsed.faces_detected, cnt);
+            assert_eq!(
+                parsed.actions,
+                vec!["identify_face", "restore_face", "check_auth", "assess_quality"]
+            );
+        }
+
+        // 4. append_arkib_ui_envelope is idempotent
+        let once = append_arkib_ui_envelope("Historical building photo.", true, 0);
+        let twice = append_arkib_ui_envelope(&once, true, 0);
+        assert_eq!(once, twice);
+        assert_eq!(once.matches("<!-- ARKIB_UI:").count(), 1);
+    }
+
+    #[test]
+    fn test_phase1_hmac_guest_consent_token_verification_fail_closed() {
+        let secret = b"unit-test-arkib-consent-secret-32b";
+        let img_a_sha = crate::forensics::sha256_bytes(b"image-alpha-bytes");
+        let img_b_sha = crate::forensics::sha256_bytes(b"image-beta-bytes");
+        let issued_at = 1_750_000_000u64;
+
+        let valid_tok = issue_guest_consent_token_with_secret(&img_a_sha, "v1", issued_at, secret);
+        assert!(valid_tok.contains('.'));
+
+        // 1. Valid token within 5-minute TTL passes and returns consent version
+        assert_eq!(
+            verify_guest_consent_token_with_secret(&valid_tok, &img_a_sha, issued_at + 120, secret),
+            Ok("v1".to_string())
+        );
+        // Boundary: exact 300s TTL still passes
+        assert_eq!(
+            verify_guest_consent_token_with_secret(
+                &valid_tok,
+                &img_a_sha,
+                issued_at + GUEST_CONSENT_TOKEN_TTL_SECS,
+                secret
+            ),
+            Ok("v1".to_string())
+        );
+
+        // 2. Expired token (301s > 300s TTL) fails closed
+        assert_eq!(
+            verify_guest_consent_token_with_secret(
+                &valid_tok,
+                &img_a_sha,
+                issued_at + GUEST_CONSENT_TOKEN_TTL_SECS + 1,
+                secret
+            ),
+            Err("token_expired")
+        );
+
+        // 3. Wrong-image replay fails closed
+        assert_eq!(
+            verify_guest_consent_token_with_secret(&valid_tok, &img_b_sha, issued_at + 10, secret),
+            Err("image_hash_mismatch")
+        );
+
+        // 4. Tampered signature fails closed
+        let mut tampered_sig = valid_tok.clone();
+        let last = tampered_sig.pop().unwrap();
+        tampered_sig.push(if last == '0' { '1' } else { '0' });
+        assert_eq!(
+            verify_guest_consent_token_with_secret(&tampered_sig, &img_a_sha, issued_at + 10, secret),
+            Err("invalid_signature")
+        );
+
+        // 5. Wrong server secret fails closed
+        assert_eq!(
+            verify_guest_consent_token_with_secret(&valid_tok, &img_a_sha, issued_at + 10, b"wrong-secret"),
+            Err("invalid_signature")
+        );
+
+        // 6. Missing / malformed token fails closed
+        assert!(verify_guest_consent_token_with_secret("", &img_a_sha, issued_at + 10, secret).is_err());
+        assert!(verify_guest_consent_token_with_secret("not-a-valid-token", &img_a_sha, issued_at + 10, secret).is_err());
+
+        // 7. Embedded consent notice wraps token in hidden HTML comment
+        let notice = guest_consent_notice_with_token(true, Some(&valid_tok));
+        assert!(notice.contains(&format!("<!-- ARKIB_CONSENT:{valid_tok} -->")));
+    }
+
+    #[test]
+    fn test_phase1_tamper_evident_guest_audit_log_hash_chain() {
+        let tmp_dir = std::env::temp_dir().join(format!(
+            "arkib_audit_chain_test_{}_{}",
+            std::process::id(),
+            unix_now_ms()
+        ));
+        let audit_path = tmp_dir.join("guest_face_audit.jsonl");
+
+        let mk_rec = |n: u32, status: &str, decision: &str| GuestFaceAuditRecord {
+            reference: format!("AV-1228-{n:04}"),
+            guest_session_id: format!("gsess_chain_{n}"),
+            role: "guest".to_string(),
+            status: status.to_string(),
+            confidence_band: "none".to_string(),
+            timestamp: format!("2026-12-28T03:00:0{n}Z"),
+            policy_decision: decision.to_string(),
+            consent_granted: n > 1,
+            consent_version: if n > 1 { "v1".to_string() } else { "none".to_string() },
+        };
+
+        append_guest_face_audit(&tmp_dir, &mk_rec(1, "CONSENT REQUIRED", "consent_required"));
+        append_guest_face_audit(&tmp_dir, &mk_rec(2, "POSSIBLE MATCH", "suppressed_identity"));
+        append_guest_face_audit(&tmp_dir, &mk_rec(3, "NO MATCH", "no_match"));
+
+        // 1. Clean 3-entry chain passes verification and starts with GENESIS
+        assert_eq!(verify_audit_log_chain(&audit_path), Ok(3));
+        let original_raw = std::fs::read_to_string(&audit_path).unwrap();
+        let lines: Vec<&str> = original_raw.lines().collect();
+        assert_eq!(lines.len(), 3);
+        assert!(lines[0].contains("\"prev_hash\":\"GENESIS\""));
+        assert!(lines[1].contains("\"entry_hash\":\""));
+        assert!(lines[2].contains("\"prev_hash\":\""));
+
+        // 2. Tampering with a middle line's payload is immediately detected
+        let mut tampered_lines: Vec<String> = lines.iter().map(|s| s.to_string()).collect();
+        tampered_lines[1] = tampered_lines[1].replace("suppressed_identity", "public_archive_disclosed");
+        std::fs::write(&audit_path, tampered_lines.join("\n") + "\n").unwrap();
+        let err = verify_audit_log_chain(&audit_path).expect_err("Tampered middle line MUST fail verification");
+        assert!(err.contains("Line 2"), "Expected failure on Line 2, got: {err}");
+
+        // 3. Even if an attacker recomputes Line 2's entry_hash, Line 3's prev_hash still detects the tamper!
+        let mut parsed_mid: ChainedGuestFaceAuditRecord =
+            serde_json::from_str(&tampered_lines[1]).expect("parse tampered mid");
+        let mid_canon = serde_json::to_string(&parsed_mid.record).unwrap();
+        parsed_mid.entry_hash = crate::forensics::sha256_bytes(
+            format!("{}{}", parsed_mid.prev_hash, mid_canon).as_bytes(),
+        );
+        tampered_lines[1] = serde_json::to_string(&parsed_mid).unwrap();
+        std::fs::write(&audit_path, tampered_lines.join("\n") + "\n").unwrap();
+        let err_chain = verify_audit_log_chain(&audit_path)
+            .expect_err("Rehashed middle line MUST still break Line 3 prev_hash");
+        assert!(
+            err_chain.contains("Line 3") && err_chain.contains("prev_hash mismatch"),
+            "Expected Line 3 prev_hash mismatch, got: {err_chain}"
+        );
+
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[test]
+    fn test_phase1_strict_face_model_guard_and_inference_semaphore() {
+        // Strict face model guard: fails closed ONLY when strict_mode=true AND fallback_active=true
+        assert!(crate::service::check_strict_face_model_guard(false, true).is_ok());
+        assert!(crate::service::check_strict_face_model_guard(false, false).is_ok());
+        assert!(crate::service::check_strict_face_model_guard(true, false).is_ok());
+        let strict_err = crate::service::check_strict_face_model_guard(true, true)
+            .expect_err("Strict mode with CLIP fallback must fail closed");
+        assert!(strict_err.contains("w600k_mbf.onnx"));
+
+        // Global async inference semaphore initializes with >= 1 permit (default 2)
+        let sem = inference_concurrency_semaphore();
+        assert!(sem.available_permits() >= 1);
     }
 }

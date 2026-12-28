@@ -313,6 +313,12 @@ impl FaceEngine {
         }
     }
 
+    /// Returns `true` when `w600k_mbf.onnx` (MobileFaceNet 512-D) is absent and the
+    /// engine has fallen back to 768-D CLIP ViT-B/32 for face embeddings.
+    pub fn is_face_model_fallback_active(&self) -> bool {
+        self.mobilefacenet.is_none()
+    }
+
     pub fn face_embedding_dim(&self) -> usize {
         if self.mobilefacenet.is_some() {
             512

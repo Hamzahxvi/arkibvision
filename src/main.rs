@@ -105,6 +105,7 @@ async fn health_handler(State(service): State<Arc<ArkibService>>) -> Json<Value>
         "runtime": "rust",
         "face_embedding_model": service.engine.face_model_name(),
         "face_embedding_dim": service.engine.face_embedding_dim(),
+        "face_model_fallback_active": service.engine.is_face_model_fallback_active(),
         "default_face_threshold": service.engine.default_identify_threshold(),
         "identities": identities,
         "vectors": vectors,
