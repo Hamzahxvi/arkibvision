@@ -11780,6 +11780,80 @@ pub fn guest_turn_requires_face_gate(user_text: &str, has_img: bool, sticky: boo
     !(wants_doc_or_non_face_tool || is_guest_explicit_visual_description_prompt(&prompt_only))
 }
 
+/// Returns `true` when `prompt` is a follow-up referring to a previously uploaded image
+/// (e.g., `"Restore and enhance the last uploaded photograph..."`, `"Sharpen the last image..."`,
+/// `"Pulihkan dan tingkatkan kualiti foto yang dimuat naik..."`).
+pub fn is_last_uploaded_image_followup(prompt: &str) -> bool {
+    let low = prompt.trim().to_ascii_lowercase();
+    if low.is_empty() {
+        return false;
+    }
+    low.contains("last uploaded photograph")
+        || low.contains("last uploaded image")
+        || low.contains("last uploaded photo")
+        || low.contains("last uploaded")
+        || low.contains("last image")
+        || low.contains("imej terakhir")
+        || low.contains("gambar terakhir")
+        || low.contains("foto yang dimuat naik")
+        || low.contains("gambar yang dimuat naik")
+        || low.contains("imej yang dimuat naik")
+        || low.contains("this image")
+        || low.contains("this photo")
+        || low.contains("this picture")
+        || low.contains("gambar ini")
+        || low.contains("imej ini")
+        || low.contains("foto ini")
+}
+
+/// Walks backward through the conversation `messages` array (skipping the latest user turn)
+/// to recover the most recent user-uploaded `image_url` (`data:image/...` or non-empty image URL).
+pub fn recover_prior_user_image_url(messages: &[Value]) -> Option<String> {
+    let mut skipped_latest_user = false;
+    for msg in messages.iter().rev() {
+        if msg.get("role").and_then(Value::as_str) != Some("user") {
+            continue;
+        }
+        if !skipped_latest_user {
+            skipped_latest_user = true;
+            continue;
+        }
+        if let Some(Value::Array(parts)) = msg.get("content") {
+            for part in parts.iter().rev() {
+                if part.get("type").and_then(Value::as_str) == Some("image_url") {
+                    let url_opt = part
+                        .get("image_url")
+                        .and_then(|v| v.as_str().or_else(|| v.get("url").and_then(Value::as_str)));
+                    if let Some(url) = url_opt {
+                        let u_trim = url.trim();
+                        if u_trim.starts_with("data:image/")
+                            || u_trim.starts_with("http://")
+                            || u_trim.starts_with("https://")
+                            || u_trim.starts_with('/')
+                        {
+                            return Some(u_trim.to_string());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+/// When a follow-up request mentions `"last uploaded photograph"` / `"last uploaded image"`
+/// (or an equivalent EN/BM image follow-up phrase) and the current user message has no image,
+/// recovers the most recent user-uploaded `image_url` from prior `messages`.
+pub fn recover_followup_image_url_from_messages(
+    messages: &[Value],
+    current_user_text: &str,
+) -> Option<String> {
+    if !is_last_uploaded_image_followup(current_user_text) {
+        return None;
+    }
+    recover_prior_user_image_url(messages)
+}
+
 /// Layer 0 pre-flight validation guard that runs BEFORE both Guest privacy/refusal rules
 /// and any Ollama LLM/VLM fallback.
 /// - Catches incomplete onboarding templates / trailing prepositions (e.g. `"Public photos of"`,
@@ -15346,5 +15420,82 @@ mod tests {
         // Global async inference semaphore initializes with >= 1 permit (default 2)
         let sem = inference_concurrency_semaphore();
         assert!(sem.available_permits() >= 1);
+    }
+
+    #[test]
+    fn test_recover_last_uploaded_image_url_from_prior_messages() {
+        let img1 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB";
+        let img2 = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD";
+        let prompt_en = "Restore and enhance the last uploaded photograph, and show before & after comparison.";
+        let prompt_bm = "Pulihkan dan tingkatkan kualiti foto yang dimuat naik serta paparkan perbandingan sebelum dan selepas.";
+
+        // 1. Single prior user image + assistant reply + follow-up without image -> recovers img1
+        let msgs_single = vec![
+            json!({
+                "role": "user",
+                "content": [
+                    { "type": "text", "text": "Describe this photo" },
+                    { "type": "image_url", "image_url": { "url": img1 } }
+                ]
+            }),
+            json!({
+                "role": "assistant",
+                "content": "This photograph depicts a historic building."
+            }),
+            json!({
+                "role": "user",
+                "content": prompt_en
+            }),
+        ];
+        let recovered = recover_followup_image_url_from_messages(&msgs_single, prompt_en);
+        assert_eq!(recovered.as_deref(), Some(img1));
+        assert!(
+            preflight_validate_orchestrator_request(prompt_en, recovered.is_some(), true).is_none(),
+            "Preflight must allow follow-up once prior image is recovered"
+        );
+
+        // 2. Multiple prior user images -> recovers the MOST RECENT prior user image (img2)
+        let msgs_multi = vec![
+            json!({
+                "role": "user",
+                "content": [
+                    { "type": "image_url", "image_url": { "url": img1 } }
+                ]
+            }),
+            json!({ "role": "assistant", "content": "First image analyzed." }),
+            json!({
+                "role": "user",
+                "content": [
+                    { "type": "image_url", "image_url": { "url": img2 } }
+                ]
+            }),
+            json!({ "role": "assistant", "content": "Second image analyzed." }),
+            json!({ "role": "user", "content": prompt_bm }),
+        ];
+        assert_eq!(
+            recover_followup_image_url_from_messages(&msgs_multi, prompt_bm).as_deref(),
+            Some(img2)
+        );
+
+        // 3. Unrelated text-only question does NOT trigger follow-up image recovery
+        assert!(
+            recover_followup_image_url_from_messages(&msgs_single, "What is the capital of Malaysia?").is_none()
+        );
+
+        // 4. Conversation with no prior image returns None and preflight requests attachment
+        let msgs_no_img = vec![
+            json!({ "role": "user", "content": "Hello" }),
+            json!({ "role": "assistant", "content": "Hi!" }),
+            json!({ "role": "user", "content": prompt_en }),
+        ];
+        let none_rec = recover_followup_image_url_from_messages(&msgs_no_img, prompt_en);
+        assert!(none_rec.is_none());
+        let preflight = preflight_validate_orchestrator_request(prompt_en, false, true);
+        assert!(
+            preflight
+                .as_deref()
+                .is_some_and(|m| m.contains("Please attach an image or document first")),
+            "Expected missing-attachment prompt when no prior image exists, got: {preflight:?}"
+        );
     }
 }

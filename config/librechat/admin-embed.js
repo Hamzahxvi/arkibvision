@@ -12089,6 +12089,8 @@
       }
 
       var isGuestRestrictedCard = isGuestConsentNotice || /AV-\d{4}-\d{4}|GST-FR-[A-Z0-9]+|Identiti:\s*Terhad|Identity:\s*Restricted|Status:\s*(Tidak dibenarkan|Not permitted|Padanan mungkin|Possible match|Tiada padanan|No match|Kualiti rendah|Low quality|Tidak tersedia|Not available)/i.test(txt);
+      var isErrorOrMissingAttachmentReply = /Please attach an image or document first|Please attach an image first|Attach an image first|Attach a photo containing|Attach a document, then send|Sila lampirkan (?:imej|gambar)(?: atau dokumen)? terlebih dahulu|Lampirkan (?:imej|gambar|foto|dokumen) terlebih dahulu|No Human Face Detected|Tiada Wajah Manusia Dikesan|Please include a name, event, or place|Sila nyatakan nama, peristiwa, atau tempat|Something went wrong|Request timed out|Visual analysis failed|Analisis visual gagal|HTTP\s+[45]\d\d/i.test(txt);
+      if (isErrorOrMissingAttachmentReply && !sduiEnvelope) return;
       var isProfileDisambig = !isGuestRestrictedCard && /Multiple (?:public archive|enrolled) profiles matched|Beberapa profil (?:arkib awam|berdaftar) sepadan/i.test(txt);
       var isWelcomeCard = !isGuestRestrictedCard && !isProfileDisambig && /\bArkibVision\b/i.test(txt) && /(?:What would you like help with today\?|Apakah yang boleh saya bantu hari ini\?)/i.test(txt);
       var isDisclosedPublicArchiveCard = !isGuestRestrictedCard && !isProfileDisambig && !isWelcomeCard && /Public Archive Profile|Profil Arkib Awam|Public Archive Match|Padanan Arkib Awam/i.test(txt);
@@ -12438,16 +12440,175 @@
             }
           }, true);
         }
-        function runQChoice(choice) {
-          if (!choice || qBox.dataset.arkibClosing === '1') return;
+        var isImageFollowupCard = !isWelcomeCard && !isProfileDisambig && !isDisclosedPublicArchiveCard && !isStaffProfileCard;
+        async function runImageFollowupInline(choice) {
+          if (qBox.getAttribute('data-arkib-q-busy') === '1') return;
+          qBox.setAttribute('data-arkib-q-busy', '1');
           var submitBtn = qBox.querySelector('[data-iq-submit]');
-          if (submitBtn) submitBtn.disabled = true;
-          closeQBoxSmoothly(qBox, msgWrap, msgDismissKey);
+          var choiceBtns = Array.prototype.slice.call(qBox.querySelectorAll('[data-iq-idx]'));
+          if (submitBtn) {
+            submitBtn.disabled = true;
+            submitBtn.textContent = qIsEn ? 'Running…' : 'Menjalankan…';
+          }
+          choiceBtns.forEach(function (b) {
+            b.disabled = true;
+            b.style.opacity = '0.55';
+            b.style.cursor = 'not-allowed';
+          });
+          ensureArkibConsentPulseStyle();
+          var resBox = qBox.querySelector('.arkib-q-action-result');
+          if (!resBox) {
+            resBox = document.createElement('div');
+            resBox.className = 'arkib-q-action-result';
+            resBox.style.cssText = 'margin-top:10px;padding:10px 12px;border-radius:8px;border:1px solid rgba(148,163,184,0.35);font-size:13px;line-height:1.55;white-space:normal;';
+            qBox.appendChild(resBox);
+          }
+          var escHtml = function (s) {
+            return String(s || '')
+              .replace(/&/g, '&amp;')
+              .replace(/</g, '&lt;')
+              .replace(/>/g, '&gt;')
+              .replace(/"/g, '&quot;')
+              .replace(/'/g, '&#39;');
+          };
+          var lbl = choice.label || (qIsEn ? 'Action' : 'Tindakan');
+          function showInlineErr(msg) {
+            resBox.style.display = 'block';
+            resBox.style.borderColor = 'rgba(239, 68, 68, 0.5)';
+            resBox.style.background = 'rgba(239, 68, 68, 0.08)';
+            resBox.style.color = '#fca5a5';
+            resBox.innerHTML =
+              '<div style="font-weight:600;font-size:13px;margin-bottom:4px;">' +
+                escHtml(qIsEn ? 'Action failed' : 'Tindakan gagal') +
+              '</div>' +
+              '<div style="font-size:12px;line-height:1.45;">' + escHtml(msg) + '</div>';
+          }
+          var startedAt = Date.now();
+          function renderInlineLoading(elapsedSec) {
+            resBox.style.display = 'block';
+            resBox.style.borderColor = 'rgba(148, 163, 184, 0.35)';
+            resBox.style.background = 'rgba(148, 163, 184, 0.06)';
+            resBox.style.color = '';
+            var titleTxt = qIsEn
+              ? ('Running "' + lbl + '"… (' + elapsedSec + 's)')
+              : ('Menjalankan "' + lbl + '"… (' + elapsedSec + 's)');
+            var subTxt = qIsEn
+              ? 'Processing the last uploaded photograph on ArkibVision server. Please wait…'
+              : 'Memproses foto terakhir yang dimuat naik di pelayan ArkibVision. Sila tunggu…';
+            resBox.innerHTML =
+              '<div style="display:flex;align-items:center;gap:8px;font-weight:600;font-size:13px;margin-bottom:4px;">' +
+                '<span style="width:8px;height:8px;border-radius:999px;background:#38bdf8;display:inline-block;flex-shrink:0;animation:arkibConsentPulse 1.2s ease-in-out infinite;"></span>' +
+                '<span>' + escHtml(titleTxt) + '</span>' +
+              '</div>' +
+              '<div style="font-size:12px;opacity:0.8;line-height:1.45;">' + escHtml(subTxt) + '</div>';
+          }
+          renderInlineLoading(0);
+          var progressTimer = setInterval(function () {
+            var sec = Math.max(1, Math.floor((Date.now() - startedAt) / 1000));
+            renderInlineLoading(sec);
+          }, 1000);
+          var abortCtrl = (typeof AbortController === 'function') ? new AbortController() : null;
+          var timeoutId = setTimeout(function () {
+            if (abortCtrl) abortCtrl.abort();
+          }, 120000);
+          try {
+            var dataUri = await extractLastUploadedImageDataUri(abortCtrl ? abortCtrl.signal : undefined);
+            if (!dataUri) {
+              showInlineErr(qIsEn
+                ? 'No uploaded image was found in this conversation. Please re-attach the photo and try again.'
+                : 'Tiada imej muat naik ditemui dalam perbualan ini. Sila lampirkan semula foto dan cuba lagi.');
+              return;
+            }
+            var parts = [
+              { type: 'text', text: choice.prompt },
+              { type: 'image_url', image_url: { url: dataUri } }
+            ];
+            var apiOrigin = (window.__arkibShared && window.__arkibShared.API_ORIGIN) ||
+              (window.location.protocol + '//' + window.location.hostname + ':8005');
+            var reqHeaders = {
+              'Content-Type': 'application/json',
+              'X-Arkib-Guest-Consent': 'true',
+              'X-Arkib-Consent-Version': 'v1'
+            };
+            if (embeddedConsentToken) {
+              reqHeaders['X-Arkib-Consent-Token'] = embeddedConsentToken;
+            }
+            var r = await fetch(apiOrigin + '/v1/chat/completions', {
+              method: 'POST',
+              credentials: 'include',
+              signal: abortCtrl ? abortCtrl.signal : undefined,
+              headers: reqHeaders,
+              body: JSON.stringify({
+                model: 'arkib-orchestrator',
+                stream: false,
+                messages: [{ role: 'user', content: parts }]
+              })
+            });
+            if (!r.ok) {
+              throw new Error('ArkibVision server returned HTTP ' + r.status);
+            }
+            var rawBody = await r.text();
+            var j = null;
+            try {
+              j = rawBody ? JSON.parse(rawBody) : null;
+            } catch (_parseErr) {
+              throw new Error(qIsEn ? 'Unexpected non-JSON response from server.' : 'Respons tidak sah daripada pelayan.');
+            }
+            var replyTxt = (j && j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content) || '';
+            if (!replyTxt.trim()) {
+              throw new Error(qIsEn ? 'Empty response from server.' : 'Jawapan kosong daripada pelayan.');
+            }
+            var elapsedTotal = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
+            resBox.style.display = 'block';
+            resBox.style.borderColor = 'rgba(16, 163, 127, 0.4)';
+            resBox.style.background = 'rgba(16, 163, 127, 0.05)';
+            resBox.style.color = '';
+            resBox.innerHTML =
+              '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;padding-bottom:6px;border-bottom:1px solid rgba(128,128,128,0.2);">' +
+                '<span style="font-weight:600;font-size:13px;">' + escHtml(lbl) + '</span>' +
+                '<span style="font-size:11px;opacity:0.7;">' + escHtml(elapsedTotal + 's') + '</span>' +
+              '</div>' +
+              '<div>' + renderArkibInlineMarkdown(replyTxt) + '</div>';
+          } catch (err) {
+            var isTimeout = !!(err && err.name === 'AbortError');
+            var errMsg = isTimeout
+              ? (qIsEn
+                  ? 'Request timed out while processing the photograph. Please try again.'
+                  : 'Permintaan melebihi had masa semasa memproses foto. Sila cuba lagi.')
+              : ((err && err.message) ? err.message : String(err || 'Unknown error'));
+            showInlineErr(errMsg);
+          } finally {
+            clearInterval(progressTimer);
+            clearTimeout(timeoutId);
+            qBox.removeAttribute('data-arkib-q-busy');
+            if (submitBtn) {
+              submitBtn.disabled = false;
+              submitBtn.textContent = qSubmitTxt;
+            }
+            choiceBtns.forEach(function (b) {
+              b.disabled = false;
+              b.style.opacity = '';
+              b.style.cursor = 'pointer';
+            });
+          }
+        }
+        function runQChoice(choice) {
+          if (!choice || qBox.dataset.arkibClosing === '1' || qBox.getAttribute('data-arkib-q-busy') === '1') return;
           if (choice.action === 'open_admin_people') {
+            var sBtn = qBox.querySelector('[data-iq-submit]');
+            if (sBtn) sBtn.disabled = true;
+            closeQBoxSmoothly(qBox, msgWrap, msgDismissKey);
             state.tab = 'people';
             openAdmin();
             return;
           }
+          if (isImageFollowupCard && choice.prompt) {
+            runImageFollowupInline(choice);
+            return;
+          }
+          var submitBtn = qBox.querySelector('[data-iq-submit]');
+          if (submitBtn) submitBtn.disabled = true;
+          closeQBoxSmoothly(qBox, msgWrap, msgDismissKey);
           if (choice.prompt) shDispatchPrompt(choice.prompt, false);
         }
         qBox.querySelectorAll('[data-iq-idx]').forEach(function (b) {
@@ -13396,10 +13557,17 @@
   }
 
   async function extractLastUploadedImageDataUri(signal) {
-    var imgs = Array.prototype.slice.call(document.querySelectorAll('main img[src]')).filter(function (im) {
+    var allImgs = Array.prototype.slice.call(document.querySelectorAll('main img[src]')).filter(function (im) {
       var s = im.getAttribute('src') || '';
-      return s && !/favicon|avatar|icon|logo|\/public\/profile-photo\/|\/staff\/profile-photo\//i.test(s);
+      if (!s || /favicon|avatar|icon|logo|\/public\/profile-photo\/|\/staff\/profile-photo\//i.test(s)) return false;
+      if (im.closest && im.closest('.arkib-q-action-result, .arkib-zerof-action-result, .arkib-guest-consent-result, [data-a2ui-ba-grid="1"], [data-a2ui-signboard-card="1"]')) return false;
+      return true;
     });
+    var uploadedImgs = allImgs.filter(function (im) {
+      var s = im.getAttribute('src') || '';
+      return !/\/(?:enhanced|restored|media\/enhanced|media\/restored)\//i.test(s);
+    });
+    var imgs = uploadedImgs.length ? uploadedImgs : allImgs;
     var lastImg = imgs.length ? imgs[imgs.length - 1] : null;
     if (!lastImg) return null;
     var src = lastImg.getAttribute('src') || '';
@@ -13433,26 +13601,60 @@
       .replace(/\n+(?:###\s*)?(?:Next Steps|Langkah Seterusnya)[\s\S]*$/i, '')
       .replace(/\n+(?:###\s*)?(?:What would you like to do with this image\?|Apa yang anda ingin lakukan dengan gambar ini\?)[\s\S]*$/i, '')
       .trim();
-    var htmlLines = trimmedReply.split(/\r?\n/).map(function (rawLine) {
-      var line = rawLine.trim();
-      if (!line) return '<div style="height:6px"></div>';
-      var imgMatch = line.match(/^!\[([^\]]*)\]\((https?:\/\/[^\s)]+\/(?:public|staff)\/profile-photo\/[^\s)]+)\)$/);
-      if (imgMatch) {
-        return '<img src="' + escMd(imgMatch[2]) + '" alt="' + escMd(imgMatch[1]) + '" style="width:120px;max-width:120px;max-height:150px;object-fit:cover;object-position:top center;border-radius:10px;display:block;margin:6px 0 8px;border:1px solid rgba(255,255,255,0.12);" />';
+    var lines = trimmedReply.split(/\r?\n/);
+    var htmlBlocks = [];
+    var pendingGallery = [];
+    function flushGallery() {
+      if (!pendingGallery.length) return;
+      var cols = pendingGallery.length >= 2 ? 'repeat(auto-fit,minmax(220px,1fr))' : '1fr';
+      var cards = pendingGallery.map(function (item) {
+        var cap = item.alt
+          ? '<div style="font-size:11.5px;font-weight:600;opacity:0.85;margin-bottom:5px;">' + escMd(item.alt) + '</div>'
+          : '';
+        return '<div style="padding:8px;border-radius:8px;border:1px solid rgba(148,163,184,0.28);background:rgba(15,23,42,0.22);">' +
+          cap +
+          '<a href="' + escMd(item.url) + '" target="_blank" rel="noopener noreferrer" style="display:block;">' +
+            '<img src="' + escMd(item.url) + '" alt="' + escMd(item.alt) + '" style="width:100%;height:auto;max-height:340px;object-fit:contain;border-radius:6px;display:block;" />' +
+          '</a>' +
+        '</div>';
+      }).join('');
+      htmlBlocks.push('<div style="display:grid;grid-template-columns:' + cols + ';gap:10px;margin:8px 0;">' + cards + '</div>');
+      pendingGallery = [];
+    }
+    for (var li = 0; li < lines.length; li++) {
+      var line = lines[li].trim();
+      if (!line) {
+        flushGallery();
+        htmlBlocks.push('<div style="height:6px"></div>');
+        continue;
       }
+      var profileImgMatch = line.match(/^!\[([^\]]*)\]\((https?:\/\/[^\s)]+\/(?:public|staff)\/profile-photo\/[^\s)]+)\)$/);
+      if (profileImgMatch) {
+        flushGallery();
+        htmlBlocks.push('<img src="' + escMd(profileImgMatch[2]) + '" alt="' + escMd(profileImgMatch[1]) + '" style="width:120px;max-width:120px;max-height:150px;object-fit:cover;object-position:top center;border-radius:10px;display:block;margin:6px 0 8px;border:1px solid rgba(255,255,255,0.12);" />');
+        continue;
+      }
+      var genImgMatch = line.match(/^!\[([^\]]*)\]\(((?:https?:\/\/|\/|data:image\/)[^\s)]+)\)$/);
+      if (genImgMatch) {
+        pendingGallery.push({ alt: genImgMatch[1], url: genImgMatch[2] });
+        continue;
+      }
+      flushGallery();
       var isHeading = /^#{1,4}\s+/.test(line);
       if (isHeading) line = line.replace(/^#{1,4}\s+/, '');
       var isBullet = /^[-*•]\s+/.test(line);
       if (isBullet) line = line.replace(/^[-*•]\s+/, '');
       var safe = escMd(line)
+        .replace(/\[([^\]]+)\]\(((?:https?:\/\/|\/)[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer" style="color:#38bdf8;text-decoration:underline;">$1</a>')
         .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
         .replace(/`([^`]+)`/g, '<code style="font-size:0.85em;padding:1px 5px;border-radius:4px;background:rgba(255,255,255,0.08);">$1</code>')
         .replace(/\*([^*]+)\*/g, '<em style="opacity:0.78;">$1</em>');
-      if (isHeading) return '<div style="font-weight:600;font-size:14px;margin:2px 0 6px;">' + safe + '</div>';
-      if (isBullet) return '<div style="padding-left:12px;">• ' + safe + '</div>';
-      return '<div>' + safe + '</div>';
-    });
-    return htmlLines.join('');
+      if (isHeading) htmlBlocks.push('<div style="font-weight:600;font-size:14px;margin:2px 0 6px;">' + safe + '</div>');
+      else if (isBullet) htmlBlocks.push('<div style="padding-left:12px;">• ' + safe + '</div>');
+      else htmlBlocks.push('<div>' + safe + '</div>');
+    }
+    flushGallery();
+    return htmlBlocks.join('');
   }
 
   function parseZeroFaceActionLabelsFromMarkdown(replyTxt) {

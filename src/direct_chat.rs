@@ -1302,39 +1302,14 @@ pub fn extract_latest_user_input(messages: &[Value]) -> (String, Option<String>)
         break;
     }
 
-    // If the latest user turn had no image attached (e.g., a follow-up action like 4x SR or authenticity check),
-    // resolve the most recent uploaded image from earlier user turns in the conversation history.
-    if image_path.is_none() {
-        let mut skipped_latest_user = false;
-        for msg in messages.iter().rev() {
-            if msg.get("role").and_then(Value::as_str) != Some("user") {
-                continue;
-            }
-            if !skipped_latest_user {
-                skipped_latest_user = true;
-                continue;
-            }
-            if let Some(Value::Array(parts)) = msg.get("content") {
-                for part in parts {
-                    if part.get("type").and_then(Value::as_str) == Some("image_url") {
-                        let url_opt = part
-                            .get("image_url")
-                            .and_then(|v| v.as_str().or_else(|| v.get("url").and_then(Value::as_str)));
-                        if let Some(url) = url_opt
-                            && url.trim().starts_with("data:image/")
-                        {
-                            image_path = decode_data_uri_to_temp_file(url);
-                            if image_path.is_some() {
-                                break;
-                            }
-                        }
-                    }
-                }
-            }
-            if image_path.is_some() {
-                break;
-            }
-        }
+    // If the latest user turn had no image attached (e.g., a follow-up action like Restore & Enhance,
+    // 4x SR, or authenticity check), recover the most recent user-uploaded image from prior turns.
+    if image_path.is_none()
+        && let Some(url) =
+            crate::orchestrator::recover_followup_image_url_from_messages(messages, &user_text)
+                .or_else(|| crate::orchestrator::recover_prior_user_image_url(messages))
+    {
+        image_path = decode_data_uri_to_temp_file(&url);
     }
 
     // If user_text itself already embeds an attached document block, split & sanitize it cleanly
