@@ -852,6 +852,13 @@ impl ArkibService {
             if let Some(hit) = hits.first()
                 && hit.score >= threshold
             {
+                eprintln!(
+                    "[ArkibVision][face_id] Matched face (model={}, candidate='{}' score={:.4} >= threshold={:.2})",
+                    self.engine.face_model_name(),
+                    hit.point.identity,
+                    hit.score,
+                    threshold
+                );
                 out.push(json!({
                     "box": face.box_xywh,
                     "identity": hit.point.identity,
@@ -861,8 +868,11 @@ impl ArkibService {
             } else {
                 if let Some(best) = hits.first() {
                     eprintln!(
-                        "[ArkibVision][face_id] Unmatched face (closest candidate: '{}' score={:.4} < threshold={:.2})",
-                        best.point.identity, best.score, threshold
+                        "[ArkibVision][face_id] Unmatched face (model={}, closest candidate: '{}' score={:.4} < threshold={:.2})",
+                        self.engine.face_model_name(),
+                        best.point.identity,
+                        best.score,
+                        threshold
                     );
                 }
                 out.push(json!({

@@ -206,13 +206,28 @@ pub fn next_guest_face_reference() -> String {
 }
 
 /// Threshold required before disclosing a `public_archive` profile to a consented Guest
-/// (`ARKIB_FACE_PUBLIC_GUEST_THRESHOLD`, default `0.88` matching `default_identify_threshold()`).
-pub fn guest_public_archive_threshold() -> f64 {
+/// (`ARKIB_FACE_PUBLIC_GUEST_THRESHOLD`).
+/// When unset, adapts to the active face model's `base_threshold`:
+/// - MobileFaceNet (`w600k_mbf.onnx`, base `0.45`): `0.48` (tuned for historical/cross-age archival photos while rejecting unrelated faces)
+/// - CLIP ViT-B/32 (`patch32_v1.onnx`, base `0.88`): `0.88`
+pub fn guest_public_archive_threshold_for_base(base_threshold: f64) -> f64 {
     std::env::var("ARKIB_FACE_PUBLIC_GUEST_THRESHOLD")
         .ok()
         .and_then(|s| s.trim().parse::<f64>().ok())
-        .filter(|v| v.is_finite() && *v >= 0.50 && *v <= 1.0)
-        .unwrap_or(0.88)
+        .filter(|v| v.is_finite() && *v >= 0.35 && *v <= 1.0)
+        .unwrap_or_else(|| {
+            if base_threshold <= 0.60 {
+                base_threshold.max(0.48)
+            } else {
+                base_threshold.max(0.88)
+            }
+        })
+}
+
+/// Threshold required before disclosing a `public_archive` profile to a consented Guest
+/// using the CLIP baseline (`0.88`).
+pub fn guest_public_archive_threshold() -> f64 {
+    guest_public_archive_threshold_for_base(f64::from(crate::config::MIN_CLIP_IDENTIFY_THRESHOLD))
 }
 
 fn clean_profile_val(raw: Option<&str>) -> Option<&str> {
@@ -4380,8 +4395,19 @@ pub async fn evaluate_guest_face_turn(
         return Some(format_guest_face_card(GuestFaceStatus::LowQuality, &reference, is_en));
     }
 
-    // Check if matched profile is explicitly opted in to `public_archive` AND clears stricter 0.92 threshold
-    let pub_thresh = guest_public_archive_threshold();
+    // Check if matched profile is explicitly opted in to `public_archive` AND clears the active model's public-archive threshold
+    let base_thresh = f64::from(service.engine.default_identify_threshold());
+    let pub_thresh = guest_public_archive_threshold_for_base(base_thresh);
+    if let Some(ref matched_name) = best_identity {
+        eprintln!(
+            "[ArkibVision][guest_face] model={} top_candidate='{}' score={:.4} base_thresh={:.2} pub_thresh={:.2}",
+            service.engine.face_model_name(),
+            matched_name,
+            best_score,
+            base_thresh,
+            pub_thresh,
+        );
+    }
     if let Some(ref matched_name) = best_identity
         && best_score >= pub_thresh
     {
@@ -4422,7 +4448,6 @@ pub async fn evaluate_guest_face_turn(
         }
     }
 
-    let base_thresh = f64::from(service.engine.default_identify_threshold());
     let (status, band) = classify_guest_match_status(
         best_score,
         base_thresh,
@@ -13135,9 +13160,23 @@ mod tests {
 
     #[test]
     fn test_guest_consent_public_archive_match_vs_restricted_and_staff_bypass() {
-        // 1. Default public-archive Guest threshold aligns with 0.88 so an 89.9% public_archive match discloses safely
+        // 1. Default public-archive Guest threshold aligns with active model (CLIP: 0.88, MobileFaceNet: 0.48)
         let pub_thresh = guest_public_archive_threshold();
         assert!(0.899 >= pub_thresh, "89.9% match must clear default public_archive threshold ({pub_thresh})");
+        let mbf_pub_thresh = guest_public_archive_threshold_for_base(f64::from(
+            crate::config::MIN_MOBILEFACENET_IDENTIFY_THRESHOLD,
+        ));
+        assert!(
+            (mbf_pub_thresh - 0.48).abs() < 1e-6,
+            "MobileFaceNet public_archive threshold must adapt to 0.48 for historical/cross-age portraits (got {mbf_pub_thresh})"
+        );
+        // Unrelated face under MobileFaceNet (e.g. 0.28) must still return NoMatch
+        let (st_mbf_nomatch, _) = classify_guest_match_status(
+            0.28,
+            f64::from(crate::config::MIN_MOBILEFACENET_IDENTIFY_THRESHOLD),
+            None,
+        );
+        assert_eq!(st_mbf_nomatch, GuestFaceStatus::NoMatch);
 
         let lando_pub = json!({
             "identity": "Lando Zawawi",
