@@ -4879,31 +4879,139 @@ fn is_sheet_or_meta_header(line: &str) -> bool {
 }
 
 /// Heuristic detector for spreadsheet / CSV / TSV extracted document text.
+///
+/// Rules:
+/// 1. Explicit prose document extensions (`.docx`, `.doc`, `.pdf`, `.txt`, `.md`, `.rtf`, `.html`, `.htm`)
+///    are NEVER classified as spreadsheets/CSV, regardless of how many commas appear in the text.
+/// 2. Explicit spreadsheet/tabular extensions (`.xlsx`, `.xls`, `.ods`, `.csv`, `.tsv`)
+///    ALWAYS classify as spreadsheets.
+/// 3. For untyped text (no recognized filename extension), require either explicit workbook
+///    sheet markers (`Sheet: ...` / `,,,` empty CSV columns) OR pass a strict tabular check:
+///    consistent delimiter count across >= 3 lines, short cell lengths (not multi-sentence prose),
+///    and no long narrative sentences.
 pub fn looks_like_spreadsheet_text(text: &str) -> bool {
-    let mut csv_like_lines = 0usize;
-    let mut has_sheet_or_ext_cue = false;
-    for line in text.lines().take(120) {
+    let mut has_sheet_cue = false;
+    let mut has_empty_csv_cols = false;
+
+    for line in text.lines().take(25) {
         let t = line.trim();
         let low = t.to_ascii_lowercase();
-        if low.starts_with("filename:")
-            && (low.contains(".xlsx")
-                || low.contains(".xls")
-                || low.contains(".csv")
-                || low.contains(".tsv"))
+        if let Some(rest) = low
+            .strip_prefix("filename:")
+            .or_else(|| low.strip_prefix("file:"))
         {
-            return true;
+            let fname = rest
+                .trim()
+                .trim_matches(|c: char| matches!(c, '*' | '`' | '"' | '\'' | ' '));
+            if fname.ends_with(".docx")
+                || fname.ends_with(".doc")
+                || fname.ends_with(".pdf")
+                || fname.ends_with(".txt")
+                || fname.ends_with(".md")
+                || fname.ends_with(".rtf")
+                || fname.ends_with(".html")
+                || fname.ends_with(".htm")
+            {
+                return false;
+            }
+            if fname.ends_with(".xlsx")
+                || fname.ends_with(".xls")
+                || fname.ends_with(".ods")
+                || fname.ends_with(".csv")
+                || fname.ends_with(".tsv")
+            {
+                return true;
+            }
         }
-        if low.starts_with("sheet:") || low.starts_with("--- sheet") || low.starts_with("### sheet") {
-            has_sheet_or_ext_cue = true;
+        if low.starts_with("sheet:")
+            || low.starts_with("--- sheet")
+            || low.starts_with("=== sheet")
+            || low.starts_with("### sheet")
+        {
+            has_sheet_cue = true;
         }
         if t.contains(",,,") {
-            return true;
-        }
-        if t.matches(',').count() >= 2 {
-            csv_like_lines += 1;
+            has_empty_csv_cols = true;
         }
     }
-    has_sheet_or_ext_cue || csv_like_lines >= 2
+
+    if has_sheet_cue || has_empty_csv_cols {
+        return true;
+    }
+
+    // Strict tabular check for untyped text (no recognized filename extension):
+    // Reject immediately if any line looks like a multi-sentence prose paragraph or long narrative sentence.
+    let mut non_empty_lines: Vec<&str> = Vec::new();
+    for line in text.lines().take(120) {
+        let t = line.trim();
+        if t.is_empty() || is_sheet_or_meta_header(t) {
+            continue;
+        }
+        non_empty_lines.push(t);
+    }
+    if non_empty_lines.len() < 3 {
+        return false;
+    }
+
+    let has_prose_sentence = |s: &str| -> bool {
+        let bytes = s.as_bytes();
+        for i in 0..bytes.len().saturating_sub(2) {
+            if matches!(bytes[i], b'.' | b'!' | b'?')
+                && bytes[i + 1] == b' '
+                && bytes[i + 2].is_ascii_alphabetic()
+            {
+                return true;
+            }
+        }
+        false
+    };
+
+    for line in &non_empty_lines {
+        if has_prose_sentence(line) {
+            return false;
+        }
+        if line.chars().count() > 180
+            && (line.ends_with('.') || line.ends_with('!') || line.ends_with('?'))
+        {
+            return false;
+        }
+    }
+
+    let check_delimiter = |delim: char, min_cols: usize| -> bool {
+        let mut col_counts: std::collections::HashMap<usize, usize> =
+            std::collections::HashMap::new();
+        for line in &non_empty_lines {
+            if !line.contains(delim) {
+                continue;
+            }
+            let cells: Vec<String> = if delim == ',' {
+                parse_csv_line(line)
+            } else {
+                let mut c: Vec<String> = line.split('\t').map(|s| s.trim().to_string()).collect();
+                while c.last().is_some_and(|x| x.is_empty()) {
+                    c.pop();
+                }
+                c
+            };
+            if cells.len() < min_cols {
+                continue;
+            }
+            let max_cell_len = cells.iter().map(|c| c.chars().count()).max().unwrap_or(0);
+            let total_words: usize = cells.iter().map(|c| c.split_whitespace().count()).sum();
+            let avg_words = total_words as f64 / cells.len() as f64;
+            if max_cell_len > 80 || avg_words > 6.0 {
+                continue;
+            }
+            if line.ends_with('.') && avg_words > 3.5 {
+                continue;
+            }
+            *col_counts.entry(cells.len()).or_insert(0) += 1;
+        }
+        let best_consistent = col_counts.values().copied().max().unwrap_or(0);
+        best_consistent >= 3 && (best_consistent * 5 >= non_empty_lines.len() * 3)
+    };
+
+    check_delimiter(',', 3) || check_delimiter('\t', 2)
 }
 
 /// Sanitizes extracted document / spreadsheet text:
@@ -7889,9 +7997,147 @@ pub fn infer_dbp_postprocess_target_language(
     None
 }
 
+/// Returns `true` if `c` is a CJK (Chinese / Japanese / Korean) character or CJK punctuation.
+/// Strictly excludes Arabic/Jawi (`\u{0600}..=\u{06FF}`) so Jawi script is never affected.
+fn is_cjk_char(c: char) -> bool {
+    matches!(
+        c as u32,
+        0x1100..=0x11FF   // Hangul Jamo
+        | 0x3000..=0x303F // CJK Symbols and Punctuation
+        | 0x3040..=0x309F // Hiragana
+        | 0x30A0..=0x30FF // Katakana
+        | 0x3130..=0x318F // Hangul Compatibility Jamo
+        | 0x3400..=0x4DBF // CJK Unified Ideographs Extension A
+        | 0x4E00..=0x9FFF // CJK Unified Ideographs
+        | 0xAC00..=0xD7AF // Hangul Syllables
+        | 0xF900..=0xFAFF // CJK Compatibility Ideographs
+        | 0xFF01..=0xFF60 // Fullwidth ASCII / CJK forms
+        | 0xFFE0..=0xFFE6
+    )
+}
+
+/// Returns `true` if `text` contains any stray CJK (Chinese/Japanese/Korean) characters.
+pub fn contains_cjk_chars(text: &str) -> bool {
+    text.chars().any(is_cjk_char)
+}
+
+/// Strips stray CJK (Chinese/Japanese/Korean) characters from Bahasa Malaysia translation outputs
+/// while preserving line structure, Markdown formatting, and Jawi/Latin characters.
+pub fn strip_cjk_artifacts(text: &str) -> String {
+    if !contains_cjk_chars(text) {
+        return text.to_string();
+    }
+    text.lines()
+        .map(|line| {
+            if !contains_cjk_chars(line) {
+                return line.to_string();
+            }
+            let filtered: String = line.chars().filter(|&c| !is_cjk_char(c)).collect();
+            // Collapse runs of multiple spaces left behind by removed CJK spans while preserving indentation
+            let leading_ws: String = filtered.chars().take_while(|c| *c == ' ').collect();
+            let rest = filtered[leading_ws.len()..].trim_end();
+            let mut collapsed = String::with_capacity(rest.len());
+            let mut prev_space = false;
+            for ch in rest.chars() {
+                if ch == ' ' {
+                    if !prev_space {
+                        collapsed.push(' ');
+                    }
+                    prev_space = true;
+                } else {
+                    collapsed.push(ch);
+                    prev_space = false;
+                }
+            }
+            // Clean stray space before punctuation caused by stripping CJK tokens
+            let cleaned = collapsed
+                .replace(" ,", ",")
+                .replace(" .", ".")
+                .replace(" ;", ";")
+                .replace(" :", ":")
+                .replace("( ", "(")
+                .replace(" )", ")")
+                .replace("()", "");
+            format!("{leading_ws}{}", cleaned.trim_end())
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Extracts clean prose paragraphs from sanitized document text, stripping leading
+/// `Filename:` / `File:` metadata lines so document translation never translates headers.
+pub fn extract_clean_prose_paragraphs(clean_doc: &str) -> Vec<String> {
+    let mut raw_lines: Vec<&str> = Vec::new();
+    let mut header_phase = true;
+    for line in clean_doc.lines() {
+        let t = line.trim();
+        if header_phase {
+            let low = t.to_ascii_lowercase();
+            if t.is_empty()
+                || low.starts_with("filename:")
+                || low.starts_with("file:")
+                || t == "[Reused conversation document]"
+                || t == "[OCR fallback]"
+                || t == "---"
+            {
+                continue;
+            }
+            header_phase = false;
+        }
+        raw_lines.push(t);
+    }
+
+    let has_blank_separators = raw_lines.iter().any(|l| l.is_empty());
+    let mut paragraphs: Vec<String> = Vec::new();
+    if has_blank_separators {
+        let mut buf: Vec<&str> = Vec::new();
+        for l in raw_lines {
+            if l.is_empty() {
+                if !buf.is_empty() {
+                    paragraphs.push(buf.join(" "));
+                    buf.clear();
+                }
+            } else {
+                buf.push(l);
+            }
+        }
+        if !buf.is_empty() {
+            paragraphs.push(buf.join(" "));
+        }
+    } else {
+        for l in raw_lines {
+            if !l.is_empty() {
+                paragraphs.push(l.to_string());
+            }
+        }
+    }
+
+    // If a long document has > 12 paragraphs, batch adjacent paragraphs into ~1200-char chunks
+    // while preserving paragraph breaks (`\n\n`) so translation stays fast and avoids truncation.
+    if paragraphs.len() <= 12 {
+        return paragraphs;
+    }
+    let mut chunks: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    for p in paragraphs {
+        if !cur.is_empty() && cur.chars().count() + p.chars().count() + 2 > 1200 {
+            chunks.push(std::mem::take(&mut cur));
+        }
+        if !cur.is_empty() {
+            cur.push_str("\n\n");
+        }
+        cur.push_str(&p);
+    }
+    if !cur.is_empty() {
+        chunks.push(cur);
+    }
+    chunks
+}
+
 /// Deterministic DBP `ms-MY` post-processing pass applied to Bahasa Malaysia translation
 /// outputs (both `dbp_translator` and document synthesis paths) so local LLM output never
-/// leaks common Indonesianisms or an unlocalized English `Translation of Document` heading.
+/// leaks common Indonesianisms, stray CJK characters, or an unlocalized English
+/// `Translation of Document` heading.
 pub fn postprocess_dbp_malay_output(text: &str, target_language: &str) -> String {
     if text.is_empty() || !is_malay_target_language(target_language) {
         return text.to_string();
@@ -7901,7 +8147,18 @@ pub fn postprocess_dbp_malay_output(text: &str, target_language: &str) -> String
     let rules = DBP_POSTPROCESS_RULES.get_or_init(|| {
         let raw_rules: &[(&str, &'static str)] = &[
             (r"(?i)\bTranslation of Document\b", "Terjemahan Dokumen"),
+            (r"(?i)\buni\s+soviet\b", "Kesatuan Soviet"),
+            (r"(?i)\bamerika\s+serikat\b", "Amerika Syarikat"),
+            (r"(?i)\bperjanjian\s+roma\b", "Perjanjian Rom"),
+            (r"(?i)\basia\s+tenggulang\b", "Asia Tenggara"),
             (r"(?i)\bbasis\s+data\b", "pangkalan data"),
+            (r"(?i)\bmeluncurkan\b", "melancarkan"),
+            (r"(?i)\bdiluncurkan\b", "dilancarkan"),
+            (r"(?i)\bhewan\b", "haiwan"),
+            (r"(?i)\bresmi\b", "rasmi"),
+            (r"(?i)\bstadion\b", "stadium"),
+            (r"(?i)\bmaret\b", "Mac"),
+            (r"(?i)\bbritang\b", "British"),
             (r"(?i)\bpribadi\b", "peribadi"),
             (r"(?i)\bproyek\b", "projek"),
             (r"(?i)\breferensi\b", "rujukan"),
@@ -7934,7 +8191,7 @@ pub fn postprocess_dbp_malay_output(text: &str, target_language: &str) -> String
             .collect()
     });
 
-    let mut out = text.to_string();
+    let mut out = strip_cjk_artifacts(text);
     for (re, replacement) in rules {
         out = re
             .replace_all(&out, |caps: &regex::Captures| {
@@ -10538,6 +10795,104 @@ pub async fn execute_plan(
                 let pure_translation = is_pure_translation_request(&prompt_only);
                 let malay_postprocess_target =
                     infer_dbp_postprocess_target_language(&prompt_only, &[]);
+
+                // Dedicated prose document translation path: route clean paragraphs directly through
+                // `arkib_translate_dbp` (TranslateGemma / DBP 4-step pipeline) paragraph-by-paragraph
+                // instead of passing a raw dump to the general QA model.
+                if !is_spreadsheet && !executive_mode && pure_translation && malay_postprocess_target.is_some() {
+                    let paragraphs = extract_clean_prose_paragraphs(&clean_doc);
+                    let asks_extract = {
+                        let low_p = prompt_only.to_ascii_lowercase();
+                        low_p.contains("extract")
+                            || low_p.contains("ekstrak")
+                            || low_p.contains("teks asal")
+                            || low_p.contains("original text")
+                    };
+                    let t_tr = Instant::now();
+                    trace_push(
+                        if is_en {
+                            "Translating document via DBP pipeline (ms-MY)..."
+                        } else {
+                            "Menterjemah dokumen melalui saluran DBP (ms-MY)..."
+                        },
+                        format!(
+                            "Translating {} paragraph chunk(s) via arkib_translate_dbp",
+                            paragraphs.len()
+                        ),
+                        "tool",
+                    );
+
+                    let mut translated_paragraphs: Vec<String> = Vec::with_capacity(paragraphs.len());
+                    let mut succeeded = 0usize;
+                    for para in &paragraphs {
+                        let res = call_tool(
+                            service,
+                            "arkib_translate_dbp",
+                            json!({ "text": para, "target_language": "ms" }),
+                        )
+                        .await;
+                        if let Some(tr) = res
+                            .get("translated_text")
+                            .and_then(Value::as_str)
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                        {
+                            let stripped = tr
+                                .trim_start_matches("Terjemahan:")
+                                .trim_start_matches("Translation:")
+                                .trim();
+                            let clean_tr = postprocess_dbp_malay_output(stripped, "ms");
+                            translated_paragraphs.push(clean_tr);
+                            succeeded += 1;
+                        } else {
+                            translated_paragraphs.push(para.clone());
+                        }
+                    }
+
+                    let tr_dur = format_elapsed_secs(t_tr.elapsed());
+                    trace_update_last(
+                        if is_en {
+                            "Document translation complete (DBP ms-MY)"
+                        } else {
+                            "Terjemahan dokumen selesai (DBP ms-MY)"
+                        },
+                        format!(
+                            "Translated {succeeded}/{} paragraph chunk(s) {tr_dur}",
+                            paragraphs.len()
+                        ),
+                        "done",
+                    );
+
+                    let mut final_md = String::new();
+                    if succeeded > 0 {
+                        final_md.push_str("## Terjemahan Dokumen\n\n");
+                        final_md.push_str(&translated_paragraphs.join("\n\n"));
+                        if asks_extract && !paragraphs.is_empty() {
+                            final_md.push_str("\n\n---\n\n## Teks Asal\n\n");
+                            final_md.push_str(&format_clean_prose_preview(
+                                &paragraphs.join("\n\n"),
+                                2000,
+                            ));
+                        }
+                    } else {
+                        let preview = format_clean_prose_preview(&paragraphs.join("\n\n"), 2000);
+                        final_md.push_str("## Terjemahan Dokumen\n\n");
+                        final_md.push_str("*Model terjemahan tempatan tidak aktif buat masa ini.*\n\n## Teks Asal\n\n");
+                        final_md.push_str(&preview);
+                    }
+                    final_md = postprocess_dbp_malay_output(&final_md, "ms");
+                    sections.push(final_md);
+                    bus_msg.payload = json!({
+                        "doc_chars": clean_doc.chars().count(),
+                        "paragraphs_translated": succeeded,
+                        "paragraphs_total": paragraphs.len(),
+                        "pipeline": "arkib_translate_dbp",
+                        "executive_mode": false,
+                    });
+                    bus_msg.from_agent = step.agent.clone();
+                    continue;
+                }
+
                 let dates_hint = if extracted_dates.is_empty() || pure_translation {
                     String::new()
                 } else {
@@ -14093,5 +14448,123 @@ mod tests {
         assert!(tak_tahu.ends_with("Apakah yang boleh saya bantu hari ini?"));
 
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_prose_docx_with_commas_not_classified_as_spreadsheet_or_workbook() {
+        // 1. Explicit .docx prose containing multiple commas per line (1957 historical excerpt)
+        let docx_1957 = "Filename: test.docx\n\
+            1957: A Year of Global Milestones\n\n\
+            On August 31, 1957, Tunku Abdul Rahman proclaimed the independence of the Federation of Malaya at Stadium Merdeka, Kuala Lumpur, ending British colonial rule in Southeast Asia.\n\n\
+            In March 1957, six European nations signed the Treaty of Rome, establishing the EEC, while in October, 1957, the Soviet Union launched Sputnik 1, the first artificial satellite, followed by Laika in November.\n\n\
+            In the United States, the Little Rock Nine integrated Central High School in Arkansas, marking a pivotal, historic civil rights milestone.";
+
+        assert!(
+            !looks_like_spreadsheet_text(docx_1957),
+            ".docx prose with many commas must NEVER be classified as a spreadsheet/CSV"
+        );
+
+        let sanitized = sanitize_document_text(docx_1957);
+        assert!(
+            !sanitized.contains("METADATA WORKBOOK"),
+            "Prose document must never emit METADATA WORKBOOK"
+        );
+        assert!(
+            !sanitized.contains(" | "),
+            "Prose document must never replace commas with pipe delimiters"
+        );
+        assert!(sanitized.contains("Tunku Abdul Rahman"));
+        assert!(sanitized.contains("Stadium Merdeka, Kuala Lumpur"));
+
+        let paras = extract_clean_prose_paragraphs(&sanitized);
+        assert_eq!(paras.len(), 4, "Expected 4 clean prose paragraphs: {paras:?}");
+        assert!(!paras[0].contains("Filename:"), "Filename header must be stripped");
+        assert!(paras[1].contains("Tunku Abdul Rahman"));
+
+        // 2. Same prose WITHOUT Filename: header (untyped text) must ALSO not be classified as CSV
+        let untyped_prose = docx_1957.trim_start_matches("Filename: test.docx\n");
+        assert!(
+            !looks_like_spreadsheet_text(untyped_prose),
+            "Untyped narrative prose with multiple commas per line must NOT be classified as CSV"
+        );
+
+        // 3. Explicit .pdf, .txt, .md must NEVER be classified as spreadsheets even with comma-heavy lines
+        for ext in [".pdf", ".txt", ".md"] {
+            let doc = format!("Filename: notes{ext}\nA, B, C\n1, 2, 3\n4, 5, 6\n7, 8, 9");
+            assert!(
+                !looks_like_spreadsheet_text(&doc),
+                "Explicit {ext} document must NEVER be classified as spreadsheet"
+            );
+        }
+
+        // 4. Genuine spreadsheet extensions & strict untyped CSV/TSV STILL classify as spreadsheets
+        for ext in [".xlsx", ".xls", ".ods", ".csv", ".tsv"] {
+            let sheet = format!("Filename: report{ext}\nCol1,Col2,Col3\nA,B,C\nD,E,F");
+            assert!(
+                looks_like_spreadsheet_text(&sheet),
+                "Explicit {ext} file must classify as spreadsheet"
+            );
+        }
+        let untyped_csv = "Tarikh,Perkara,Status\n15 Jan 2025,Mesyuarat,Selesai\n20 Mac 2025,Laporan,Proses";
+        assert!(
+            looks_like_spreadsheet_text(untyped_csv),
+            "Consistent 3-line short-cell untyped CSV must classify as spreadsheet"
+        );
+    }
+
+    #[test]
+    fn test_dbp_postprocess_1957_ms_my_rules_cjk_guard_and_tunku_preservation() {
+        let raw = "Pada 25 Maret 1957, Perjanjian Roma ditandatangani secara resmi.\n\
+            Pada 31 Agustus 1957, Tunku Abdul Rahman mengisytiharkan kemerdekaan di Stadion Merdeka daripada pemerintahan Britang di Asia Tenggulang.\n\
+            Uni Soviet meluncurkan Sputnik 1 pada Oktober 1957, dan Laika menjadi hewan pertama yang diluncurkan ke orbit sebelum Amerika Serikat bertindak.\n\
+            Perkembangan 人工工業化 perindustrian moden dan rekod جاوي kekal terpelihara.";
+
+        let out = postprocess_dbp_malay_output(raw, "ms-MY");
+
+        // Exact DBP ms-MY catches
+        assert!(out.contains("25 Mac 1957"), "Maret -> Mac: {out}");
+        assert!(out.contains("Perjanjian Rom"), "Perjanjian Roma -> Perjanjian Rom: {out}");
+        assert!(out.contains("secara rasmi"), "resmi -> rasmi: {out}");
+        assert!(out.contains("31 Ogos 1957"), "Agustus -> Ogos: {out}");
+        assert!(out.contains("Stadium Merdeka"), "Stadion Merdeka -> Stadium Merdeka: {out}");
+        assert!(out.contains("pemerintahan British"), "Britang -> British: {out}");
+        assert!(out.contains("Asia Tenggara"), "Asia Tenggulang -> Asia Tenggara: {out}");
+        assert!(out.contains("Kesatuan Soviet melancarkan Sputnik 1"), "Uni Soviet & meluncurkan: {out}");
+        assert!(out.contains("haiwan pertama yang dilancarkan"), "hewan & diluncurkan: {out}");
+        assert!(out.contains("Amerika Syarikat"), "Amerika Serikat -> Amerika Syarikat: {out}");
+
+        // Proper noun preservation: Tunku Abdul Rahman MUST NEVER become Tun Abdul Rahman
+        assert!(
+            out.contains("Tunku Abdul Rahman"),
+            "Tunku Abdul Rahman must be preserved verbatim: {out}"
+        );
+        assert!(
+            !out.contains("Tun Abdul Rahman"),
+            "Tunku Abdul Rahman must NEVER be normalized to Tun Abdul Rahman: {out}"
+        );
+
+        // CJK guard strips stray Chinese/Japanese/Korean characters while preserving Jawi/Latin
+        assert!(
+            !contains_cjk_chars(&out),
+            "Stray CJK characters must be stripped from ms-MY output: {out}"
+        );
+        assert!(
+            !out.contains("人工工業化"),
+            "CJK artifact must not remain: {out}"
+        );
+        assert!(
+            out.contains("جاوي"),
+            "Jawi/Arabic script must NOT be stripped by the CJK guard: {out}"
+        );
+
+        // Case preservation check
+        let caps = postprocess_dbp_malay_output(
+            "UNI SOVIET, AMERIKA SERIKAT, STADION, MELUNCURKAN, DILUNCURKAN, HEWAN, RESMI, MARET, PERJANJIAN ROMA",
+            "ms",
+        );
+        assert_eq!(
+            caps,
+            "KESATUAN SOVIET, AMERIKA SYARIKAT, STADIUM, MELANCARKAN, DILANCARKAN, HAIWAN, RASMI, MAC, PERJANJIAN ROM"
+        );
     }
 }

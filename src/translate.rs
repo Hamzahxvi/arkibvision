@@ -721,8 +721,11 @@ pub async fn run_dbp_translation_pipeline(
         format!(
             "You are a professional Malaysian government translator for Arkib Negara Malaysia.\n\
              Translate the user's text into strict Standard Bahasa Melayu Malaysia (locale: ms-MY, Dewan Bahasa dan Pustaka).\n\
-             NEVER use Indonesian vocabulary (NO: arsip, konservasi, informasi, kualitas, aktivitas, efektivitas, formulir, kantor, rumah sakit, berkas, seputar, setelah, bisa, butuh, kemarin, jamur, merusak, mengunduh, silakan, kamu).\n\
-             Output ONLY the translated text without explanations or markdown wrappers.{glossary_block}"
+             STRICT RULES:\n\
+             - Output ONLY Latin-script Bahasa Melayu Malaysia (DBP). NEVER output Chinese, Japanese, or Korean characters.\n\
+             - Preserve all proper nouns, titles, acronyms, and historical names verbatim (e.g. Tunku Abdul Rahman — NEVER shorten to Tun, Stadium Merdeka, Sputnik 1, Laika, EEC, Little Rock Nine).\n\
+             - NEVER use Indonesian vocabulary (NO: arsip, konservasi, informasi, kualitas, aktivitas, efektivitas, formulir, kantor, rumah sakit, berkas, seputar, setelah, bisa, butuh, kemarin, jamur, merusak, mengunduh, silakan, kamu, Uni Soviet, Amerika Serikat, meluncurkan, diluncurkan, hewan, resmi, Stadion, Maret, Perjanjian Roma — use Kesatuan Soviet, Amerika Syarikat, melancarkan, dilancarkan, haiwan, rasmi, Stadium, Mac, Perjanjian Rom, Asia Tenggara, British).\n\
+             - Output ONLY the translated text without explanations or markdown wrappers.{glossary_block}"
         )
     } else {
         "You are a professional archival translator for the National Archives of Malaysia. \
@@ -731,10 +734,24 @@ pub async fn run_dbp_translation_pipeline(
             .to_string()
     };
 
-    let (raw_translated, model_used) = match call_translation_llm(http, cfg, &sys_prompt, src).await {
-        Ok(res) => res,
-        Err(reason) => return json!({ "status": "error", "reason": reason }),
-    };
+    let (mut raw_translated, model_used) =
+        match call_translation_llm(http, cfg, &sys_prompt, src).await {
+            Ok(res) => res,
+            Err(reason) => return json!({ "status": "error", "reason": reason }),
+        };
+    if to_malay && crate::orchestrator::contains_cjk_chars(&raw_translated) {
+        let retry_sys = format!(
+            "{sys_prompt}\nCRITICAL RETRY: Your previous output contained forbidden Chinese/Japanese/Korean characters. Output ONLY clean Latin-script Standard Bahasa Melayu Malaysia (DBP)."
+        );
+        if let Ok((retried, _)) = call_translation_llm(http, cfg, &retry_sys, src).await
+            && !retried.trim().is_empty()
+            && !crate::orchestrator::contains_cjk_chars(&retried)
+        {
+            raw_translated = retried;
+        }
+        raw_translated = crate::orchestrator::strip_cjk_artifacts(&raw_translated);
+        stages.push("Step 2b · CJK / Non-Latin Character Guard applied".to_string());
+    }
     stages.push(format!(
         "Step 2 · Regionalized Neural Translation ({target_locale} via {model_used})"
     ));
