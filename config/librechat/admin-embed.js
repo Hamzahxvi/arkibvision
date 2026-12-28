@@ -13116,17 +13116,85 @@
     }
     if (/tag|caption|kapsyen/.test(low)) {
       return isEn
-        ? 'Generate archival category, keywords, and a concise caption for this image.'
-        : 'Jana kategori arkib, kata kunci, dan kapsyen ringkas bagi gambar ini.';
+        ? 'Generate concise archival tags and a formal archival caption for this image.'
+        : 'Jana tag arkib ringkas dan kapsyen arkib rasmi bagi gambar ini.';
     }
     if (/detail|setting|perincian|latar/.test(low)) {
       return isEn
-        ? 'Describe the finer visual details, colors, objects, and setting in this image.'
-        : 'Huraikan perincian visual, warna, objek, dan latar dalam gambar ini dengan lebih mendalam.';
+        ? 'Describe the visual details, architecture, and setting of this photograph.'
+        : 'Huraikan perincian visual, seni bina, dan latar foto ini.';
     }
     return isEn
       ? (label + ' for this image.')
       : (label + ' bagi gambar ini.');
+  }
+
+  function ensureArkibConsentPulseStyle() {
+    if (!document.getElementById('arkib-consent-pulse-style')) {
+      var pStyle = document.createElement('style');
+      pStyle.id = 'arkib-consent-pulse-style';
+      pStyle.textContent = '@keyframes arkibConsentPulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:0.35;transform:scale(0.82)}}';
+      document.head.appendChild(pStyle);
+    }
+  }
+
+  async function extractLastUploadedImageDataUri(signal) {
+    var imgs = Array.prototype.slice.call(document.querySelectorAll('main img[src]')).filter(function (im) {
+      var s = im.getAttribute('src') || '';
+      return s && !/favicon|avatar|icon|logo|\/public\/profile-photo\/|\/staff\/profile-photo\//i.test(s);
+    });
+    var lastImg = imgs.length ? imgs[imgs.length - 1] : null;
+    if (!lastImg) return null;
+    var src = lastImg.getAttribute('src') || '';
+    if (src.indexOf('data:image/') === 0) {
+      return src;
+    }
+    var fResp = await fetch(src, { credentials: 'include', signal: signal });
+    if (!fResp.ok) {
+      throw new Error('Could not read uploaded image (HTTP ' + fResp.status + ')');
+    }
+    var blob = await fResp.blob();
+    return await new Promise(function (resolve, reject) {
+      var fr = new FileReader();
+      fr.onloadend = function () { resolve(fr.result || ''); };
+      fr.onerror = function () { reject(new Error('Failed to encode uploaded image')); };
+      fr.readAsDataURL(blob);
+    });
+  }
+
+  function renderArkibInlineMarkdown(replyTxt) {
+    var escMd = function (s) {
+      return String(s || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    };
+    var trimmedReply = String(replyTxt || '')
+      .replace(/\n+(?:###\s*)?(?:Next Steps|Langkah Seterusnya)[\s\S]*$/i, '')
+      .replace(/\n+(?:###\s*)?(?:What would you like to do with this image\?|Apa yang anda ingin lakukan dengan gambar ini\?)[\s\S]*$/i, '')
+      .trim();
+    var htmlLines = trimmedReply.split(/\r?\n/).map(function (rawLine) {
+      var line = rawLine.trim();
+      if (!line) return '<div style="height:6px"></div>';
+      var imgMatch = line.match(/^!\[([^\]]*)\]\((https?:\/\/[^\s)]+\/(?:public|staff)\/profile-photo\/[^\s)]+)\)$/);
+      if (imgMatch) {
+        return '<img src="' + escMd(imgMatch[2]) + '" alt="' + escMd(imgMatch[1]) + '" style="width:120px;max-width:120px;max-height:150px;object-fit:cover;object-position:top center;border-radius:10px;display:block;margin:6px 0 8px;border:1px solid rgba(255,255,255,0.12);" />';
+      }
+      var isHeading = /^#{1,4}\s+/.test(line);
+      if (isHeading) line = line.replace(/^#{1,4}\s+/, '');
+      var isBullet = /^[-*•]\s+/.test(line);
+      if (isBullet) line = line.replace(/^[-*•]\s+/, '');
+      var safe = escMd(line)
+        .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+        .replace(/`([^`]+)`/g, '<code style="font-size:0.85em;padding:1px 5px;border-radius:4px;background:rgba(255,255,255,0.08);">$1</code>')
+        .replace(/\*([^*]+)\*/g, '<em style="opacity:0.78;">$1</em>');
+      if (isHeading) return '<div style="font-weight:600;font-size:14px;margin:2px 0 6px;">' + safe + '</div>';
+      if (isBullet) return '<div style="padding-left:12px;">• ' + safe + '</div>';
+      return '<div>' + safe + '</div>';
+    });
+    return htmlLines.join('');
   }
 
   function parseZeroFaceActionLabelsFromMarkdown(replyTxt) {
@@ -13176,37 +13244,172 @@
     return wrap;
   }
 
-  // ─── Single Delegated Click Listener for Zero-Face Quick-Action Chips (works after re-hydration!) ───
+  // ─── Single Delegated Click Listener for Zero-Face Quick-Action Chips (direct multimodal POST + live progress) ───
   if (!window.__arkibZeroFaceChipDelegated) {
     window.__arkibZeroFaceChipDelegated = true;
-    document.addEventListener('click', function (ev) {
+    document.addEventListener('click', async function (ev) {
       var chip = ev.target && ev.target.closest ? ev.target.closest('button[data-arkib-zerof-chip="1"]') : null;
       if (!chip || chip.disabled) return;
       ev.preventDefault();
       ev.stopPropagation();
 
+      var actionsWrap = chip.closest('.arkib-zerof-actions') || chip.parentElement;
+      if (!actionsWrap) return;
+      if (actionsWrap.getAttribute('data-arkib-zerof-busy') === '1') return;
+      actionsWrap.setAttribute('data-arkib-zerof-busy', '1');
+
       var lbl = chip.getAttribute('data-arkib-zerof-label') || (chip.textContent || '').trim();
       var isEn = chip.getAttribute('data-arkib-zerof-lang') !== 'bm';
       var prompt = mapZeroFaceLabelToPrompt(lbl, isEn);
 
-      var origText = chip.textContent;
-      chip.disabled = true;
-      chip.style.opacity = '0.65';
-      chip.textContent = isEn ? 'Sending…' : 'Menghantar…';
+      var allChips = Array.prototype.slice.call(actionsWrap.querySelectorAll('button[data-arkib-zerof-chip="1"]'));
+      var savedChips = allChips.map(function (c) {
+        return {
+          el: c,
+          label: c.getAttribute('data-arkib-zerof-label') || (c.textContent || '').trim()
+        };
+      });
+      allChips.forEach(function (c) {
+        c.disabled = true;
+        c.style.opacity = '0.55';
+        c.style.cursor = 'not-allowed';
+      });
+      chip.style.opacity = '0.85';
+      chip.textContent = isEn ? 'Analyzing…' : 'Menganalisis…';
 
-      var ok = dispatchPromptToLibreChat(prompt);
-      if (ok) {
-        chip.textContent = isEn ? 'Sent ✓' : 'Dihantar ✓';
-        setTimeout(function () {
-          chip.disabled = false;
-          chip.style.opacity = '';
-          chip.textContent = origText;
-        }, 1200);
-      } else {
-        try { console.warn('[ArkibVision] Failed to dispatch zero-face chip prompt:', prompt); } catch (_) {}
-        chip.disabled = false;
-        chip.style.opacity = '';
-        chip.textContent = origText;
+      ensureArkibConsentPulseStyle();
+
+      var resBox = actionsWrap.querySelector('.arkib-zerof-action-result');
+      if (!resBox) {
+        resBox = document.createElement('div');
+        resBox.className = 'arkib-zerof-action-result';
+        resBox.style.cssText = 'margin-top:10px;padding:10px 12px;border-radius:8px;border:1px solid rgba(148,163,184,0.35);font-size:13px;line-height:1.55;white-space:normal;';
+        actionsWrap.appendChild(resBox);
+      }
+
+      var escHtml = function (s) {
+        return String(s || '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&#39;');
+      };
+
+      function showActionError(msg) {
+        resBox.style.display = 'block';
+        resBox.style.borderColor = 'rgba(239, 68, 68, 0.5)';
+        resBox.style.background = 'rgba(239, 68, 68, 0.08)';
+        resBox.style.color = '#fca5a5';
+        resBox.innerHTML =
+          '<div style="font-weight:600;font-size:13px;margin-bottom:4px;">' +
+            escHtml(isEn ? 'Visual analysis failed' : 'Analisis visual gagal') +
+          '</div>' +
+          '<div style="font-size:12px;line-height:1.45;">' + escHtml(msg) + '</div>';
+      }
+
+      var startedAt = Date.now();
+      function renderActionLoading(elapsedSec) {
+        resBox.style.display = 'block';
+        resBox.style.borderColor = 'rgba(148, 163, 184, 0.35)';
+        resBox.style.background = 'rgba(148, 163, 184, 0.06)';
+        resBox.style.color = '';
+        var titleTxt = isEn
+          ? ('Running "' + lbl + '"… (' + elapsedSec + 's)')
+          : ('Menjalankan "' + lbl + '"… (' + elapsedSec + 's)');
+        var subTxt = isEn
+          ? 'Local CPU vision inference (qwen3-vl) is analyzing the uploaded photograph. This typically takes 10–40s.'
+          : 'Inferens penglihatan CPU tempatan (qwen3-vl) sedang menganalisis foto yang dimuat naik. Ini biasanya mengambil masa 10–40s.';
+        resBox.innerHTML =
+          '<div style="display:flex;align-items:center;gap:8px;font-weight:600;font-size:13px;margin-bottom:4px;">' +
+            '<span style="width:8px;height:8px;border-radius:999px;background:#38bdf8;display:inline-block;flex-shrink:0;animation:arkibConsentPulse 1.2s ease-in-out infinite;"></span>' +
+            '<span>' + escHtml(titleTxt) + '</span>' +
+          '</div>' +
+          '<div style="font-size:12px;opacity:0.8;line-height:1.45;">' + escHtml(subTxt) + '</div>';
+      }
+      renderActionLoading(0);
+      var progressTimer = setInterval(function () {
+        var sec = Math.max(1, Math.floor((Date.now() - startedAt) / 1000));
+        renderActionLoading(sec);
+      }, 1000);
+
+      var abortCtrl = (typeof AbortController === 'function') ? new AbortController() : null;
+      var timeoutId = setTimeout(function () {
+        if (abortCtrl) abortCtrl.abort();
+      }, 95000);
+
+      try {
+        var dataUri = await extractLastUploadedImageDataUri(abortCtrl ? abortCtrl.signal : undefined);
+        if (!dataUri) {
+          showActionError(isEn
+            ? 'No uploaded image was found in this conversation. Please re-attach the photo and try again.'
+            : 'Tiada imej muat naik ditemui dalam perbualan ini. Sila lampirkan semula foto dan cuba lagi.');
+          return;
+        }
+        var parts = [
+          { type: 'text', text: prompt },
+          { type: 'image_url', image_url: { url: dataUri } }
+        ];
+        var apiOrigin = (window.__arkibShared && window.__arkibShared.API_ORIGIN) ||
+          (window.location.protocol + '//' + window.location.hostname + ':8005');
+        var r = await fetch(apiOrigin + '/v1/chat/completions', {
+          method: 'POST',
+          credentials: 'include',
+          signal: abortCtrl ? abortCtrl.signal : undefined,
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Arkib-Guest-Consent': 'true',
+            'X-Arkib-Consent-Version': 'v1'
+          },
+          body: JSON.stringify({
+            model: 'arkib-orchestrator',
+            stream: false,
+            messages: [{ role: 'user', content: parts }]
+          })
+        });
+        if (!r.ok) {
+          throw new Error('ArkibVision server returned HTTP ' + r.status);
+        }
+        var rawBody = await r.text();
+        var j = null;
+        try {
+          j = rawBody ? JSON.parse(rawBody) : null;
+        } catch (_parseErr) {
+          throw new Error(isEn ? 'Unexpected non-JSON response from server.' : 'Respons tidak sah daripada pelayan.');
+        }
+        var replyTxt = (j && j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content) || '';
+        if (!replyTxt.trim()) {
+          throw new Error(isEn ? 'Empty analysis response from server.' : 'Jawapan analisis kosong daripada pelayan.');
+        }
+        var elapsedTotal = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
+        resBox.style.display = 'block';
+        resBox.style.borderColor = 'rgba(16, 163, 127, 0.4)';
+        resBox.style.background = 'rgba(16, 163, 127, 0.05)';
+        resBox.style.color = '';
+        resBox.innerHTML =
+          '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;padding-bottom:6px;border-bottom:1px solid rgba(128,128,128,0.2);">' +
+            '<span style="font-weight:600;font-size:13px;">' + escHtml(lbl) + '</span>' +
+            '<span style="font-size:11px;opacity:0.7;">' + escHtml(elapsedTotal + 's') + '</span>' +
+          '</div>' +
+          '<div>' + renderArkibInlineMarkdown(replyTxt) + '</div>';
+      } catch (err) {
+        var isTimeout = !!(err && err.name === 'AbortError');
+        var errMsg = isTimeout
+          ? (isEn
+              ? 'Request timed out while running local CPU vision inference. Please try again in a few seconds.'
+              : 'Permintaan melebihi had masa semasa inferens penglihatan CPU tempatan. Sila cuba lagi dalam beberapa saat.')
+          : ((err && err.message) ? err.message : String(err || 'Unknown error'));
+        showActionError(errMsg);
+      } finally {
+        clearInterval(progressTimer);
+        clearTimeout(timeoutId);
+        actionsWrap.removeAttribute('data-arkib-zerof-busy');
+        savedChips.forEach(function (item) {
+          item.el.disabled = false;
+          item.el.style.opacity = '';
+          item.el.style.cursor = 'pointer';
+          item.el.textContent = item.label;
+        });
       }
     }, true);
   }

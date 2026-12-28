@@ -6254,8 +6254,11 @@ pub fn plan_deterministic(user_text: &str, has_image: bool) -> ExecutionPlan {
     //   content is passed to the LLM to answer the actual request (NOT the generic IDP dump).
     // - Only route to `document_idp` when there is NO prompt or the user explicitly asks for
     //   OCR / IDP / NER / hOCR extraction only.
+    let has_ner_word = low
+        .split(|c: char| !c.is_alphanumeric())
+        .any(|w| w == "ner");
     let wants_explicit_idp_only = (low.contains("idp")
-        || low.contains("ner")
+        || has_ner_word
         || low.contains("named entity")
         || low.contains("entiti")
         || low.contains("hocr")
@@ -6488,7 +6491,7 @@ pub fn plan_deterministic(user_text: &str, has_image: bool) -> ExecutionPlan {
     }
 
     // 7. Archival IDP: Named Entity Recognition (NER), Optical Mark Recognition (OMR), & W3C hOCR
-    let wants_ner = low.contains("ner")
+    let wants_ner = has_ner_word
         || low.contains("named entity")
         || low.contains("entiti")
         || low.contains("ekstrak entiti");
@@ -11256,9 +11259,61 @@ pub async fn run_orchestrator_turn(
     .await
 }
 
+/// Returns true when a Guest Mode prompt with an attached image explicitly asks for
+/// visual description, captioning, archival tags, or landmark/scene/architecture details,
+/// and does NOT ask to identify or describe a person/face.
+pub fn is_guest_explicit_visual_description_prompt(prompt: &str) -> bool {
+    let low = prompt.trim().to_ascii_lowercase();
+    if low.is_empty() {
+        return false;
+    }
+    if is_guest_prohibited_identity_or_describe_prompt(&low)
+        || low.contains("who is")
+        || low.contains("who's")
+        || low.contains("siapa")
+        || low.contains("identify")
+        || low.contains("kenal pasti")
+        || low.contains("face")
+        || low.contains("wajah")
+        || low.contains("tokoh")
+        || low.contains("person")
+        || low.contains("orang")
+        || low.contains("individu")
+    {
+        return false;
+    }
+    low.contains("describe")
+        || low.contains("visual detail")
+        || low.contains("archival tag")
+        || low.contains("archival caption")
+        || low.contains("caption")
+        || low.contains("kapsyen")
+        || low.contains("tag arkib")
+        || low.contains("kata kunci")
+        || low.contains("what building")
+        || low.contains("what landmark")
+        || low.contains("what place")
+        || low.contains("what is this building")
+        || low.contains("what is in this")
+        || low.contains("bangunan apa")
+        || low.contains("tempat apa")
+        || low.contains("terangkan gambar")
+        || low.contains("terangkan imej")
+        || low.contains("terangkan foto")
+        || low.contains("huraikan gambar")
+        || low.contains("huraikan imej")
+        || low.contains("huraikan foto")
+        || low.contains("huraikan perincian")
+        || low.contains("perincian visual")
+        || low.contains("seni bina")
+        || low.contains("architecture")
+        || low.contains("setting of this")
+}
+
 /// Returns true if a Guest Mode turn should pass through the Guest face governance/consent gate.
-/// Non-face document restoration, Jawi HTR, OCR, translation, forensics, and attached PDFs/spreadsheets
-/// bypass the Guest face consent gate cleanly.
+/// Non-face document restoration, Jawi HTR, OCR, translation, forensics, explicit visual-description
+/// prompts (e.g. "Describe this", "Generate archival tags", "What building is this"), and attached
+/// PDFs/spreadsheets bypass the Guest face consent gate cleanly.
 pub fn guest_turn_requires_face_gate(user_text: &str, has_img: bool, sticky: bool) -> bool {
     let (prompt_only, attached_doc) = split_prompt_and_attached_doc(user_text);
     if is_guest_prohibited_identity_or_describe_prompt(&prompt_only) {
@@ -11294,7 +11349,7 @@ pub fn guest_turn_requires_face_gate(user_text: &str, has_img: bool, sticky: boo
         || low_p.contains("ringkas")
         || low_p.contains("summarize")
         || low_p.contains("baca ");
-    !wants_doc_or_non_face_tool
+    !(wants_doc_or_non_face_tool || is_guest_explicit_visual_description_prompt(&prompt_only))
 }
 
 /// Layer 0 pre-flight validation guard that runs BEFORE both Guest privacy/refusal rules
@@ -13375,6 +13430,65 @@ mod tests {
                 "Unexpected EN/BM detection for '{phrase}'"
             );
         }
+    }
+
+    #[test]
+    fn test_guest_visual_description_bypasses_face_consent_while_who_is_this_gates() {
+        // 1. Explicit visual-description / archival-tag / caption / landmark prompts with an image
+        //    MUST bypass the Guest biometric face-consent gate and route directly to local visual
+        //    description (`holistic_image_analysis` -> qwen3-vl:4b).
+        let visual_prompts = [
+            "Describe this",
+            "Describe visual details & setting",
+            "Describe the visual details, architecture, and setting of this photograph.",
+            "Generate archival tags & caption",
+            "Generate concise archival tags and a formal archival caption for this image.",
+            "Caption this",
+            "What building is this?",
+            "Terangkan gambar ini",
+        ];
+        for prompt in visual_prompts {
+            assert!(
+                !guest_turn_requires_face_gate(prompt, true, false),
+                "Explicit visual-description prompt '{prompt}' with image must bypass Guest face-consent gate"
+            );
+            let plan = plan_deterministic(prompt, true);
+            assert_eq!(
+                plan.steps.len(),
+                1,
+                "Expected single visual-description step for '{prompt}', got {:?}",
+                plan.steps
+            );
+            assert_eq!(
+                plan.steps[0].agent, "holistic_image_analysis",
+                "Expected holistic_image_analysis (qwen3-vl) for '{prompt}', got {:?}",
+                plan.steps
+            );
+        }
+
+        // 2. Person/face identification requests and bare image uploads MUST still trigger the
+        //    Guest biometric face-consent gate.
+        let gated_prompts = [
+            "Who is this",
+            "Siapakah tokoh dalam foto ini?",
+            "Identify this face",
+            "",
+        ];
+        for prompt in gated_prompts {
+            assert!(
+                guest_turn_requires_face_gate(prompt, true, false),
+                "Prompt '{prompt}' with image must still require Guest face-consent gate"
+            );
+            assert_eq!(
+                evaluate_guest_face_pre_consent_status(prompt, true, false, false, false),
+                Some(GuestFaceStatus::ConsentRequired),
+                "Unconsented Guest '{prompt}' with image must return ConsentRequired"
+            );
+        }
+
+        // 3. Prohibited person-description prompts remain strictly gated
+        assert!(guest_turn_requires_face_gate("Describe this person", true, false));
+        assert!(guest_turn_requires_face_gate("Describe this face", true, false));
     }
 
     #[test]
