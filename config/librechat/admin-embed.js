@@ -8543,12 +8543,12 @@
 
   function upgradeBeforeAfterImagesInChat(root) {
     root.querySelectorAll('.agent-turn .markdown.prose.message-content').forEach(function (md) {
-      if (md.closest('#rf-admin-stage') || md.closest('#ac-drawer')) return;
+      if (md.closest('#rf-admin-stage') || md.closest('#ac-drawer') || md.closest('[data-arkib-compare-rendered="1"]')) return;
       if (md.classList.contains('result-streaming') || md.classList.contains('submitting')) return;
       if (md.querySelector('[data-a2ui-ba-grid="1"]')) return;
 
       var imgs = Array.prototype.slice.call(md.querySelectorAll('img[src]')).filter(function (img) {
-        return !img.closest('.a2ui-ba-grid') && !img.getAttribute('data-a2ui-ba-done');
+        return !img.closest('.a2ui-ba-grid, [data-arkib-compare-rendered="1"], .arkib-q-action-result, .arkib-zerof-action-result') && !img.getAttribute('data-a2ui-ba-done');
       });
       if (imgs.length < 2) return;
 
@@ -12460,6 +12460,7 @@
           if (!resBox) {
             resBox = document.createElement('div');
             resBox.className = 'arkib-q-action-result';
+            resBox.setAttribute('data-arkib-compare-rendered', '1');
             resBox.style.cssText = 'margin-top:10px;padding:10px 12px;border-radius:8px;border:1px solid rgba(148,163,184,0.35);font-size:13px;line-height:1.55;white-space:normal;';
             qBox.appendChild(resBox);
           }
@@ -13606,6 +13607,40 @@
     var pendingGallery = [];
     function flushGallery() {
       if (!pendingGallery.length) return;
+      var beforeItem = null;
+      var afterItem = null;
+      if (pendingGallery.length >= 2) {
+        pendingGallery.forEach(function (item) {
+          var src = item.url || '';
+          var alt = item.alt || '';
+          if (!beforeItem && (/_before_/i.test(src) || /\b(before|sebelum|original|asal)\b/i.test(alt))) {
+            beforeItem = item;
+          } else if (!afterItem && (/_enhanced_/i.test(src) || /\b(after|selepas|setelah|enhanced|restored|upscaled|dipulih)\b/i.test(alt))) {
+            afterItem = item;
+          }
+        });
+      }
+      if (beforeItem && afterItem && beforeItem !== afterItem) {
+        var isMalay = /\b(sebelum|selepas|asal|dipulih|dipertingkat|pemulihan imej|jenis imej)\b/i.test((beforeItem.alt || '') + ' ' + (afterItem.alt || '') + ' ' + trimmedReply);
+        var bLabel = isMalay ? 'Sebelum · Asal' : 'Before · Original';
+        var aLabel = isMalay ? 'Selepas · Dipertingkat' : 'After · Enhanced';
+        var bTag = isMalay ? 'Asal' : 'Original';
+        var aTag = isMalay ? 'Dipertingkat' : 'Enhanced';
+        htmlBlocks.push(
+          '<div class="a2ui-ba-grid" data-arkib-compare-rendered="1">' +
+            '<div class="a2ui-ba-card">' +
+              '<div class="a2ui-ba-head"><span>' + escMd(bLabel) + '</span><span class="a2ui-ba-tag">' + escMd(bTag) + '</span></div>' +
+              '<div class="a2ui-ba-stage"><a href="' + escMd(beforeItem.url) + '" target="_blank" rel="noopener noreferrer" style="display:block;"><img src="' + escMd(beforeItem.url) + '" alt="' + escMd(bLabel) + '" data-ba-role="before" data-a2ui-ba-done="1" /></a></div>' +
+            '</div>' +
+            '<div class="a2ui-ba-card">' +
+              '<div class="a2ui-ba-head"><span>' + escMd(aLabel) + '</span><span class="a2ui-ba-tag is-after">' + escMd(aTag) + '</span></div>' +
+              '<div class="a2ui-ba-stage"><a href="' + escMd(afterItem.url) + '" target="_blank" rel="noopener noreferrer" style="display:block;"><img src="' + escMd(afterItem.url) + '" alt="' + escMd(aLabel) + '" data-ba-role="after" data-a2ui-ba-done="1" /></a></div>' +
+            '</div>' +
+          '</div>'
+        );
+        pendingGallery = [];
+        return;
+      }
       var cols = pendingGallery.length >= 2 ? 'repeat(auto-fit,minmax(220px,1fr))' : '1fr';
       var cards = pendingGallery.map(function (item) {
         var cap = item.alt
@@ -13614,11 +13649,11 @@
         return '<div style="padding:8px;border-radius:8px;border:1px solid rgba(148,163,184,0.28);background:rgba(15,23,42,0.22);">' +
           cap +
           '<a href="' + escMd(item.url) + '" target="_blank" rel="noopener noreferrer" style="display:block;">' +
-            '<img src="' + escMd(item.url) + '" alt="' + escMd(item.alt) + '" style="width:100%;height:auto;max-height:340px;object-fit:contain;border-radius:6px;display:block;" />' +
+            '<img src="' + escMd(item.url) + '" alt="' + escMd(item.alt) + '" data-a2ui-ba-done="1" style="width:100%;height:auto;max-height:340px;object-fit:contain;border-radius:6px;display:block;" />' +
           '</a>' +
         '</div>';
       }).join('');
-      htmlBlocks.push('<div style="display:grid;grid-template-columns:' + cols + ';gap:10px;margin:8px 0;">' + cards + '</div>');
+      htmlBlocks.push('<div data-arkib-compare-rendered="1" style="display:grid;grid-template-columns:' + cols + ';gap:10px;margin:8px 0;">' + cards + '</div>');
       pendingGallery = [];
     }
     for (var li = 0; li < lines.length; li++) {
@@ -13743,6 +13778,7 @@
       if (!resBox) {
         resBox = document.createElement('div');
         resBox.className = 'arkib-zerof-action-result';
+        resBox.setAttribute('data-arkib-compare-rendered', '1');
         resBox.style.cssText = 'margin-top:10px;padding:10px 12px;border-radius:8px;border:1px solid rgba(148,163,184,0.35);font-size:13px;line-height:1.55;white-space:normal;';
         actionsWrap.appendChild(resBox);
       }
