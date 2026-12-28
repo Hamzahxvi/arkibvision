@@ -1,0 +1,71 @@
+# ArkibVision Phase 2 Production Reverse Proxy (Caddy 2)
+#
+# Local / Pilot mode listens on :8080 so it does not collide with LibreChat (:3080)
+# or local system services on :80/:443.
+#
+# === Production TLS & Rate-Limiting Notes ===
+# 1. Automatic HTTPS (Let's Encrypt / Internal PKI):
+#    Replace `:8080` below with your FQDN (e.g. `arkibvision.arkib.gov.my`) and expose
+#    ports `80:80` and `443:443` in `docker-compose.phase2.yml`. Caddy will automatically
+#    provision and renew TLS 1.3 certificates (or use `tls internal` for intranet CA).
+#
+# 2. Per-IP Rate Limiting (requires `caddy-ratelimit` module via xcaddy build):
+#    Add inside the site block:
+#      rate_limit {
+#          zone arkib_api {
+#              key {remote_host}
+#              events 60
+#              window 1m
+#          }
+#          zone arkib_chat {
+#              key {remote_host}
+#              events 20
+#              window 1m
+#          }
+#      }
+
+:8080 {
+	# Baseline security headers applied to all proxied responses
+	header {
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "SAMEORIGIN"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+
+	# Allow high-resolution archival scans / PDFs up to 50 MB
+	request_body {
+		max_size 50MB
+	}
+
+	# Route ArkibVision API, SSE endpoints, health probe, files, and admin/canvas APIs -> arkib-server (:8005)
+	@arkib_backend {
+		path /v1/* /health /files/* /api/arkib/* /sse /mcp/* /messages /messages/* /admin /admin/* /guest/* /canvas/* /media/* /ui /ui/*
+	}
+
+	handle @arkib_backend {
+		reverse_proxy {$ARKIB_UPSTREAM:host.docker.internal:8005} {
+			# Critical for SSE streaming & periodic `: keepalive\n\n` queue heartbeats
+			flush_interval -1
+
+			# Generous timeouts for local Ollama vision/translation & photo restoration
+			transport http {
+				read_timeout 300s
+				write_timeout 300s
+				response_header_timeout 300s
+			}
+		}
+	}
+
+	# Route all other paths `/` -> LibreChat (:3080)
+	handle {
+		reverse_proxy {$LIBRECHAT_UPSTREAM:host.docker.internal:3080} {
+			flush_interval -1
+			transport http {
+				read_timeout 300s
+				write_timeout 300s
+				response_header_timeout 300s
+			}
+		}
+	}
+}

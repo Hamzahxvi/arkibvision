@@ -327,7 +327,21 @@ pub fn verify_guest_consent_token(
     verify_guest_consent_token_with_secret(token, expected_image_sha256, unix_now(), &secret)
 }
 
-// ─── Async Inference Concurrency Guard ──────────────────────────────────────
+// ─── Async Inference Concurrency Guard & SSE Keep-Alive ────────────────────
+
+/// Default interval between SSE `: keepalive\n\n` comments while queued on the
+/// inference concurrency semaphore or running long local inference (10–15s window).
+pub const DEFAULT_SSE_KEEPALIVE_SECS: u64 = 12;
+
+/// Reads `ARKIB_SSE_KEEPALIVE_SECS` (default `12`, clamped `5..=30`).
+pub fn sse_keepalive_interval() -> Duration {
+    let secs = std::env::var("ARKIB_SSE_KEEPALIVE_SECS")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .unwrap_or(DEFAULT_SSE_KEEPALIVE_SECS)
+        .clamp(5, 30);
+    Duration::from_secs(secs)
+}
 
 /// Reads `ARKIB_MAX_CONCURRENT_INFERENCE` (default `2`, clamped `1..=16`).
 pub fn max_concurrent_inference() -> usize {
@@ -338,13 +352,26 @@ pub fn max_concurrent_inference() -> usize {
         .clamp(1, 16)
 }
 
+/// Returns the fixed capacity initialized for the global inference semaphore.
+pub fn inference_concurrency_capacity() -> usize {
+    static INFERENCE_CAP: OnceLock<usize> = OnceLock::new();
+    *INFERENCE_CAP.get_or_init(max_concurrent_inference)
+}
+
 /// Global async semaphore bounding concurrent heavy local Ollama vision/translation
 /// and photo-restoration calls so concurrent requests queue cleanly instead of thrashing RAM/CPU.
 pub fn inference_concurrency_semaphore() -> Arc<tokio::sync::Semaphore> {
     static INFERENCE_SEM: OnceLock<Arc<tokio::sync::Semaphore>> = OnceLock::new();
     INFERENCE_SEM
-        .get_or_init(|| Arc::new(tokio::sync::Semaphore::new(max_concurrent_inference())))
+        .get_or_init(|| Arc::new(tokio::sync::Semaphore::new(inference_concurrency_capacity())))
         .clone()
+}
+
+/// Current number of active inference permits checked out (`capacity - available_permits`).
+pub fn inference_in_flight() -> usize {
+    let cap = inference_concurrency_capacity();
+    let avail = inference_concurrency_semaphore().available_permits();
+    cap.saturating_sub(avail)
 }
 
 /// Acquires an owned permit from the global inference concurrency semaphore.
@@ -4140,13 +4167,32 @@ pub struct ChainedGuestFaceAuditRecord {
 }
 
 static GUEST_AUDIT_WRITE_LOCK: OnceLock<std::sync::Mutex<()>> = OnceLock::new();
+static ACTIVE_PG_AUDIT_STORE: OnceLock<Arc<crate::storage::PgStore>> = OnceLock::new();
+
+/// Registers the active PostgreSQL store so live `append_guest_face_audit` calls
+/// automatically persist tamper-evident hash-chained records to `guest_face_audit_log`.
+pub fn register_active_pg_audit_store(pg: Arc<crate::storage::PgStore>) {
+    let _ = ACTIVE_PG_AUDIT_STORE.set(pg);
+}
 
 /// Appends a zero-PII, tamper-evident hash-chained JSONL audit record to
-/// `<base_data_dir>/guest_face_audit.jsonl`.
+/// `<base_data_dir>/guest_face_audit.jsonl` (and mirrors to PostgreSQL
+/// `guest_face_audit_log` inside a serialized transaction when PG mode is active).
 /// Every record stores:
 /// - `prev_hash`: SHA-256 hex digest of the previous line (or `"GENESIS"` for the first entry)
 /// - `entry_hash`: SHA-256 hex digest of `prev_hash + canonical_entry_payload`
 pub fn append_guest_face_audit(base_data_dir: &Path, rec: &GuestFaceAuditRecord) {
+    if let Some(pg) = ACTIVE_PG_AUDIT_STORE.get().cloned()
+        && let Ok(handle) = tokio::runtime::Handle::try_current()
+    {
+        let rec_clone = rec.clone();
+        handle.spawn(async move {
+            if let Err(err) = pg.append_guest_face_audit(&rec_clone, "").await {
+                eprintln!("[ArkibVision][pg_audit] Failed appending guest_face_audit_log: {err}");
+            }
+        });
+    }
+
     let lock = GUEST_AUDIT_WRITE_LOCK.get_or_init(|| std::sync::Mutex::new(()));
     let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
     let _ = std::fs::create_dir_all(base_data_dir);

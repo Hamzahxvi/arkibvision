@@ -8,7 +8,7 @@ description = "100% Pure-Rust ArkibVision Enterprise Archival Vision, Biometric 
 [dependencies]
 axum = { version = "0.8", features = ["multipart"] }
 base64 = "0.22"
-chrono = { version = "0.4", features = ["clock"] }
+chrono = { version = "0.4", features = ["clock", "serde"] }
 flate2 = "1"
 fst = { version = "0.4", features = ["levenshtein"] }
 futures-util = "0.3"
@@ -24,6 +24,7 @@ rusqlite = { version = "0.32", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 sha2 = "0.10"
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "postgres", "json", "chrono", "uuid", "migrate", "macros", "tls-rustls"] }
 sysinfo = "0.40"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "sync", "time"] }
 tokio-stream = "0.1"

@@ -30,6 +30,7 @@ use crate::metadata::{
 };
 use crate::monitor::{ArchiveCounts, SystemMonitor};
 use crate::ocr_pipeline::{analyze_layout_and_route, run_specialized_recognition_and_postcorrect};
+use crate::storage::StorageBackend;
 use crate::vector_store::{FacePoint, VectorStore};
 use crate::vision_ops::{
     build_ocr_document_chunks, encode_image_b64, hash_distance, perceptual_hash,
@@ -142,6 +143,7 @@ pub struct ArkibService {
     pub engine: Arc<FaceEngine>,
     pub store: Arc<VectorStore>,
     pub location_store: Arc<VectorStore>,
+    pub storage: Arc<StorageBackend>,
     pub monitor: Arc<SystemMonitor>,
     pub http: reqwest::Client,
     id_cache: Mutex<Vec<CacheEntry>>,
@@ -272,6 +274,14 @@ fn format_profile_markdown(display_profile: &Value, photos_only: bool) -> String
 
 impl ArkibService {
     pub fn new(cfg: AppConfig) -> Result<Self, String> {
+        let storage = Arc::new(StorageBackend::json_fallback(&cfg));
+        Self::new_with_storage(cfg, storage)
+    }
+
+    pub fn new_with_storage(
+        cfg: AppConfig,
+        storage: Arc<StorageBackend>,
+    ) -> Result<Self, String> {
         ensure_default_location_groups(&cfg);
         ensure_default_locations(&cfg);
         ensure_default_people_groups(&cfg);
@@ -299,6 +309,7 @@ impl ArkibService {
             engine,
             store,
             location_store,
+            storage,
             monitor,
             http,
             id_cache: Mutex::new(Vec::new()),

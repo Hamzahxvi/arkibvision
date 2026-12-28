@@ -28,6 +28,7 @@ mod rag_router;
 mod relations;
 mod revisions;
 mod service;
+mod storage;
 mod translate;
 mod vector_store;
 mod vision_ops;
@@ -93,16 +94,21 @@ async fn monitor_middleware(
     resp
 }
 
-async fn health_handler(State(service): State<Arc<ArkibService>>) -> Json<Value> {
+pub(crate) async fn build_health_payload(service: &ArkibService) -> Value {
     let identities = service.store.list_counts().len();
     let vectors = service.store.total_vectors();
     let locations = archives::list_locations(&service.cfg).len();
     let documents = archives::list_documents(&service.cfg).len();
-    Json(json!({
+    let pg_connected = service.storage.pg_connected().await;
+    json!({
         "status": "ok",
         "service": "arkib-server",
         "version": env!("CARGO_PKG_VERSION"),
         "runtime": "rust",
+        "storage_backend": service.storage.backend_name(),
+        "pg_connected": pg_connected,
+        "inference_max_concurrent": crate::orchestrator::inference_concurrency_capacity(),
+        "inference_in_flight": crate::orchestrator::inference_in_flight(),
         "face_embedding_model": service.engine.face_model_name(),
         "face_embedding_dim": service.engine.face_embedding_dim(),
         "face_model_fallback_active": service.engine.is_face_model_fallback_active(),
@@ -111,7 +117,11 @@ async fn health_handler(State(service): State<Arc<ArkibService>>) -> Json<Value>
         "vectors": vectors,
         "locations": locations,
         "documents": documents,
-    }))
+    })
+}
+
+async fn health_handler(State(service): State<Arc<ArkibService>>) -> Json<Value> {
+    Json(build_health_payload(&service).await)
 }
 
 async fn shutdown_signal() {
@@ -124,7 +134,77 @@ async fn main() {
     let cfg = AppConfig::load();
     let args: Vec<String> = std::env::args().collect();
 
-    let service = match ArkibService::new(cfg.clone()) {
+    // CLI mode: `--migrate-from-json` idempotently migrates metadata.json, arkib_vectors.json,
+    // and guest_face_audit.jsonl into PostgreSQL + pgvector and verifies row counts + audit hash chain.
+    if args.iter().any(|a| a == "--migrate-from-json") {
+        let cli_url = args
+            .windows(2)
+            .find(|w| w[0] == "--database-url")
+            .map(|w| w[1].clone())
+            .or_else(|| std::env::var("ARKIB_DATABASE_URL").ok())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+
+        let Some(db_url) = cli_url else {
+            eprintln!("Error: ARKIB_DATABASE_URL is not set (or pass --database-url <postgres://...>)");
+            std::process::exit(1);
+        };
+
+        let pg = match crate::storage::PgStore::connect_and_migrate(&db_url).await {
+            Ok(p) => p,
+            Err(err) => {
+                eprintln!("Migration startup error: {err}");
+                std::process::exit(1);
+            }
+        };
+
+        match pg.migrate_from_json(&cfg).await {
+            Ok(summary) => {
+                println!("=== ArkibVision Flat-File -> PostgreSQL Migration Summary ===");
+                println!(
+                    "  archive_entities    : {} upserted ({} total in PostgreSQL)",
+                    summary.entities_upserted, summary.entities_total_pg
+                );
+                println!(
+                    "  biometric_vectors   : {} upserted ({} total in PostgreSQL)",
+                    summary.vectors_upserted, summary.vectors_total_pg
+                );
+                println!(
+                    "  guest_face_audit_log: {} inserted, {} skipped ({} total in PostgreSQL, {} legacy re-chained)",
+                    summary.audit_rows_inserted,
+                    summary.audit_rows_skipped,
+                    summary.audit_rows_total_pg,
+                    summary.legacy_audit_rows_rechained
+                );
+                println!(
+                    "  audit_chain_verified: OK ({} chained entries verified from GENESIS)",
+                    summary.audit_chain_verified
+                );
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&summary).unwrap_or_else(|_| "{}".into())
+                );
+            }
+            Err(err) => {
+                eprintln!("Migration error: {err}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
+
+    let storage = match crate::storage::StorageBackend::from_env(&cfg).await {
+        Ok(s) => Arc::new(s),
+        Err(err) => {
+            eprintln!("Fatal storage initialization error: {err}");
+            std::process::exit(1);
+        }
+    };
+    if let Some(pg) = storage.as_pg() {
+        crate::orchestrator::register_active_pg_audit_store(Arc::new(pg.clone()));
+    }
+
+    let service = match ArkibService::new_with_storage(cfg.clone(), storage.clone()) {
         Ok(s) => Arc::new(s),
         Err(err) => {
             eprintln!("Fatal startup error: {err}");
@@ -247,6 +327,11 @@ async fn main() {
         "Admin Portal: Integrated inside LibreChat ({}/#arkib-admin) | Health: http://127.0.0.1:{}/health",
         cfg.librechat_url, cfg.port
     );
+    println!(
+        "Storage Backend: {} | Inference Concurrency Cap: {}",
+        service.storage.backend_name(),
+        crate::orchestrator::inference_concurrency_capacity()
+    );
     println!("Roles Active: Guest (default, staging review) | Admin (valid admin_key required)");
 
     if let Err(err) = axum::serve(listener, app)
@@ -255,5 +340,46 @@ async fn main() {
     {
         eprintln!("Server error: {err}");
         std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn test_health_telemetry_fields_and_in_flight_tracking() {
+        let cfg = AppConfig::load();
+        let service = ArkibService::new(cfg).expect("init ArkibService in json_file mode");
+
+        let before = build_health_payload(&service).await;
+        assert_eq!(before["status"].as_str(), Some("ok"));
+        assert_eq!(before["storage_backend"].as_str(), Some("json_file"));
+        assert_eq!(before["pg_connected"].as_bool(), Some(false));
+        assert!(before["face_model_fallback_active"].is_boolean());
+
+        let max_conc = before["inference_max_concurrent"]
+            .as_u64()
+            .expect("inference_max_concurrent must be integer");
+        assert!(max_conc >= 1);
+        let base_in_flight = before["inference_in_flight"]
+            .as_u64()
+            .expect("inference_in_flight must be integer");
+
+        // Acquire an inference permit and verify telemetry reflects +1 in flight.
+        let permit = crate::orchestrator::acquire_inference_permit().await;
+        let during = build_health_payload(&service).await;
+        let during_in_flight = during["inference_in_flight"].as_u64().unwrap();
+        assert!(
+            during_in_flight >= base_in_flight + 1,
+            "Expected inference_in_flight to increment while permit is held (before={base_in_flight}, during={during_in_flight})"
+        );
+        drop(permit);
+
+        let after = build_health_payload(&service).await;
+        assert!(
+            after["inference_in_flight"].as_u64().unwrap() < during_in_flight,
+            "Expected inference_in_flight to decrement after permit drop"
+        );
     }
 }

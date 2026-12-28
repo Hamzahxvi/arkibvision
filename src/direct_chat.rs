@@ -2904,6 +2904,140 @@ async fn run_direct_pipeline_inner(
     }
 }
 
+/// Builds a hardened OpenAI-compatible SSE response that starts streaming immediately
+/// and emits `: keepalive\n\n` comments every `keepalive_interval` (default 12s) while
+/// the work future waits on `inference_concurrency_semaphore()` or runs long local inference.
+/// This ensures reverse proxies (Caddy/Nginx) never drop queued connections.
+pub fn build_keepalive_chat_sse_response<F>(
+    id: String,
+    created: u64,
+    model: String,
+    keepalive_interval: std::time::Duration,
+    work: F,
+) -> Response
+where
+    F: std::future::Future<Output = String> + Send + 'static,
+{
+    let (tx, rx) = tokio::sync::mpsc::channel::<Result<Event, Infallible>>(16);
+    tokio::spawn(async move {
+        let mut work = Box::pin(work);
+        let mut ticker = tokio::time::interval(keepalive_interval);
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        // Consume the immediate t=0 tick so fast responses do not emit unnecessary keepalives.
+        ticker.tick().await;
+
+        let content = loop {
+            tokio::select! {
+                biased;
+                res = &mut work => break res,
+                _ = ticker.tick() => {
+                    if tx.send(Ok(Event::default().comment("keepalive"))).await.is_err() {
+                        // Client disconnected: stop waiting and drop `work` (releasing permits).
+                        return;
+                    }
+                }
+            }
+        };
+
+        let chunk_role = json!({
+            "id": id,
+            "object": "chat.completion.chunk",
+            "created": created,
+            "model": model,
+            "choices": [{ "index": 0, "delta": { "role": "assistant", "content": "" }, "finish_reason": null }]
+        });
+        let chunk_content = json!({
+            "id": id,
+            "object": "chat.completion.chunk",
+            "created": created,
+            "model": model,
+            "choices": [{ "index": 0, "delta": { "content": content }, "finish_reason": null }]
+        });
+        let chunk_done = json!({
+            "id": id,
+            "object": "chat.completion.chunk",
+            "created": created,
+            "model": model,
+            "choices": [{ "index": 0, "delta": {}, "finish_reason": "stop" }]
+        });
+        let _ = tx.send(Ok(Event::default().data(chunk_role.to_string()))).await;
+        let _ = tx.send(Ok(Event::default().data(chunk_content.to_string()))).await;
+        let _ = tx.send(Ok(Event::default().data(chunk_done.to_string()))).await;
+        let _ = tx.send(Ok(Event::default().data("[DONE]"))).await;
+    });
+
+    let stream = tokio_stream::wrappers::ReceiverStream::new(rx);
+    let mut resp = Sse::new(stream)
+        .keep_alive(KeepAlive::new().interval(keepalive_interval).text("keepalive"))
+        .into_response();
+    resp.headers_mut().insert(
+        header::HeaderName::from_static("x-accel-buffering"),
+        HeaderValue::from_static("no"),
+    );
+    resp
+}
+
+async fn execute_chat_pipeline_with_custody(
+    service: Arc<ArkibService>,
+    model: String,
+    user_text: String,
+    image_path: Option<String>,
+    guest_ctx: crate::orchestrator::GuestRequestContext,
+    _guest_temp_guard: crate::orchestrator::TempFileGuard,
+    img_for_audit: Option<String>,
+    actor: String,
+) -> (String, Option<String>) {
+    let _run_id = crate::orchestrator::trace_start(&model);
+    let (content, rerouted_from) =
+        run_direct_pipeline(&service, &model, &user_text, image_path, &guest_ctx).await;
+    let (prompt_only, _) = crate::orchestrator::split_prompt_and_attached_doc(&user_text);
+    let finish_label = if crate::orchestrator::prefers_english_for_image_prompt(&prompt_only) {
+        "Response ready"
+    } else {
+        "Jawapan sedia"
+    };
+    crate::orchestrator::trace_finish(finish_label);
+
+    // Record immutable SHA-256 chain-of-custody entry on Jawi HTR / archival OCR completions
+    let is_archival_ocr_run = matches!(model.as_str(), "arkib-jawi-htr" | "arkib-document-ocr")
+        || (model == "arkib-orchestrator"
+            && (img_for_audit.is_some()
+                || content.contains("Transkripsi Asal")
+                || content.contains("Analisis Dokumen")));
+    if is_archival_ocr_run {
+        let base = service.cfg.project_root.join("data");
+        let model_ver = model.clone();
+        let chain = if let Some(ref orig) = rerouted_from {
+            format!("{orig}->arkib-orchestrator")
+        } else {
+            model.clone()
+        };
+        let text_in = user_text.clone();
+        let out_bytes = content.as_bytes().to_vec();
+        let _ = tokio::task::spawn_blocking(move || {
+            let mut in_bytes = text_in.into_bytes();
+            if let Some(ref p) = img_for_audit
+                && let Ok(img_raw) = std::fs::read(p)
+            {
+                in_bytes.extend_from_slice(&img_raw);
+            }
+            crate::memory::record_custody_audit(
+                &base,
+                &actor,
+                "/v1/chat/completions",
+                &in_bytes,
+                &out_bytes,
+                &model_ver,
+                &chain,
+                "ok",
+            )
+        })
+        .await;
+    }
+
+    (content, rerouted_from)
+}
+
 async fn chat_completions_handler(
     State(service): State<Arc<ArkibService>>,
     headers: HeaderMap,
@@ -3031,110 +3165,66 @@ async fn chat_completions_handler(
     } else {
         image_path.clone()
     };
-    let _run_id = crate::orchestrator::trace_start(&model);
-    let (content, rerouted_from) =
-        run_direct_pipeline(&service, &model, &user_text, image_path, &guest_ctx).await;
-    let (prompt_only, _) = crate::orchestrator::split_prompt_and_attached_doc(&user_text);
-    let finish_label = if crate::orchestrator::prefers_english_for_image_prompt(&prompt_only) {
-        "Response ready"
+    let actor = if extract_auth_token(&headers).is_some() {
+        "api_key_client".to_string()
     } else {
-        "Jawapan sedia"
+        "local_dev".to_string()
     };
-    crate::orchestrator::trace_finish(finish_label);
-
-    // Record immutable SHA-256 chain-of-custody entry on Jawi HTR / archival OCR completions
-    let is_archival_ocr_run = matches!(model.as_str(), "arkib-jawi-htr" | "arkib-document-ocr")
-        || (model == "arkib-orchestrator"
-            && (img_for_audit.is_some()
-                || content.contains("Transkripsi Asal")
-                || content.contains("Analisis Dokumen")));
-    if is_archival_ocr_run {
-        let base = service.cfg.project_root.join("data");
-        let actor = if extract_auth_token(&headers).is_some() {
-            "api_key_client".to_string()
-        } else {
-            "local_dev".to_string()
-        };
-        let model_ver = model.clone();
-        let chain = if let Some(ref orig) = rerouted_from {
-            format!("{orig}->arkib-orchestrator")
-        } else {
-            model.clone()
-        };
-        let text_in = user_text.clone();
-        let out_bytes = content.as_bytes().to_vec();
-        let _ = tokio::task::spawn_blocking(move || {
-            let mut in_bytes = text_in.into_bytes();
-            if let Some(ref p) = img_for_audit
-                && let Ok(img_raw) = std::fs::read(p)
-            {
-                in_bytes.extend_from_slice(&img_raw);
-            }
-            crate::memory::record_custody_audit(
-                &base,
-                &actor,
-                "/v1/chat/completions",
-                &in_bytes,
-                &out_bytes,
-                &model_ver,
-                &chain,
-                "ok",
-            )
-        })
-        .await;
-    }
     let id = format!("chatcmpl-arkib-{}", unix_now());
     let created = unix_now();
 
-    let mut resp = if stream {
-        let chunk_role = json!({
+    if stream {
+        let model_for_work = model.clone();
+        return build_keepalive_chat_sse_response(
+            id,
+            created,
+            model,
+            crate::orchestrator::sse_keepalive_interval(),
+            async move {
+                let (content, _rerouted_from) = execute_chat_pipeline_with_custody(
+                    service,
+                    model_for_work,
+                    user_text,
+                    image_path,
+                    guest_ctx,
+                    _guest_temp_guard,
+                    img_for_audit,
+                    actor,
+                )
+                .await;
+                content
+            },
+        );
+    }
+
+    let (content, rerouted_from) = execute_chat_pipeline_with_custody(
+        service,
+        model.clone(),
+        user_text,
+        image_path,
+        guest_ctx,
+        _guest_temp_guard,
+        img_for_audit,
+        actor,
+    )
+    .await;
+
+    let mut resp = (
+        StatusCode::OK,
+        Json(json!({
             "id": id,
-            "object": "chat.completion.chunk",
+            "object": "chat.completion",
             "created": created,
             "model": model,
-            "choices": [{ "index": 0, "delta": { "role": "assistant", "content": "" }, "finish_reason": null }]
-        });
-        let chunk_content = json!({
-            "id": id,
-            "object": "chat.completion.chunk",
-            "created": created,
-            "model": model,
-            "choices": [{ "index": 0, "delta": { "content": content }, "finish_reason": null }]
-        });
-        let chunk_done = json!({
-            "id": id,
-            "object": "chat.completion.chunk",
-            "created": created,
-            "model": model,
-            "choices": [{ "index": 0, "delta": {}, "finish_reason": "stop" }]
-        });
-        let events: Vec<Result<Event, Infallible>> = vec![
-            Ok(Event::default().data(chunk_role.to_string())),
-            Ok(Event::default().data(chunk_content.to_string())),
-            Ok(Event::default().data(chunk_done.to_string())),
-            Ok(Event::default().data("[DONE]")),
-        ];
-        Sse::new(tokio_stream::iter(events))
-            .keep_alive(KeepAlive::default())
-            .into_response()
-    } else {
-        (
-            StatusCode::OK,
-            Json(json!({
-                "id": id,
-                "object": "chat.completion",
-                "created": created,
-                "model": model,
-                "choices": [{
-                    "index": 0,
-                    "message": { "role": "assistant", "content": content },
-                    "finish_reason": "stop"
-                }],
-                "usage": { "prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0 }
-            })),
-        )
-            .into_response()
-    };
+            "choices": [{
+                "index": 0,
+                "message": { "role": "assistant", "content": content },
+                "finish_reason": "stop"
+            }],
+            "usage": { "prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0 }
+        })),
+    )
+        .into_response();
     if let Some(orig_model) = rerouted_from
         && let Ok(hv) = HeaderValue::from_str(&orig_model)
     {
@@ -3585,6 +3675,60 @@ mod tests {
         assert_eq!(
             generate_conversation_title(&ahmad_msgs, role),
             "Profile: Ahmad bin Abdullah"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_sse_keepalive_framing_while_waiting_on_inference_queue() {
+        let resp = build_keepalive_chat_sse_response(
+            "chatcmpl-test-keepalive".to_string(),
+            1_700_000_000,
+            "arkib-orchestrator".to_string(),
+            std::time::Duration::from_millis(30),
+            async move {
+                tokio::time::sleep(std::time::Duration::from_millis(110)).await;
+                "queued-reply-ok".to_string()
+            },
+        );
+
+        assert_eq!(resp.status(), StatusCode::OK);
+        let ct = resp
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("");
+        assert!(
+            ct.starts_with("text/event-stream"),
+            "Expected text/event-stream Content-Type, got '{ct}'"
+        );
+        assert_eq!(
+            resp.headers()
+                .get("x-accel-buffering")
+                .and_then(|v| v.to_str().ok()),
+            Some("no")
+        );
+
+        let body_bytes = axum::body::to_bytes(resp.into_body(), 1024 * 1024)
+            .await
+            .expect("collect SSE body bytes");
+        let wire = String::from_utf8(body_bytes.to_vec()).expect("valid UTF-8 SSE payload");
+
+        let keepalive_count = wire.matches(": keepalive\n\n").count();
+        assert!(
+            keepalive_count >= 2,
+            "Expected >= 2 ': keepalive\\n\\n' frames while queued, got {keepalive_count}. Full wire:\n{wire}"
+        );
+        assert!(
+            wire.contains("queued-reply-ok"),
+            "Expected final completion content in SSE stream:\n{wire}"
+        );
+        assert!(
+            wire.contains("\"finish_reason\":\"stop\""),
+            "Expected finish_reason=stop chunk in SSE stream:\n{wire}"
+        );
+        assert!(
+            wire.contains("data: [DONE]\n\n"),
+            "Expected trailing [DONE] sentinel in SSE stream:\n{wire}"
         );
     }
 }
