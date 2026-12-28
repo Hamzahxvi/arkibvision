@@ -14,6 +14,7 @@ If Not fso.FolderExists(logDir) Then
 End If
 
 shell.CurrentDirectory = repoRoot
+shell.Environment("Process")("ARKIB_STRICT_FACE_MODEL") = "true"
 
 Dim ts
 Set ts = fso.OpenTextFile(logFile, 8, True)

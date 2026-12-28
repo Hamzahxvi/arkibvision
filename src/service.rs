@@ -126,14 +126,15 @@ pub fn strict_face_model_enabled() -> bool {
 }
 
 /// Evaluates the strict biometric model guard. When `strict_mode` is enabled and the
-/// engine is running in 768-D CLIP fallback mode (`w600k_mbf.onnx` missing), fails closed.
+/// engine is running in 768-D CLIP fallback mode (no dedicated 512-D face ONNX model loaded),
+/// fails closed.
 pub fn check_strict_face_model_guard(
     strict_mode: bool,
     fallback_active: bool,
 ) -> Result<(), String> {
     if strict_mode && fallback_active {
         return Err(
-            "Face identification blocked by ARKIB_STRICT_FACE_MODEL=true: MobileFaceNet model (models/w600k_mbf.onnx) is missing; refusing silent 768-D CLIP fallback.".to_string(),
+            "Face identification blocked by ARKIB_STRICT_FACE_MODEL=true: dedicated 512-D face model (models/glintr100.onnx or models/w600k_mbf.onnx) is missing; refusing silent 768-D CLIP fallback.".to_string(),
         );
     }
     Ok(())

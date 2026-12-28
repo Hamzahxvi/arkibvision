@@ -15,6 +15,7 @@
 param()
 
 $ErrorActionPreference = 'Stop'
+$env:ARKIB_STRICT_FACE_MODEL = 'true'
 
 $ScriptDir   = Split-Path -Parent $MyInvocation.MyCommand.Path
 $ServerExe   = Join-Path $ScriptDir 'target\release\arkib-server.exe'

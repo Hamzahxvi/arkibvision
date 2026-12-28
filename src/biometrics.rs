@@ -11,7 +11,7 @@ use image::{DynamicImage, GenericImageView, Rgb, RgbImage};
 use ort::session::Session;
 use ort::session::builder::GraphOptimizationLevel;
 use ort::value::Tensor;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
 /// Configured ONNX Runtime intra-op thread count (`ARKIB_ORT_THREADS`, clamped `1..=8`, default <= 4)
@@ -251,10 +251,102 @@ pub struct DetectedFace {
     pub face_crop_jpeg: Vec<u8>,
 }
 
+/// Resolved dedicated 512-D face recognition ONNX model and its reported identifier.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResolvedFaceModel {
+    pub path: PathBuf,
+    pub model_name: &'static str,
+}
+
+/// Maps a dedicated 512-D face ONNX file path to its canonical telemetry model name.
+pub fn face_model_name_for_path(path: &Path) -> &'static str {
+    let fname = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    if fname.contains("glintr100") || fname.contains("auraface") {
+        "auraface_v1_glintr100"
+    } else if fname.contains("w600k_mbf") || fname.contains("mobilefacenet") {
+        "mobilefacenet_512"
+    } else {
+        "custom_face_512"
+    }
+}
+
+/// Resolves the dedicated 512-D face recognition model in strict priority order:
+/// 1. `env_override` (`ARKIB_FACE_MODEL_PATH`, if set and points to an existing file)
+/// 2. `<project_root>/models/glintr100.onnx` (Apache-2.0 AuraFace-v1, 512-D)
+/// 3. `<project_root>/models/w600k_mbf.onnx` (legacy MobileFaceNet fallback, 512-D)
+/// 4. `legacy_cfg_path` (optional configured fallback path, if it points to an existing file)
+pub fn resolve_face_model_in(
+    project_root: &Path,
+    env_override: Option<&Path>,
+    legacy_cfg_path: Option<&Path>,
+) -> Option<ResolvedFaceModel> {
+    if let Some(p) = env_override
+        && !p.as_os_str().is_empty()
+        && p.is_file()
+    {
+        return Some(ResolvedFaceModel {
+            model_name: face_model_name_for_path(p),
+            path: p.to_path_buf(),
+        });
+    }
+
+    let auraface = project_root.join("models").join("glintr100.onnx");
+    if auraface.is_file() {
+        return Some(ResolvedFaceModel {
+            model_name: face_model_name_for_path(&auraface),
+            path: auraface,
+        });
+    }
+
+    let legacy_mbf = project_root.join("models").join("w600k_mbf.onnx");
+    if legacy_mbf.is_file() {
+        return Some(ResolvedFaceModel {
+            model_name: face_model_name_for_path(&legacy_mbf),
+            path: legacy_mbf,
+        });
+    }
+
+    if let Some(p) = legacy_cfg_path
+        && !p.as_os_str().is_empty()
+        && p.is_file()
+    {
+        return Some(ResolvedFaceModel {
+            model_name: face_model_name_for_path(p),
+            path: p.to_path_buf(),
+        });
+    }
+
+    None
+}
+
+/// Resolves the active 512-D face model using `ARKIB_FACE_MODEL_PATH` and `AppConfig`.
+pub fn resolve_face_model(cfg: &AppConfig) -> Option<ResolvedFaceModel> {
+    let env_path = std::env::var("ARKIB_FACE_MODEL_PATH")
+        .ok()
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from);
+    resolve_face_model_in(
+        &cfg.project_root,
+        env_path.as_deref(),
+        Some(&cfg.mobilefacenet_model_path),
+    )
+}
+
+struct LoadedFaceEncoder {
+    session: Mutex<Session>,
+    input_name: String,
+    model_name: &'static str,
+}
+
 pub struct FaceEngine {
     _env: Arc<ort::environment::Environment>,
     yunet: Mutex<Session>,
-    mobilefacenet: Option<(Mutex<Session>, String)>,
+    face_encoder: Option<LoadedFaceEncoder>,
     clip: Mutex<Session>,
 }
 
@@ -283,14 +375,18 @@ impl FaceEngine {
 
         let yunet = build_hardened_ort_session(&env, &cfg.yunet_model_path, "YuNet")?;
 
-        let mobilefacenet = if cfg.mobilefacenet_model_path.is_file() {
-            let sess = build_hardened_ort_session(&env, &cfg.mobilefacenet_model_path, "MobileFaceNet")?;
+        let face_encoder = if let Some(resolved) = resolve_face_model(cfg) {
+            let sess = build_hardened_ort_session(&env, &resolved.path, resolved.model_name)?;
             let input_name = sess
                 .inputs()
                 .first()
                 .map(|i| i.name().to_string())
-                .unwrap_or_else(|| "input.1".to_string());
-            Some((Mutex::new(sess), input_name))
+                .unwrap_or_else(|| "data".to_string());
+            Some(LoadedFaceEncoder {
+                session: Mutex::new(sess),
+                input_name,
+                model_name: resolved.model_name,
+            })
         } else {
             None
         };
@@ -300,27 +396,27 @@ impl FaceEngine {
         Ok(Self {
             _env: env,
             yunet: Mutex::new(yunet),
-            mobilefacenet,
+            face_encoder,
             clip: Mutex::new(clip),
         })
     }
 
     pub fn face_model_name(&self) -> &'static str {
-        if self.mobilefacenet.is_some() {
-            "mobilefacenet_512"
-        } else {
-            "clip_vit_b32_768"
-        }
+        self.face_encoder
+            .as_ref()
+            .map(|e| e.model_name)
+            .unwrap_or("clip_768_fallback")
     }
 
-    /// Returns `true` when `w600k_mbf.onnx` (MobileFaceNet 512-D) is absent and the
-    /// engine has fallen back to 768-D CLIP ViT-B/32 for face embeddings.
+    /// Returns `true` when no dedicated 512-D face recognition ONNX model
+    /// (`glintr100.onnx` or `w600k_mbf.onnx`) is loaded and the engine has fallen
+    /// back to 768-D CLIP ViT-B/32 for face embeddings.
     pub fn is_face_model_fallback_active(&self) -> bool {
-        self.mobilefacenet.is_none()
+        self.face_encoder.is_none()
     }
 
     pub fn face_embedding_dim(&self) -> usize {
-        if self.mobilefacenet.is_some() {
+        if self.face_encoder.is_some() {
             512
         } else {
             768
@@ -328,7 +424,7 @@ impl FaceEngine {
     }
 
     pub fn default_identify_threshold(&self) -> f32 {
-        if self.mobilefacenet.is_some() {
+        if self.face_encoder.is_some() {
             MIN_MOBILEFACENET_IDENTIFY_THRESHOLD
         } else {
             MIN_CLIP_IDENTIFY_THRESHOLD
@@ -336,7 +432,7 @@ impl FaceEngine {
     }
 
     pub fn auto_gallery_threshold(&self) -> f32 {
-        if self.mobilefacenet.is_some() {
+        if self.face_encoder.is_some() {
             AUTO_GALLERY_MIN_SCORE_MOBILEFACENET
         } else {
             AUTO_GALLERY_MIN_SCORE
@@ -386,7 +482,7 @@ impl FaceEngine {
         }
 
         let detections = self.detect_yunet(img)?;
-        let rgb_full = if self.mobilefacenet.is_some() {
+        let rgb_full = if self.face_encoder.is_some() {
             Some(img.to_rgb8())
         } else {
             None
@@ -410,7 +506,7 @@ impl FaceEngine {
             let crop = img.crop_imm(x1, y1, x2 - x1, y2 - y1);
             let face_crop_jpeg = encode_jpeg(&crop, 92)?;
             let embedding = if fw.max(fh) >= MIN_EMBED_SIZE {
-                if self.mobilefacenet.is_some() {
+                if self.face_encoder.is_some() {
                     let aligned_112 = if let (Some(full_rgb), Some(kps)) =
                         (&rgb_full, det.landmarks)
                         && let Some(sim) = Similarity2D::estimate(&kps, &ARCFACE_REF_112)
@@ -420,7 +516,7 @@ impl FaceEngine {
                         crop.resize_exact(ARCFACE_SIZE, ARCFACE_SIZE, FilterType::CatmullRom)
                             .to_rgb8()
                     };
-                    self.embed_mobilefacenet(&aligned_112)?
+                    self.embed_face_512(&aligned_112)?
                 } else {
                     self.embed_clip(&crop)?
                 }
@@ -540,32 +636,32 @@ impl FaceEngine {
         Ok(nms(raw_boxes, YUNET_NMS_THRESHOLD))
     }
 
-    fn embed_mobilefacenet(&self, aligned_112: &RgbImage) -> Result<Vec<f32>, String> {
-        let Some((sess_mutex, input_name)) = &self.mobilefacenet else {
-            return Err("MobileFaceNet session is not loaded.".to_string());
+    fn embed_face_512(&self, aligned_112: &RgbImage) -> Result<Vec<f32>, String> {
+        let Some(encoder) = &self.face_encoder else {
+            return Err("Dedicated 512-D face recognition session is not loaded.".to_string());
         };
         let sz = ARCFACE_SIZE as usize;
         let plane = sz * sz;
         let mut input = vec![0.0_f32; 3 * plane];
-        // InsightFace MobileFaceNet (w600k_mbf.onnx): RGB normalized (pixel - 127.5) / 128.0 in NCHW.
+        // AuraFace-v1 (glintr100.onnx) / ArcFace 512-D: RGB normalized (pixel - 127.5) / 127.5 in NCHW [1, 3, 112, 112].
         for y in 0..sz {
             for x in 0..sz {
                 let p = aligned_112.get_pixel(x as u32, y as u32);
                 let idx = y * sz + x;
                 for ch in 0..3 {
-                    input[ch * plane + idx] = (f32::from(p[ch]) - 127.5) / 128.0;
+                    input[ch * plane + idx] = (f32::from(p[ch]) - 127.5) / 127.5;
                 }
             }
         }
         let tensor = Tensor::from_array(([1usize, 3, sz, sz], input))
-            .map_err(|e| format!("MobileFaceNet input tensor error: {e}"))?;
-        let mut sess = sess_mutex.lock().expect("mobilefacenet lock");
+            .map_err(|e| format!("{} input tensor error: {e}", encoder.model_name))?;
+        let mut sess = encoder.session.lock().expect("face_encoder lock");
         let outputs = sess
-            .run(ort::inputs![input_name.as_str() => tensor])
-            .map_err(|e| format!("MobileFaceNet inference error: {e}"))?;
+            .run(ort::inputs![encoder.input_name.as_str() => tensor])
+            .map_err(|e| format!("{} inference error: {e}", encoder.model_name))?;
         let (_, emb) = outputs[0]
             .try_extract_tensor::<f32>()
-            .map_err(|e| format!("MobileFaceNet output extract error: {e}"))?;
+            .map_err(|e| format!("{} output extract error: {e}", encoder.model_name))?;
         Ok(normalize_l2(emb))
     }
 
@@ -698,5 +794,50 @@ mod tests {
         assert_eq!(warped.dimensions(), (112, 112));
         // Center nose point should sample cleanly from the uniform canvas
         assert_eq!(warped.get_pixel(56, 72).0, [120, 130, 140]);
+    }
+
+    #[test]
+    fn test_face_model_resolution_order_and_names() {
+        let base = std::env::temp_dir().join(format!(
+            "arkib_face_model_res_{}",
+            uuid::Uuid::new_v4()
+        ));
+        let models_dir = base.join("models");
+        std::fs::create_dir_all(&models_dir).unwrap();
+
+        let custom = base.join("custom_arcface.onnx");
+        let aura = models_dir.join("glintr100.onnx");
+        let legacy = models_dir.join("w600k_mbf.onnx");
+
+        // 0. None present -> None (CLIP fallback)
+        assert_eq!(resolve_face_model_in(&base, None, None), None);
+
+        // 1. Only legacy w600k_mbf.onnx present -> mobilefacenet_512
+        std::fs::write(&legacy, b"stub").unwrap();
+        let r_legacy = resolve_face_model_in(&base, None, None).expect("legacy fallback");
+        assert_eq!(r_legacy.path, legacy);
+        assert_eq!(r_legacy.model_name, "mobilefacenet_512");
+
+        // 2. glintr100.onnx added -> takes precedence over w600k_mbf.onnx
+        std::fs::write(&aura, b"stub").unwrap();
+        let r_aura = resolve_face_model_in(&base, None, None).expect("auraface primary");
+        assert_eq!(r_aura.path, aura);
+        assert_eq!(r_aura.model_name, "auraface_v1_glintr100");
+
+        // 3. ARKIB_FACE_MODEL_PATH override -> takes precedence over glintr100.onnx
+        std::fs::write(&custom, b"stub").unwrap();
+        let r_env =
+            resolve_face_model_in(&base, Some(&custom), None).expect("env override primary");
+        assert_eq!(r_env.path, custom);
+        assert_eq!(r_env.model_name, "custom_face_512");
+
+        // Non-existent env override falls through cleanly to glintr100.onnx
+        let missing = base.join("does_not_exist.onnx");
+        let r_fallthrough =
+            resolve_face_model_in(&base, Some(&missing), None).expect("fallthrough to auraface");
+        assert_eq!(r_fallthrough.path, aura);
+        assert_eq!(r_fallthrough.model_name, "auraface_v1_glintr100");
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

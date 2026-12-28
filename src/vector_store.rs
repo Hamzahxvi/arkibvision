@@ -256,12 +256,14 @@ impl VectorStore {
         {
             let mut meta = self.meta.write().expect("meta lock");
             if guard.is_empty() && !point.vector.is_empty() {
-                meta.embedding_dim = point.vector.len();
-                meta.embedding_model = if point.vector.len() == 512 {
-                    "mobilefacenet_512".to_string()
-                } else {
-                    "clip_vit_b32_768".to_string()
-                };
+                if meta.embedding_dim != point.vector.len() || meta.embedding_model.is_empty() {
+                    meta.embedding_dim = point.vector.len();
+                    meta.embedding_model = if point.vector.len() == 512 {
+                        "auraface_v1_glintr100".to_string()
+                    } else {
+                        "clip_768_fallback".to_string()
+                    };
+                }
                 meta.mismatch_warning = None;
             } else if !point.vector.is_empty() && point.vector.len() != meta.embedding_dim {
                 return Err(format!(

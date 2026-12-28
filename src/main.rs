@@ -116,6 +116,7 @@ pub(crate) async fn build_health_payload(service: &ArkibService) -> Value {
         "inference_max_concurrent": crate::orchestrator::inference_concurrency_capacity(),
         "inference_in_flight": crate::orchestrator::inference_in_flight(),
         "face_embedding_model": service.engine.face_model_name(),
+        "face_model_name": service.engine.face_model_name(),
         "face_embedding_dim": service.engine.face_embedding_dim(),
         "face_model_fallback_active": service.engine.is_face_model_fallback_active(),
         "default_face_threshold": service.engine.default_identify_threshold(),
@@ -535,6 +536,11 @@ mod tests {
         assert_eq!(before["queue_backend"].as_str(), Some("local_in_process"));
         assert_eq!(before["redis_connected"].as_bool(), Some(false));
         assert!(before["face_model_fallback_active"].is_boolean());
+        assert!(before["face_model_name"].is_string());
+        assert_eq!(
+            before["face_model_name"].as_str(),
+            before["face_embedding_model"].as_str()
+        );
 
         let max_conc = before["inference_max_concurrent"]
             .as_u64()
