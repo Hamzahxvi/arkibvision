@@ -1,0 +1,182 @@
+[
+  {
+    "id": "dbp_pure_01",
+    "category": "pure_dbp",
+    "english_source": "You may visit our office for free by car or using a mobile phone.",
+    "candidate_malay": "Anda boleh melawat pejabat kami secara percuma dengan kereta atau menggunakan telefon bimbit.",
+    "must_contain": ["pejabat", "percuma", "kereta", "telefon bimbit"],
+    "must_not_contain": ["kantor", "gratis", "mobil"],
+    "expect_zero_rewrites": true,
+    "expected_glossary_locks": []
+  },
+  {
+    "id": "dbp_pure_02",
+    "category": "pure_dbp",
+    "english_source": "The National Archives of Malaysia preserves historical records for future generations.",
+    "candidate_malay": "Arkib Negara Malaysia memelihara rekod sejarah untuk generasi akan datang.",
+    "must_contain": ["Arkib Negara Malaysia", "rekod"],
+    "must_not_contain": ["arsip"],
+    "expect_zero_rewrites": true,
+    "expected_glossary_locks": ["national archives of malaysia", "historical records"]
+  },
+  {
+    "id": "dbp_classical_01",
+    "category": "classical_archival",
+    "english_source": "",
+    "candidate_malay": "Alkisah bermula maka syahdan arakian hatta tiada warkah titah bahwa negeri ini berdaulat.",
+    "must_contain": ["Alkisah", "syahdan", "warkah", "titah", "bahwa"],
+    "must_not_contain": [],
+    "expect_zero_rewrites": true,
+    "expected_glossary_locks": []
+  },
+  {
+    "id": "dbp_classical_02",
+    "category": "classical_archival",
+    "english_source": "",
+    "candidate_malay": "Adapun tatkala sebermula warkah diraja itu diterima, maka tiada bantahan daripada pembesar.",
+    "must_contain": ["Adapun", "tatkala", "warkah", "tiada"],
+    "must_not_contain": [],
+    "expect_zero_rewrites": true,
+    "expected_glossary_locks": []
+  },
+  {
+    "id": "id_leak_01",
+    "category": "indonesian_leakage",
+    "english_source": "Information about the archive and conservation is high quality for your office.",
+    "candidate_malay": "Informasi mengenai arsip dan konservasi ini sangat berkualitas untuk kantor anda.",
+    "must_contain": ["Maklumat", "arkib", "pemuliharaan", "berkualiti", "pejabat", "anda"],
+    "must_not_contain": ["Informasi", "arsip", "kantor", "berkualitas"],
+    "expect_zero_rewrites": false,
+    "expected_glossary_locks": ["archive"]
+  },
+  {
+    "id": "id_leak_02",
+    "category": "indonesian_leakage",
+    "english_source": "Please upload and download the form from the office archive yesterday.",
+    "candidate_malay": "Sila unggah dan unduh formulir dari arsip kantor kemarin.",
+    "must_contain": ["muat naik", "muat turun", "borang", "arkib", "pejabat", "semalam"],
+    "must_not_contain": ["unggah", "unduh", "formulir", "arsip", "kantor", "kemarin"],
+    "expect_zero_rewrites": false,
+    "expected_glossary_locks": ["form", "archive"]
+  },
+  {
+    "id": "id_leak_03",
+    "category": "indonesian_leakage",
+    "english_source": "The system requires a valid password, software, and database connection.",
+    "candidate_malay": "Sistem membutuhkan kata sandi, perangkat lunak, dan basis data yang sah.",
+    "must_contain": ["memerlukan", "kata laluan", "perisian", "pangkalan data"],
+    "must_not_contain": ["membutuhkan", "kata sandi", "perangkat lunak", "basis data"],
+    "expect_zero_rewrites": false,
+    "expected_glossary_locks": ["password"]
+  },
+  {
+    "id": "id_spelling_01",
+    "category": "spelling_itas_gate",
+    "english_source": "Verify capacity, identity, and authenticity of the record.",
+    "candidate_malay": "Semak kapasitas dan identitas serta otentisitas rekod ini.",
+    "must_contain": ["kapasiti", "identiti"],
+    "must_not_contain": ["kapasitas", "identitas"],
+    "expect_zero_rewrites": false,
+    "expected_glossary_locks": []
+  },
+  {
+    "id": "id_false_friend_01",
+    "category": "false_friends",
+    "english_source": "Staff can check records in the reading room.",
+    "candidate_malay": "Kakitangan bisa menyemak rekod di bilik rujukan.",
+    "must_contain": ["boleh menyemak"],
+    "must_not_contain": ["bisa menyemak"],
+    "expect_zero_rewrites": false,
+    "expected_glossary_locks": ["records"]
+  },
+  {
+    "id": "id_false_friend_02",
+    "category": "false_friends",
+    "english_source": "Snake venom is deadly.",
+    "candidate_malay": "Bisa ular amat berbahaya.",
+    "must_contain": ["Bisa ular"],
+    "must_not_contain": ["Boleh ular"],
+    "expect_zero_rewrites": true,
+    "expected_glossary_locks": []
+  },
+  {
+    "id": "id_false_friend_03",
+    "category": "false_friends",
+    "english_source": "I feel dizzy after reading the faded microfilm.",
+    "candidate_malay": "Saya rasa pusing selepas membaca mikrofilem yang pudar.",
+    "must_contain": ["pening"],
+    "must_not_contain": ["pusing"],
+    "expect_zero_rewrites": false,
+    "expected_glossary_locks": []
+  },
+  {
+    "id": "id_false_friend_04",
+    "category": "false_friends",
+    "english_source": "The train arrives at Kuala Lumpur station at noon.",
+    "candidate_malay": "Kereta tiba di stesen Kuala Lumpur pada tengah hari.",
+    "must_contain": ["Kereta api"],
+    "must_not_contain": [],
+    "expect_zero_rewrites": false,
+    "expected_glossary_locks": []
+  },
+  {
+    "id": "id_false_friend_05",
+    "category": "false_friends",
+    "english_source": "The government official spoke at the ceremony.",
+    "candidate_malay": "Pejabat kerajaan berucap pada majlis tersebut.",
+    "must_contain": ["Pegawai kerajaan"],
+    "must_not_contain": ["Pejabat kerajaan"],
+    "expect_zero_rewrites": false,
+    "expected_glossary_locks": []
+  },
+  {
+    "id": "id_false_friend_06",
+    "category": "false_friends",
+    "english_source": "The committee reviewed the archival report.",
+    "candidate_malay": "Komitmen telah menyemak laporan arkib tersebut.",
+    "must_contain": ["Jawatankuasa"],
+    "must_not_contain": ["Komitmen"],
+    "expect_zero_rewrites": false,
+    "expected_glossary_locks": ["committee"]
+  },
+  {
+    "id": "dbp_calque_01",
+    "category": "dbp_calque",
+    "english_source": "The room where the committee meeting was held has been restored.",
+    "candidate_malay": "Bilik di mana mesyuarat jawatankuasa diadakan telah dibaik pulih.",
+    "must_contain": ["Bilik tempat mesyuarat"],
+    "must_not_contain": ["Bilik di mana"],
+    "expect_zero_rewrites": false,
+    "expected_glossary_locks": ["committee"]
+  },
+  {
+    "id": "dbp_calque_02_allow",
+    "category": "dbp_calque",
+    "english_source": "Where is the archive office? The record was not found anywhere.",
+    "candidate_malay": "Di manakah pejabat arkib? Rekod itu tidak ditemui di mana-mana.",
+    "must_contain": ["Di manakah", "di mana-mana"],
+    "must_not_contain": [],
+    "expect_zero_rewrites": true,
+    "expected_glossary_locks": ["archive"]
+  },
+  {
+    "id": "dbp_historical_01",
+    "category": "historical_glossary",
+    "english_source": "Save a backup copy onto an external hard drive for the Federation of Malaya committee.",
+    "candidate_malay": "Simpan salinan sandaran pada pemacu keras luaran untuk jawatankuasa Persekutuan Tanah Melayu.",
+    "must_contain": ["salinan sandaran", "Persekutuan Tanah Melayu"],
+    "must_not_contain": [],
+    "expect_zero_rewrites": true,
+    "expected_glossary_locks": ["backup copy", "external hard drive", "committee"]
+  },
+  {
+    "id": "dbp_mixed_classical_modern",
+    "category": "mixed_classical_modern",
+    "english_source": "This royal letter states archive information at the office.",
+    "candidate_malay": "Maka warkah ini menyatakan informasi arsip di kantor dengan kualitas tinggi.",
+    "must_contain": ["Maka warkah", "maklumat", "arkib", "pejabat", "kualiti"],
+    "must_not_contain": ["informasi", "arsip", "kantor", "kualitas"],
+    "expect_zero_rewrites": false,
+    "expected_glossary_locks": ["archive"]
+  }
+]

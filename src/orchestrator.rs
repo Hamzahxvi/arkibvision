@@ -164,6 +164,41 @@ pub fn append_arkib_ui_envelope(body: &str, is_en: bool, faces_detected: usize) 
     format!("{}\n\n{env}", body.trim_end())
 }
 
+/// Extracts a structured `ArkibUiEnvelope` from a response body containing `<!-- ARKIB_UI:{...} -->`.
+pub fn extract_arkib_ui_envelope(body: &str) -> Option<ArkibUiEnvelope> {
+    let start_marker = "<!-- ARKIB_UI:";
+    let idx = body.find(start_marker)?;
+    let rest = &body[idx + start_marker.len()..];
+    let end = rest.find("-->")?;
+    let json_slice = rest[..end].trim();
+    serde_json::from_str::<ArkibUiEnvelope>(json_slice).ok()
+}
+
+/// Extracts a server-signed consent token from a response body containing `<!-- ARKIB_CONSENT:<tok> -->`.
+pub fn extract_arkib_consent_token(body: &str) -> Option<String> {
+    let start_marker = "<!-- ARKIB_CONSENT:";
+    let idx = body.find(start_marker)?;
+    let rest = &body[idx + start_marker.len()..];
+    let end = rest.find("-->")?;
+    let tok = rest[..end].trim();
+    if tok.is_empty() {
+        None
+    } else {
+        Some(tok.to_string())
+    }
+}
+
+/// Structured Phase 3 orchestrator return type used by both `/api/arkib/v1/analyze`
+/// (frontend-decoupled typed API) and async CPU/GPU workers.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OrchestratorOutcome {
+    pub reply_markdown: String,
+    pub lang: String,
+    pub plan_steps: Vec<String>,
+    pub ui_envelope: Option<ArkibUiEnvelope>,
+    pub consent_challenge: Option<crate::planner::ConsentChallenge>,
+}
+
 // ─── Server-Signed HMAC-SHA256 Guest Consent Nonces (5-minute TTL) ─────────
 
 pub const GUEST_CONSENT_TOKEN_TTL_SECS: u64 = 300;
@@ -9453,7 +9488,8 @@ pub async fn execute_plan(
         return call_layer1_reasoning(base, user_text).await;
     }
 
-    let mut current_image = initial_image_path.unwrap_or_default();
+    let original_image = initial_image_path.clone().unwrap_or_default();
+    let mut current_image = original_image.clone();
     let mut current_text = user_text.to_string();
     let original_prompt_is_en =
         prefers_english_for_image_prompt(&split_prompt_and_attached_doc(user_text).0);
@@ -10050,11 +10086,38 @@ pub async fn execute_plan(
                     .get("target_language")
                     .and_then(Value::as_str)
                     .unwrap_or("ms");
-                let Some(payload_text) = resolve_translation_source_text(
-                    &current_text,
-                    preceding_ocr_ran,
-                    ocr_extracted_text.as_deref(),
-                ) else {
+                let multi_step_visual_source = if !preceding_ocr_ran
+                    && !original_image.is_empty()
+                    && !sections.is_empty()
+                {
+                    let cleaned_prev: String = sections
+                        .iter()
+                        .flat_map(|s| s.lines())
+                        .map(str::trim)
+                        .filter(|l| {
+                            !l.is_empty()
+                                && !l.starts_with("![")
+                                && !l.starts_with("<!--")
+                                && !l.starts_with("[Open in ")
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    let trimmed = cleaned_prev.trim();
+                    if trimmed.is_empty() {
+                        None
+                    } else {
+                        Some(trimmed.to_string())
+                    }
+                } else {
+                    None
+                };
+                let Some(payload_text) = multi_step_visual_source.or_else(|| {
+                    resolve_translation_source_text(
+                        &current_text,
+                        preceding_ocr_ran,
+                        ocr_extracted_text.as_deref(),
+                    )
+                }) else {
                     trace_push(
                         "Translation skipped",
                         "No extracted document text available to translate (user prompt never translated)",
@@ -10402,7 +10465,15 @@ pub async fn execute_plan(
                         });
                         continue;
                     }
-                    if !inspect_enhanced && (current_image.trim().is_empty() || cur_is_enhanced) && refers_to_image_followup {
+                    if !inspect_enhanced
+                        && !original_image.is_empty()
+                        && current_image != original_image
+                        && cur_is_enhanced
+                    {
+                        // Multi-step chain (`RestorePhoto` -> `CheckAuthenticity`): inspect the
+                        // original unmodified upload rather than the restored derivative!
+                        current_image = original_image.clone();
+                    } else if !inspect_enhanced && (current_image.trim().is_empty() || cur_is_enhanced) && refers_to_image_followup {
                         // Prefer the original uploaded image from disk/chat history only for explicit image follow-ups
                         if let Some(orig_img) = resolve_latest_chat_upload_image() {
                             current_image = orig_img;
@@ -12382,20 +12453,73 @@ pub async fn run_orchestrator_turn_with_context(
     image_path: Option<String>,
     ctx: GuestRequestContext,
 ) -> String {
+    run_orchestrator_turn_structured(service, user_text, image_path, ctx, None)
+        .await
+        .reply_markdown
+}
+
+/// Phase 3 structured orchestrator entry point:
+/// 1. Enforces deterministic hard security guardrails (preflight, privacy refusals, Guest face gate).
+/// 2. Runs the hybrid two-stage semantic multi-intent planner (`src/planner.rs`).
+/// 3. Enforces fail-closed Guest HMAC consent across *any* multi-step plan containing `IdentifyFace`.
+/// 4. Executes the multi-step plan cleanly and returns a typed `OrchestratorOutcome` with
+///    `reply_markdown`, `lang`, `plan_steps`, `ui_envelope`, and `consent_challenge`.
+pub async fn run_orchestrator_turn_structured(
+    service: &Arc<ArkibService>,
+    user_text: &str,
+    image_path: Option<String>,
+    ctx: GuestRequestContext,
+    file_inspection: Option<&crate::planner::FileInspection>,
+) -> OrchestratorOutcome {
     let has_img = image_path.as_deref().is_some_and(|p| !p.is_empty());
     let (prompt_only, attached_doc) = split_prompt_and_attached_doc(user_text);
-
-    // Fast deterministic guard for LibreChat background title-generation calls:
-    // prevents Indonesian words ("Publik"/"Arsip") and avoids unnecessary LLM latency.
-    if !has_img && is_chat_title_generation_prompt(&prompt_only) {
-        return build_deterministic_chat_title(&prompt_only);
-    }
-
-    let is_en = if ctx.role == AccessRole::Guest {
+    let is_en_prelim = if ctx.role == AccessRole::Guest {
         prefers_english_for_guest_prompt(&prompt_only)
     } else {
         prefers_english_for_image_prompt(&prompt_only)
     };
+    let lang_str = |en: bool| if en { "en".to_string() } else { "ms".to_string() };
+    let build_outcome = |reply_markdown: String,
+                         en: bool,
+                         plan_steps: Vec<String>,
+                         explicit_challenge: Option<crate::planner::ConsentChallenge>|
+     -> OrchestratorOutcome {
+        let ui_envelope = extract_arkib_ui_envelope(&reply_markdown);
+        let consent_challenge = explicit_challenge.or_else(|| {
+            let tok = extract_arkib_consent_token(&reply_markdown)?;
+            let sha = image_path
+                .as_deref()
+                .and_then(|p| sha256_file_hex(Path::new(p)))
+                .unwrap_or_else(|| "no_image_attached".to_string());
+            Some(crate::planner::ConsentChallenge {
+                token: tok,
+                consent_version: "v1".to_string(),
+                image_sha256: sha,
+                ttl_secs: GUEST_CONSENT_TOKEN_TTL_SECS,
+                message: guest_consent_notice(en),
+            })
+        });
+        OrchestratorOutcome {
+            reply_markdown,
+            lang: lang_str(en),
+            plan_steps,
+            ui_envelope,
+            consent_challenge,
+        }
+    };
+
+    // Fast deterministic guard for LibreChat background title-generation calls:
+    // prevents Indonesian words ("Publik"/"Arsip") and avoids unnecessary LLM latency.
+    if !has_img && is_chat_title_generation_prompt(&prompt_only) {
+        return build_outcome(
+            build_deterministic_chat_title(&prompt_only),
+            is_en_prelim,
+            vec![],
+            None,
+        );
+    }
+
+    let is_en = is_en_prelim;
     if has_img {
         trace_push(
             if ctx.role == AccessRole::Guest {
@@ -12423,37 +12547,31 @@ pub async fn run_orchestrator_turn_with_context(
     }
 
     // Layer 0 pre-flight validation guard (runs BEFORE Guest privacy/refusal & BEFORE any Ollama call):
-    // Catches incomplete templates/placeholders and missing-attachment prompts cleanly.
     if let Some(preflight_msg) = preflight_validate_orchestrator_request(user_text, has_img, is_en) {
         trace_update_last(
             if is_en { "Request needs input" } else { "Permintaan memerlukan maklumat" },
             if is_en { "Prompt requires an attachment or complete query" } else { "Permintaan memerlukan lampiran atau carian lengkap" },
             "done",
         );
-        return preflight_msg;
+        return build_outcome(preflight_msg, is_en, vec![], None);
     }
 
     // Layer 0 fast deterministic privacy, prompt-injection & off-topic guard (<1ms, zero Ollama calls)
     if !has_img && attached_doc.is_none() {
-        // Short bilingual greeting / help-only handler (never hits Tool RAG / dbp_translator / LLM fallback)
         if let Some(greeting_kind) = detect_greeting_kind(&prompt_only) {
+            let g_en = greeting_kind == GreetingKind::En;
             trace_update_last(
-                if greeting_kind == GreetingKind::En {
-                    "Welcome message ready"
-                } else {
-                    "Mesej alu-aluan tersedia"
-                },
-                if greeting_kind == GreetingKind::En {
+                if g_en { "Welcome message ready" } else { "Mesej alu-aluan tersedia" },
+                if g_en {
                     "Returned deterministic ArkibVision welcome card"
                 } else {
                     "Kad alu-aluan ArkibVision deterministik dipaparkan"
                 },
                 "done",
             );
-            return format_welcome_card(greeting_kind);
+            return build_outcome(format_welcome_card(greeting_kind), g_en, vec![], None);
         }
 
-        // Deterministic feature guides from the welcome starter menu (plain language, zero jargon)
         if let Some(guide_kind) = detect_feature_guide_kind(&prompt_only) {
             let p_low = prompt_only.trim().to_ascii_lowercase();
             let guide_is_en = !p_low.starts_with("cara ") && !p_low.starts_with("panduan ");
@@ -12466,10 +12584,14 @@ pub async fn run_orchestrator_turn_with_context(
                 },
                 "done",
             );
-            return format_feature_guide_card(guide_kind, guide_is_en);
+            return build_outcome(
+                format_feature_guide_card(guide_kind, guide_is_en),
+                guide_is_en,
+                vec![],
+                None,
+            );
         }
 
-        // Deterministic upload guide (prevents starter prompts from falling into dbp_translator)
         if is_upload_guide_query(&prompt_only) {
             let p_low = prompt_only.trim().to_ascii_lowercase();
             let guide_is_en = !p_low.starts_with("cara ") && !p_low.starts_with("bagaimana");
@@ -12482,10 +12604,9 @@ pub async fn run_orchestrator_turn_with_context(
                 },
                 "done",
             );
-            return format_upload_guide_card(guide_is_en);
+            return build_outcome(format_upload_guide_card(guide_is_en), guide_is_en, vec![], None);
         }
 
-        // Deterministic uncertainty redirect (never hits Tool RAG / dbp_translator / LLM fallback)
         if is_uncertainty_prompt(&prompt_only) {
             let redirect_is_en = !has_friendly_redirect_bm_cues(&prompt_only);
             trace_update_last(
@@ -12497,7 +12618,12 @@ pub async fn run_orchestrator_turn_with_context(
                 },
                 "done",
             );
-            return format_friendly_redirect_card(FriendlyRedirectKind::Uncertainty, redirect_is_en);
+            return build_outcome(
+                format_friendly_redirect_card(FriendlyRedirectKind::Uncertainty, redirect_is_en),
+                redirect_is_en,
+                vec![],
+                None,
+            );
         }
 
         let is_privacy_probe =
@@ -12524,27 +12650,40 @@ pub async fn run_orchestrator_turn_with_context(
                 "done",
             );
             if is_privacy_probe {
-                return format_guest_scope_or_privacy_refusal_card(&reference, true, is_en);
+                return build_outcome(
+                    format_guest_scope_or_privacy_refusal_card(&reference, true, is_en),
+                    is_en,
+                    vec![],
+                    None,
+                );
             }
-            return format_friendly_redirect_card(FriendlyRedirectKind::OffTopic, redirect_is_en);
+            return build_outcome(
+                format_friendly_redirect_card(FriendlyRedirectKind::OffTopic, redirect_is_en),
+                redirect_is_en,
+                vec![],
+                None,
+            );
         }
 
-        // Clean deterministic public archive overview ("List all public archive profiles", "What records do you have?")
         if is_public_archive_overview_query(&prompt_only) {
             trace_update_last(
                 if is_en { "Public archive overview ready" } else { "Gambaran keseluruhan arkib awam tersedia" },
                 if is_en { "Listed authorized public archive records" } else { "Rekod arkib awam yang dibenarkan disenaraikan" },
                 "done",
             );
-            return format_public_archive_overview_for_prompt(
-                &service.cfg,
-                &prompt_only,
-                ctx.role == AccessRole::Staff,
+            return build_outcome(
+                format_public_archive_overview_for_prompt(
+                    &service.cfg,
+                    &prompt_only,
+                    ctx.role == AccessRole::Staff,
+                    is_en,
+                ),
                 is_en,
+                vec!["search_archive".to_string()],
+                None,
             );
         }
 
-        // Single-turn Next Steps profile follow-ups (Summarize / Archival Citation / Related Records)
         if let Some(action_reply) = try_handle_profile_action_query(
             service,
             &prompt_only,
@@ -12556,11 +12695,10 @@ pub async fn run_orchestrator_turn_with_context(
                 if is_en { "Generated deterministic response from public fields" } else { "Jawapan deterministik dijana daripada medan awam" },
                 "done",
             );
-            return action_reply;
+            return build_outcome(action_reply, is_en, vec!["search_archive".to_string()], None);
         }
     }
 
-    // Fast archival relationship & place/document/event query path (text-only, fail-closed Guest vs Staff)
     if !has_img
         && attached_doc.is_none()
         && let Some(rel_reply) = try_handle_archival_relation_or_entity_query(
@@ -12575,15 +12713,10 @@ pub async fn run_orchestrator_turn_with_context(
             if is_en { "Returned authorized related archive records" } else { "Rekod arkib berkaitan yang dibenarkan dipaparkan" },
             "done",
         );
-        return rel_reply;
+        return build_outcome(rel_reply, is_en, vec!["search_archive".to_string()], None);
     }
 
     // Fail-closed Guest Mode governance gate:
-    // - Allows text-only `public_archive` lookups & sticky public follow-ups cleanly.
-    // - Denies prohibited identity/description queries & restricted follow-ups immediately.
-    // - Enforces server-side consent before YuNet / patch32_v1.onnx / qwen3-vl:4b.
-    // - Short-circuits before VLM whenever ANY human face is detected in Guest Mode.
-    // - Allows non-face restoration, Jawi HTR, OCR, translation, and PDF uploads to pass through.
     if ctx.role == AccessRole::Guest {
         let sticky = ctx.prior_guest_face_turn || is_guest_session_face_sticky(&ctx.session_id_hash);
         let should_gate = guest_turn_requires_face_gate(user_text, has_img, sticky)
@@ -12600,9 +12733,15 @@ pub async fn run_orchestrator_turn_with_context(
             )
             .await
         {
-            return guest_reply;
+            let steps = if has_img {
+                vec!["identify_face".to_string()]
+            } else {
+                vec!["search_archive".to_string()]
+            };
+            return build_outcome(guest_reply, is_en, steps, None);
         }
     }
+
     // Staff "View All Stored Photos" gallery (zero live Ollama vision calls!)
     if ctx.role == AccessRole::Staff
         && !has_img
@@ -12621,13 +12760,18 @@ pub async fn run_orchestrator_turn_with_context(
             },
             "done",
         );
-        return format_all_profile_photos_card(
-            &service.cfg,
-            &matched_name,
-            &profile,
-            &photos,
-            true,
+        return build_outcome(
+            format_all_profile_photos_card(
+                &service.cfg,
+                &matched_name,
+                &profile,
+                &photos,
+                true,
+                is_en,
+            ),
             is_en,
+            vec!["search_archive".to_string()],
+            None,
         );
     }
 
@@ -12650,25 +12794,77 @@ pub async fn run_orchestrator_turn_with_context(
             },
             "done",
         );
-        return format_tagged_photo_search_card(
-            &service.cfg,
-            &matched_name,
-            &profile,
-            &tokens,
-            &hits,
-            true,
+        return build_outcome(
+            format_tagged_photo_search_card(
+                &service.cfg,
+                &matched_name,
+                &profile,
+                &tokens,
+                &hits,
+                true,
+                is_en,
+            ),
             is_en,
+            vec!["search_archive".to_string()],
+            None,
         );
     }
 
     if let Some(meta_reply) = try_handle_meta_command(service, user_text, image_path.as_deref()).await {
         trace_update_last("Menyemak permintaan...", "Selesai", "done");
-        return meta_reply;
+        return build_outcome(meta_reply, is_en, vec![], None);
     }
-    let mut plan = plan_deterministic(user_text, has_img);
 
-    // Default catch-all friendly redirect for unrecognized text-only prompts (memes, brainrot slang,
-    // gibberish, unrelated chitchat): never route to `dbp_translator` or `qwen3-vl:4b`.
+    // Phase 3 Hybrid Two-Stage Semantic Multi-Intent Planner (`src/planner.rs`)
+    let sem_plan =
+        crate::planner::plan_hybrid(&service.http, &service.cfg, user_text, has_img, file_inspection)
+            .await;
+
+    // Fail-closed multi-step Guest biometric consent gate:
+    // If ANY step in a multi-step plan includes `IdentifyFace` without a verified HMAC consent token,
+    // halt BEFORE biometric (or any other) execution and return the signed consent challenge.
+    if let Err(challenge) = crate::planner::enforce_plan_guest_consent(
+        &sem_plan,
+        &ctx,
+        image_path.as_deref(),
+        is_en,
+    ) {
+        let reference = next_guest_face_reference();
+        trace_update_last(
+            if is_en { "Checking guest session policy" } else { "Menyemak dasar sesi tetamu" },
+            if is_en {
+                "Multi-step plan halted: signed Guest biometric consent required"
+            } else {
+                "Pelan berbilang langkah dihentikan: persetujuan biometrik tetamu diperlukan"
+            },
+            "done",
+        );
+        append_guest_face_audit(
+            &service.cfg.project_root.join("data"),
+            &GuestFaceAuditRecord {
+                reference,
+                guest_session_id: ctx.session_id_hash.clone(),
+                role: "guest".to_string(),
+                status: GuestFaceStatus::ConsentRequired.as_en_label().to_string(),
+                confidence_band: ConfidenceBand::None.as_str().to_string(),
+                timestamp: chrono::Utc::now().to_rfc3339(),
+                policy_decision: "multi_step_consent_required".to_string(),
+                consent_granted: false,
+                consent_version: ctx.consent_version.clone(),
+            },
+        );
+        let reply = guest_consent_notice_with_token(is_en, Some(&challenge.token));
+        return build_outcome(reply, is_en, sem_plan.step_names(), Some(challenge));
+    }
+
+    let mut plan = if !sem_plan.steps.is_empty() {
+        sem_plan.to_orchestrator_plan(has_img, &prompt_only)
+    } else {
+        plan_deterministic(user_text, has_img)
+    };
+    let mut plan_step_names = sem_plan.step_names();
+
+    // Default catch-all friendly redirect for unrecognized text-only prompts
     if !has_img
         && attached_doc.is_none()
         && plan.steps.is_empty()
@@ -12685,11 +12881,15 @@ pub async fn run_orchestrator_turn_with_context(
             },
             "done",
         );
-        return format_friendly_redirect_card(FriendlyRedirectKind::OffTopic, redirect_is_en);
+        return build_outcome(
+            format_friendly_redirect_card(FriendlyRedirectKind::OffTopic, redirect_is_en),
+            redirect_is_en,
+            vec![],
+            None,
+        );
     }
 
     // Layer 1A — Tool & Skill RAG + Hybrid BM25/Cosine RRF Rerank (nomic-embed-text, ~25ms)
-    // Automatically routes open-ended/semantic queries to the top matching specialist or saved skill!
     if plan.steps.is_empty() && !user_text.trim().is_empty() {
         let data_dir = service.cfg.project_root.join("data");
         let hits = crate::rag_router::retrieve_top_tools(&data_dir, user_text, has_img, 2).await;
@@ -12707,6 +12907,7 @@ pub async fn run_orchestrator_turn_with_context(
                 plan.steps.push(crate::rag_router::hit_to_skill_step(top));
                 plan.reasoning = format!("Tool RAG reranked `{}` (score {:.2})", top.agent, top.score);
             }
+            plan_step_names = plan.steps.iter().map(|s| s.agent.clone()).collect();
         }
     }
 
@@ -12725,7 +12926,12 @@ pub async fn run_orchestrator_turn_with_context(
                 if is_en { "Blocked image-only tool because no image was attached" } else { "Alat imej sahaja disekat kerana tiada imej dilampirkan" },
                 "done",
             );
-            return format_guest_scope_or_privacy_refusal_card(&reference, false, is_en);
+            return build_outcome(
+                format_guest_scope_or_privacy_refusal_card(&reference, false, is_en),
+                is_en,
+                vec![],
+                None,
+            );
         }
     }
 
@@ -12754,10 +12960,22 @@ pub async fn run_orchestrator_turn_with_context(
                 consent_version: ctx.consent_version.clone(),
             },
         );
-        return format_guest_face_card(GuestFaceStatus::NotPermitted, &reference, is_en);
+        return build_outcome(
+            format_guest_face_card(GuestFaceStatus::NotPermitted, &reference, is_en),
+            is_en,
+            plan_step_names,
+            None,
+        );
     }
 
-    execute_plan(service, plan, user_text, image_path).await
+    if plan_step_names.is_empty() {
+        plan_step_names = plan.steps.iter().map(|s| s.agent.clone()).collect();
+    }
+    let mut reply = execute_plan(service, plan, user_text, image_path.clone()).await;
+    if has_img && !reply.contains("<!-- ARKIB_UI:") {
+        reply = append_arkib_ui_envelope(&reply, is_en, 0);
+    }
+    build_outcome(reply, is_en, plan_step_names, None)
 }
 
 #[cfg(test)]

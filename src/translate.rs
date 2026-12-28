@@ -49,14 +49,14 @@ fn parse_tsv_lexicon(embedded: &str, disk_rel_path: &str) -> Vec<(String, String
     pairs
 }
 
-fn dbp_glossary_entries() -> &'static [(String, String)] {
+pub fn dbp_glossary_entries() -> &'static [(String, String)] {
     static GLOSSARY: OnceLock<Vec<(String, String)>> = OnceLock::new();
     GLOSSARY
         .get_or_init(|| parse_tsv_lexicon(EMBEDDED_DBP_GLOSSARY_TSV, "data/lexicon/dbp_glossary.tsv"))
         .as_slice()
 }
 
-fn id_to_my_gate_entries() -> &'static [(String, String)] {
+pub fn id_to_my_gate_entries() -> &'static [(String, String)] {
     static GATE: OnceLock<Vec<(String, String)>> = OnceLock::new();
     GATE.get_or_init(|| {
         parse_tsv_lexicon(EMBEDDED_ID_TO_MY_GATE_TSV, "data/lexicon/id_to_my_gate.tsv")

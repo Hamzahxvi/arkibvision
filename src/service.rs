@@ -30,6 +30,7 @@ use crate::metadata::{
 };
 use crate::monitor::{ArchiveCounts, SystemMonitor};
 use crate::ocr_pipeline::{analyze_layout_and_route, run_specialized_recognition_and_postcorrect};
+use crate::queue::JobQueueBackend;
 use crate::storage::StorageBackend;
 use crate::vector_store::{FacePoint, VectorStore};
 use crate::vision_ops::{
@@ -144,6 +145,7 @@ pub struct ArkibService {
     pub store: Arc<VectorStore>,
     pub location_store: Arc<VectorStore>,
     pub storage: Arc<StorageBackend>,
+    pub queue: Arc<JobQueueBackend>,
     pub monitor: Arc<SystemMonitor>,
     pub http: reqwest::Client,
     id_cache: Mutex<Vec<CacheEntry>>,
@@ -275,12 +277,23 @@ fn format_profile_markdown(display_profile: &Value, photos_only: bool) -> String
 impl ArkibService {
     pub fn new(cfg: AppConfig) -> Result<Self, String> {
         let storage = Arc::new(StorageBackend::json_fallback(&cfg));
-        Self::new_with_storage(cfg, storage)
+        let queue = Arc::new(JobQueueBackend::local_fallback());
+        Self::new_with_backends(cfg, storage, queue)
     }
 
+    #[allow(dead_code)]
     pub fn new_with_storage(
         cfg: AppConfig,
         storage: Arc<StorageBackend>,
+    ) -> Result<Self, String> {
+        let queue = Arc::new(JobQueueBackend::local_fallback());
+        Self::new_with_backends(cfg, storage, queue)
+    }
+
+    pub fn new_with_backends(
+        cfg: AppConfig,
+        storage: Arc<StorageBackend>,
+        queue: Arc<JobQueueBackend>,
     ) -> Result<Self, String> {
         ensure_default_location_groups(&cfg);
         ensure_default_locations(&cfg);
@@ -310,6 +323,7 @@ impl ArkibService {
             store,
             location_store,
             storage,
+            queue,
             monitor,
             http,
             id_cache: Mutex::new(Vec::new()),

@@ -18,3 +18,6 @@ models/llama.cpp/
 models/Modelfile.jawi-ocr-qwen-v2-direct
 tools/upscaler/
 tools/llama-server/
+models/
+data/temp_chat_uploads/
+*.safetensors

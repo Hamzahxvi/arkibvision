@@ -1,0 +1,21 @@
+{
+  "name": "baca_jawi_dbp",
+  "slug": "baca_jawi_dbp",
+  "description": "Saved from workflow: اين ميجا ساي",
+  "version": 1,
+  "created_at": 1797384473,
+  "updated_at": 1797384473,
+  "steps": [
+    {
+      "agent": "jawi_htr",
+      "action": "decode_jawi",
+      "params": {}
+    }
+  ],
+  "guards": [
+    "no_arabic_harakat",
+    "anti_indonesian_dbp_gate",
+    "tier2_draft_review"
+  ],
+  "status": "APPROVED"
+}

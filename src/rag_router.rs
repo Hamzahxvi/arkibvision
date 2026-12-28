@@ -44,7 +44,7 @@ pub fn builtin_agent_cards() -> Vec<AgentCard> {
             kind: "specialist".into(),
             agent: "jawi_htr".into(),
             default_action: "decode_jawi".into(),
-            description: "Read, transcribe, decode handwritten or printed Jawi script, classical Malay manuscript, hikayat, surat lama, tulisan Jawi to Rumi DBP, Kraken HTR, unvocalized Jawi letters چ ڠ ڤ ݢ ۏ ڽ.".into(),
+            description: "Read, transcribe, decode handwritten or printed Jawi script, classical Malay manuscript, hikayat, surat lama, papan tanda tulisan Jawi, akhbar Utusan Melayu, tukar tulisan Jawi ke Rumi DBP, Kraken HTR, unvocalized Jawi letters چ ڠ ڤ ݢ ۏ ڽ.".into(),
             requires_image: false,
         },
         AgentCard {
@@ -52,7 +52,7 @@ pub fn builtin_agent_cards() -> Vec<AgentCard> {
             kind: "specialist".into(),
             agent: "document_ocr".into(),
             default_action: "ocr_document".into(),
-            description: "Extract printed text from PDF, scanned letter, form, receipt, table, English or Rumi document OCR using PyMuPDF ImageMagick PaddleOCR.".into(),
+            description: "Extract printed text from PDF, scanned letter, form, borang rasmi, receipt, resit, table, jadual, English or Rumi document OCR using PyMuPDF ImageMagick PaddleOCR, Intelligent Document Processing IDP, Named Entity Recognition NER, OMR checkbox detection, W3C hOCR layout export.".into(),
             requires_image: true,
         },
         AgentCard {
@@ -60,7 +60,7 @@ pub fn builtin_agent_cards() -> Vec<AgentCard> {
             kind: "specialist".into(),
             agent: "dbp_translator".into(),
             default_action: "translate_ms".into(),
-            description: "Translate English to Standard Bahasa Melayu Malaysia DBP ms-MY, terjemah bahasa Melayu rasmi, fix Indonesian language leakage (kantor, bisa, karena, formulir, kualitas).".into(),
+            description: "Translate English to Standard Bahasa Melayu Malaysia DBP ms-MY, terjemah terjemahkan bahasa Melayu rasmi piawaian DBP, convert English caption, fix Indonesian language leakage (kantor, bisa, karena, formulir, kualitas, kebocoran bahasa Indonesia).".into(),
             requires_image: false,
         },
         AgentCard {
@@ -68,7 +68,7 @@ pub fn builtin_agent_cards() -> Vec<AgentCard> {
             kind: "specialist".into(),
             agent: "image_restoration".into(),
             default_action: "auto".into(),
-            description: "Enhance, clean, sharpen, upscale 2x 4x blurry photo, yellowed faded manuscript cleaning, signboard ROI crop, restore blurry human face portrait CodeFormer, assess image quality damage conservation.".into(),
+            description: "Enhance, clean, sharpen, upscale 2x 4x blurry photo, pulihkan baiki gambar potret foto kabur rosak, yellowed faded manuscript cleaning, bersihkan kertas manuskrip lama kekuningan pudar pemuliharaan, remove stains flatten illumination, signboard ROI crop, restore blurry human face portrait CodeFormer, assess image quality damage conservation.".into(),
             requires_image: true,
         },
         AgentCard {
@@ -76,7 +76,7 @@ pub fn builtin_agent_cards() -> Vec<AgentCard> {
             kind: "specialist".into(),
             agent: "face_biometrics".into(),
             default_action: "identify_faces".into(),
-            description: "Identify person face in photo, siapa individu dalam gambar, biometric face recognition YuNet MobileFaceNet, search archival identity directory and reference photos.".into(),
+            description: "Identify person face in photo, siapa individu tokoh dalam gambar sejarah, cam kenal pasti wajah biometrik, biometric face recognition YuNet MobileFaceNet, detect human faces group photograph, search archival identity directory and reference photos.".into(),
             requires_image: false,
         },
         AgentCard {
@@ -84,7 +84,7 @@ pub fn builtin_agent_cards() -> Vec<AgentCard> {
             kind: "specialist".into(),
             agent: "media_forensics".into(),
             default_action: "detect_authenticity".into(),
-            description: "Check if image is fake, edited, tampered, spliced, AI generated, deepfake, authenticity forensics C2PA EXIF DQT ELA copy-move, verify SHA-256 archive integrity checksum.".into(),
+            description: "Check if image is fake, edited, tampered, spliced, AI generated, deepfake, semak ketulenan gambar palsu diubah suai disunting dijana AI, authenticity forensics C2PA EXIF DQT ELA copy-move provenance, verify sahkan SHA-256 archive integrity integriti fail checksum.".into(),
             requires_image: false,
         },
         AgentCard {
@@ -92,7 +92,7 @@ pub fn builtin_agent_cards() -> Vec<AgentCard> {
             kind: "specialist".into(),
             agent: "archive_catalog".into(),
             default_action: "search_documents".into(),
-            description: "Search archived documents cross-script Rumi and Jawi, cari rekod dokumen lokasi arkib, list identities, check system health status.".into(),
+            description: "Search archived documents cross-script Rumi and Jawi, cari rekod dokumen simpanan katalog lokasi arkib merentas tulisan, list senarai identiti enrolled archival identities, check semak system health status kesihatan sistem.".into(),
             requires_image: false,
         },
     ]
@@ -401,8 +401,81 @@ pub fn hit_to_skill_step(hit: &RerankHit) -> SkillStep {
 }
 
 #[cfg(test)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EvalQuery {
+    pub id: String,
+    pub category: String,
+    pub query: String,
+    pub expected_targets: Vec<String>,
+    #[serde(default)]
+    pub has_image: bool,
+}
+
+#[cfg(test)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct EvalMetrics {
+    pub count: usize,
+    pub recall_at_1: f64,
+    pub recall_at_3: f64,
+    pub recall_at_5: f64,
+    pub mrr: f64,
+    pub ndcg_at_5: f64,
+}
+
+/// Binary hit-rate Recall@K: 1.0 if any expected target appears within the top-K ranked IDs.
+#[cfg(test)]
+pub fn compute_recall_at_k(ranked_ids: &[String], expected: &[String], k: usize) -> f64 {
+    if expected.is_empty() || k == 0 {
+        return 0.0;
+    }
+    let exp_set: HashSet<&str> = expected.iter().map(String::as_str).collect();
+    if ranked_ids.iter().take(k).any(|id| exp_set.contains(id.as_str())) {
+        1.0
+    } else {
+        0.0
+    }
+}
+
+/// Mean Reciprocal Rank (single query): 1 / rank of first relevant target (1-indexed), or 0.0 if absent.
+#[cfg(test)]
+pub fn compute_reciprocal_rank(ranked_ids: &[String], expected: &[String]) -> f64 {
+    if expected.is_empty() {
+        return 0.0;
+    }
+    let exp_set: HashSet<&str> = expected.iter().map(String::as_str).collect();
+    for (idx, id) in ranked_ids.iter().enumerate() {
+        if exp_set.contains(id.as_str()) {
+            return 1.0 / ((idx + 1) as f64);
+        }
+    }
+    0.0
+}
+
+/// Normalized Discounted Cumulative Gain at K (`NDCG@K`) with binary relevance.
+#[cfg(test)]
+pub fn compute_ndcg_at_k(ranked_ids: &[String], expected: &[String], k: usize) -> f64 {
+    if expected.is_empty() || k == 0 {
+        return 0.0;
+    }
+    let exp_set: HashSet<&str> = expected.iter().map(String::as_str).collect();
+    let mut dcg = 0.0;
+    for (idx, id) in ranked_ids.iter().take(k).enumerate() {
+        if exp_set.contains(id.as_str()) {
+            dcg += 1.0 / ((idx + 2) as f64).log2();
+        }
+    }
+    let ideal_hits = exp_set.len().min(k);
+    let mut idcg = 0.0;
+    for idx in 0..ideal_hits {
+        idcg += 1.0 / ((idx + 2) as f64).log2();
+    }
+    if idcg > 0.0 { dcg / idcg } else { 0.0 }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeMap;
 
     #[test]
     fn test_hybrid_rerank_selects_right_specialist_agents() {
@@ -430,4 +503,380 @@ mod tests {
         assert_eq!(h4[0].agent, "face_biometrics");
         assert!(h4[0].semantic_score > 0.99);
     }
+
+    #[test]
+    fn test_rag_retrieval_eval_50_metrics() {
+        let eval_path = Path::new("data/eval/rag_retrieval_eval_50.json");
+        let raw = std::fs::read_to_string(eval_path)
+            .expect("data/eval/rag_retrieval_eval_50.json must exist");
+        let queries: Vec<EvalQuery> =
+            serde_json::from_str(&raw).expect("valid 50-query RAG eval JSON");
+        assert_eq!(queries.len(), 50, "Evaluation dataset must contain exactly 50 queries");
+
+        let cards = builtin_agent_cards();
+        let use_live_embed = std::env::var("ARKIB_EVAL_LIVE_EMBED")
+            .map(|v| v.trim() == "1" || v.eq_ignore_ascii_case("true"))
+            .unwrap_or(false);
+
+        let rt = if use_live_embed {
+            Some(tokio::runtime::Runtime::new().expect("tokio runtime for live embed eval"))
+        } else {
+            None
+        };
+
+        let card_embs: Vec<Option<Vec<f32>>> = if let Some(ref runtime) = rt {
+            runtime.block_on(async {
+                let mut out = Vec::with_capacity(cards.len());
+                for c in &cards {
+                    out.push(embed_text_cached(&c.description).await);
+                }
+                out
+            })
+        } else {
+            vec![None; cards.len()]
+        };
+
+        let mut overall = EvalMetrics::default();
+        let mut by_cat: BTreeMap<String, EvalMetrics> = BTreeMap::new();
+        let mut missed_top1: Vec<(String, String, Vec<String>, Vec<String>)> = Vec::new();
+
+        for q in &queries {
+            let q_emb: Option<Vec<f32>> = if let Some(ref runtime) = rt {
+                runtime.block_on(embed_text_cached(&q.query))
+            } else {
+                None
+            };
+            let hits = hybrid_rerank_cards(
+                &q.query,
+                &cards,
+                q_emb.as_deref(),
+                &card_embs,
+                q.has_image,
+                5,
+            );
+            let ranked_ids: Vec<String> = hits.into_iter().map(|h| h.id).collect();
+            let r1 = compute_recall_at_k(&ranked_ids, &q.expected_targets, 1);
+            let r3 = compute_recall_at_k(&ranked_ids, &q.expected_targets, 3);
+            let r5 = compute_recall_at_k(&ranked_ids, &q.expected_targets, 5);
+            let rr = compute_reciprocal_rank(&ranked_ids, &q.expected_targets);
+            let ndcg5 = compute_ndcg_at_k(&ranked_ids, &q.expected_targets, 5);
+
+            if r1 < 1.0 {
+                missed_top1.push((
+                    q.id.clone(),
+                    q.query.clone(),
+                    q.expected_targets.clone(),
+                    ranked_ids.iter().take(3).cloned().collect(),
+                ));
+            }
+
+            overall.count += 1;
+            overall.recall_at_1 += r1;
+            overall.recall_at_3 += r3;
+            overall.recall_at_5 += r5;
+            overall.mrr += rr;
+            overall.ndcg_at_5 += ndcg5;
+
+            let c = by_cat.entry(q.category.clone()).or_default();
+            c.count += 1;
+            c.recall_at_1 += r1;
+            c.recall_at_3 += r3;
+            c.recall_at_5 += r5;
+            c.mrr += rr;
+            c.ndcg_at_5 += ndcg5;
+        }
+
+        let finalize = |m: &mut EvalMetrics| {
+            let n = m.count.max(1) as f64;
+            m.recall_at_1 /= n;
+            m.recall_at_3 /= n;
+            m.recall_at_5 /= n;
+            m.mrr /= n;
+            m.ndcg_at_5 /= n;
+        };
+        finalize(&mut overall);
+        for m in by_cat.values_mut() {
+            finalize(m);
+        }
+
+        println!(
+            "\n=== ArkibVision Hybrid RAG + RRF Retrieval Eval (n={}, mode={}) ===",
+            overall.count,
+            if use_live_embed { "live_nomic_embed" } else { "deterministic_bm25_rrf" }
+        );
+        println!(
+            "{:<24} {:>4} {:>8} {:>8} {:>8} {:>8} {:>8}",
+            "Category", "N", "R@1", "R@3", "R@5", "MRR", "NDCG@5"
+        );
+        for (cat, m) in &by_cat {
+            println!(
+                "{:<24} {:>4} {:>7.1}% {:>7.1}% {:>7.1}% {:>8.4} {:>8.4}",
+                cat,
+                m.count,
+                m.recall_at_1 * 100.0,
+                m.recall_at_3 * 100.0,
+                m.recall_at_5 * 100.0,
+                m.mrr,
+                m.ndcg_at_5
+            );
+        }
+        println!(
+            "{:<24} {:>4} {:>7.1}% {:>7.1}% {:>7.1}% {:>8.4} {:>8.4}",
+            "OVERALL",
+            overall.count,
+            overall.recall_at_1 * 100.0,
+            overall.recall_at_3 * 100.0,
+            overall.recall_at_5 * 100.0,
+            overall.mrr,
+            overall.ndcg_at_5
+        );
+        if !missed_top1.is_empty() {
+            println!("Missed @1 ({}):", missed_top1.len());
+            for (id, q, exp, got) in &missed_top1 {
+                println!("  - {id}: expected={exp:?} got_top3={got:?} | query=\"{q}\"");
+            }
+        } else {
+            println!("Missed @1: 0 (100% top-1 accuracy!)");
+        }
+
+        assert!(
+            overall.recall_at_3 >= 0.90,
+            "Recall@3 {:.4} below 0.90 threshold",
+            overall.recall_at_3
+        );
+        assert!(
+            overall.mrr >= 0.85,
+            "MRR {:.4} below 0.85 threshold",
+            overall.mrr
+        );
+        assert!(
+            overall.ndcg_at_5 >= 0.85,
+            "NDCG@5 {:.4} below 0.85 threshold",
+            overall.ndcg_at_5
+        );
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Held-out evaluation + ablation (lexical-only vs hashed-dense-only vs RRF fusion).
+    // The held-out set (`rag_retrieval_heldout_40.json`) was written AFTER the agent cards were
+    // frozen and the cards were NOT tuned against it. The "dense" side is an offline deterministic
+    // hashed character-n-gram embedding (a weak proxy for `nomic-embed-text`), so the ablation is
+    // reproducible without Ollama. Absolute numbers will differ with the live embedding model.
+    // ---------------------------------------------------------------------------------------------
+
+    fn fnv1a(s: &str) -> u64 {
+        let mut h = 0xcbf2_9ce4_8422_2325u64;
+        for b in s.as_bytes() {
+            h ^= u64::from(*b);
+            h = h.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        h
+    }
+
+    fn hashed_ngram_embedding(text: &str, dim: usize) -> Vec<f32> {
+        let mut v = vec![0f32; dim];
+        for tok in tokenize(text) {
+            v[(fnv1a(&tok) as usize) % dim] += 1.0;
+            let padded: Vec<char> = format!("^{tok}$").chars().collect();
+            for w in padded.windows(3) {
+                let g: String = w.iter().collect();
+                v[(fnv1a(&g) as usize) % dim] += 0.5;
+            }
+        }
+        for x in &mut v {
+            if *x > 0.0 {
+                *x = 1.0 + x.ln();
+            }
+        }
+        let n = v.iter().map(|x| x * x).sum::<f32>().sqrt();
+        if n > 0.0 {
+            for x in &mut v {
+                *x /= n;
+            }
+        }
+        v
+    }
+
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    enum RetrievalSystem {
+        LexicalOnly,
+        DenseOnly,
+        RrfFused,
+    }
+
+    impl RetrievalSystem {
+        fn label(self) -> &'static str {
+            match self {
+                Self::LexicalOnly => "BM25/lexical only",
+                Self::DenseOnly => "hashed dense only",
+                Self::RrfFused => "RRF fusion",
+            }
+        }
+    }
+
+    fn rank_ids_for(
+        system: RetrievalSystem,
+        q: &EvalQuery,
+        cards: &[AgentCard],
+        card_embs: &[Option<Vec<f32>>],
+    ) -> Vec<String> {
+        let q_emb = hashed_ngram_embedding(&q.query, 512);
+        match system {
+            RetrievalSystem::LexicalOnly => {
+                let none: Vec<Option<Vec<f32>>> = vec![None; cards.len()];
+                hybrid_rerank_cards(&q.query, cards, None, &none, q.has_image, 5)
+                    .into_iter()
+                    .map(|h| h.id)
+                    .collect()
+            }
+            RetrievalSystem::DenseOnly => {
+                let mut scored: Vec<(f64, String)> = cards
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, c)| q.has_image || !c.requires_image)
+                    .map(|(i, c)| {
+                        let s = card_embs
+                            .get(i)
+                            .and_then(|o| o.as_deref())
+                            .map(|ce| cosine_similarity(&q_emb, ce))
+                            .unwrap_or(0.0);
+                        (s, c.id.clone())
+                    })
+                    .collect();
+                scored.sort_by(|a, b| b.0.total_cmp(&a.0));
+                scored.into_iter().take(5).map(|(_, id)| id).collect()
+            }
+            RetrievalSystem::RrfFused => {
+                hybrid_rerank_cards(&q.query, cards, Some(&q_emb), card_embs, q.has_image, 5)
+                    .into_iter()
+                    .map(|h| h.id)
+                    .collect()
+            }
+        }
+    }
+
+    fn score_queries(
+        system: RetrievalSystem,
+        queries: &[EvalQuery],
+        cards: &[AgentCard],
+        card_embs: &[Option<Vec<f32>>],
+    ) -> (EvalMetrics, BTreeMap<String, EvalMetrics>, Vec<String>) {
+        let mut overall = EvalMetrics::default();
+        let mut by_cat: BTreeMap<String, EvalMetrics> = BTreeMap::new();
+        let mut misses = Vec::new();
+        for q in queries {
+            let ids = rank_ids_for(system, q, cards, card_embs);
+            let r1 = compute_recall_at_k(&ids, &q.expected_targets, 1);
+            let r3 = compute_recall_at_k(&ids, &q.expected_targets, 3);
+            let r5 = compute_recall_at_k(&ids, &q.expected_targets, 5);
+            let rr = compute_reciprocal_rank(&ids, &q.expected_targets);
+            let nd = compute_ndcg_at_k(&ids, &q.expected_targets, 5);
+            if r1 < 1.0 {
+                misses.push(format!(
+                    "{} \"{}\" expected={:?} got_top3={:?}",
+                    q.id,
+                    q.query,
+                    q.expected_targets,
+                    ids.iter().take(3).collect::<Vec<_>>()
+                ));
+            }
+            for m in [&mut overall, by_cat.entry(q.category.clone()).or_default()] {
+                m.count += 1;
+                m.recall_at_1 += r1;
+                m.recall_at_3 += r3;
+                m.recall_at_5 += r5;
+                m.mrr += rr;
+                m.ndcg_at_5 += nd;
+            }
+        }
+        let fin = |m: &mut EvalMetrics| {
+            let n = m.count.max(1) as f64;
+            m.recall_at_1 /= n;
+            m.recall_at_3 /= n;
+            m.recall_at_5 /= n;
+            m.mrr /= n;
+            m.ndcg_at_5 /= n;
+        };
+        fin(&mut overall);
+        for m in by_cat.values_mut() {
+            fin(m);
+        }
+        (overall, by_cat, misses)
+    }
+
+    #[test]
+    fn test_rag_heldout_ablation_lexical_vs_dense_vs_rrf() {
+        let load = |p: &str| -> Vec<EvalQuery> {
+            serde_json::from_str(&std::fs::read_to_string(p).expect("eval json exists"))
+                .expect("valid eval json")
+        };
+        let dev = load("data/eval/rag_retrieval_eval_50.json");
+        let held = load("data/eval/rag_retrieval_heldout_40.json");
+        assert_eq!(held.len(), 40);
+
+        let cards = builtin_agent_cards();
+        let card_embs: Vec<Option<Vec<f32>>> = cards
+            .iter()
+            .map(|c| Some(hashed_ngram_embedding(&c.description, 512)))
+            .collect();
+
+        println!("\n=== Retrieval ablation (offline deterministic; dense = hashed char-ngram proxy) ===");
+        println!(
+            "{:<8} {:<20} {:>4} {:>7} {:>7} {:>7} {:>7} {:>7}",
+            "Set", "System", "N", "R@1", "R@3", "R@5", "MRR", "NDCG@5"
+        );
+        let mut held_rrf = None;
+        let mut held_lex = None;
+        for (set_name, set) in [("dev-50", &dev), ("held-40", &held)] {
+            for sys in [
+                RetrievalSystem::LexicalOnly,
+                RetrievalSystem::DenseOnly,
+                RetrievalSystem::RrfFused,
+            ] {
+                let (m, by_cat, misses) = score_queries(sys, set, &cards, &card_embs);
+                println!(
+                    "{:<8} {:<20} {:>4} {:>6.1}% {:>6.1}% {:>6.1}% {:>7.3} {:>7.3}",
+                    set_name,
+                    sys.label(),
+                    m.count,
+                    m.recall_at_1 * 100.0,
+                    m.recall_at_3 * 100.0,
+                    m.recall_at_5 * 100.0,
+                    m.mrr,
+                    m.ndcg_at_5
+                );
+                if set_name == "held-40" && sys == RetrievalSystem::RrfFused {
+                    println!("  held-out RRF per category:");
+                    for (cat, cm) in &by_cat {
+                        println!(
+                            "    {:<18} n={:<2} R@1={:>5.1}% R@3={:>5.1}% MRR={:.3}",
+                            cat,
+                            cm.count,
+                            cm.recall_at_1 * 100.0,
+                            cm.recall_at_3 * 100.0,
+                            cm.mrr
+                        );
+                    }
+                    println!("  held-out RRF misses @1 ({}):", misses.len());
+                    for m in &misses {
+                        println!("    - {m}");
+                    }
+                    held_rrf = Some(m.clone());
+                }
+                if set_name == "held-40" && sys == RetrievalSystem::LexicalOnly {
+                    held_lex = Some(m.clone());
+                }
+            }
+        }
+        let held_rrf = held_rrf.expect("held-out RRF scored");
+        let held_lex = held_lex.expect("held-out lexical scored");
+        // Regression floors (set from observed results with margin; NOT a claim of generalisation).
+        assert!(held_rrf.recall_at_3 >= HELDOUT_RRF_RECALL3_FLOOR, "held-out RRF Recall@3 regressed: {:.3}", held_rrf.recall_at_3);
+        assert!(held_rrf.mrr >= HELDOUT_RRF_MRR_FLOOR, "held-out RRF MRR regressed: {:.3}", held_rrf.mrr);
+        // Fusion should not be worse than lexical-only on the held-out set.
+        assert!(held_rrf.mrr + 1e-9 >= held_lex.mrr - 0.05, "RRF fusion materially worse than lexical-only");
+    }
+
+    const HELDOUT_RRF_RECALL3_FLOOR: f64 = 0.78;
+    const HELDOUT_RRF_MRR_FLOOR: f64 = 0.68;
 }

@@ -53,8 +53,12 @@ function Ensure-ArkibScheduledTask {
         [Parameter(Mandatory)][string]$Executable,
         [Parameter(Mandatory)][string]$WorkingDirectory
     )
+    $runnerScript = Join-Path $WorkingDirectory 'scripts\run-arkib.vbs'
     $currentUser = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
-    $action = New-ScheduledTaskAction -Execute $Executable -WorkingDirectory $WorkingDirectory
+    $action = New-ScheduledTaskAction `
+        -Execute 'wscript.exe' `
+        -Argument ('//B //NoLogo "' + $runnerScript + '"') `
+        -WorkingDirectory $WorkingDirectory
     $trigger = New-ScheduledTaskTrigger -AtLogOn -User $currentUser
     $principal = New-ScheduledTaskPrincipal -UserId $currentUser -LogonType Interactive -RunLevel Limited
     $settings = New-ScheduledTaskSettingsSet `
@@ -65,6 +69,7 @@ function Ensure-ArkibScheduledTask {
         -RestartInterval (New-TimeSpan -Minutes 1) `
         -MultipleInstances IgnoreNew `
         -StartWhenAvailable
+    $settings.IdleSettings.StopOnIdleEnd = $false
 
     Register-ScheduledTask `
         -TaskName $Name `

@@ -13,6 +13,7 @@ mod compare;
 mod config;
 mod conservation;
 mod direct_chat;
+mod eval_harness;
 mod export;
 mod forensics;
 mod idp;
@@ -23,7 +24,9 @@ mod metadata;
 mod monitor;
 mod ocr_pipeline;
 mod orchestrator;
+mod planner;
 mod preferences;
+mod queue;
 mod rag_router;
 mod relations;
 mod revisions;
@@ -100,6 +103,7 @@ pub(crate) async fn build_health_payload(service: &ArkibService) -> Value {
     let locations = archives::list_locations(&service.cfg).len();
     let documents = archives::list_documents(&service.cfg).len();
     let pg_connected = service.storage.pg_connected().await;
+    let redis_connected = service.queue.redis_connected().await;
     json!({
         "status": "ok",
         "service": "arkib-server",
@@ -107,6 +111,8 @@ pub(crate) async fn build_health_payload(service: &ArkibService) -> Value {
         "runtime": "rust",
         "storage_backend": service.storage.backend_name(),
         "pg_connected": pg_connected,
+        "queue_backend": service.queue.backend_name(),
+        "redis_connected": redis_connected,
         "inference_max_concurrent": crate::orchestrator::inference_concurrency_capacity(),
         "inference_in_flight": crate::orchestrator::inference_in_flight(),
         "face_embedding_model": service.engine.face_model_name(),
@@ -133,6 +139,124 @@ async fn shutdown_signal() {
 async fn main() {
     let cfg = AppConfig::load();
     let args: Vec<String> = std::env::args().collect();
+
+    // CLI mode: `--eval-dbp [--eval-file <path>] [--report-out <path>] [--min-pass-rate <0..1>]`
+    if args.iter().any(|a| a == "--eval-dbp") {
+        let eval_file = args
+            .windows(2)
+            .find(|w| w[0] == "--eval-file")
+            .map(|w| PathBuf::from(&w[1]));
+        let report_out = args
+            .windows(2)
+            .find(|w| w[0] == "--report-out")
+            .map(|w| PathBuf::from(&w[1]));
+        let min_pass_rate = args
+            .windows(2)
+            .find(|w| w[0] == "--min-pass-rate")
+            .and_then(|w| w[1].parse::<f64>().ok())
+            .unwrap_or(1.0);
+
+        match crate::eval_harness::run_default_dbp_eval_suite(eval_file.as_deref()) {
+            Ok(report) => {
+                println!("=== ArkibVision Phase 3 DBP Evaluation Report ===");
+                println!(
+                    "  cases_passed            : {}/{} ({:.1}%)",
+                    report.passed_cases,
+                    report.total_cases,
+                    report.pass_rate * 100.0
+                );
+                println!(
+                    "  indonesian_leakage_catch: {}/{} ({:.1}%)",
+                    report.indonesian_leakage_passed,
+                    report.indonesian_leakage_cases,
+                    report.leakage_catch_rate * 100.0
+                );
+                println!(
+                    "  false_positive_rewrites : {}",
+                    report.false_positive_rewrites
+                );
+                println!(
+                    "  glossary_lock_hit_rate  : {}/{} ({:.1}%)",
+                    report.glossary_locks_hit,
+                    report.glossary_locks_expected,
+                    report.glossary_lock_hit_rate * 100.0
+                );
+                let json_out =
+                    serde_json::to_string_pretty(&report).unwrap_or_else(|_| "{}".into());
+                if let Some(out_p) = report_out
+                    && let Err(err) = std::fs::write(&out_p, json_out.as_bytes())
+                {
+                    eprintln!("Failed writing eval report {}: {err}", out_p.display());
+                    std::process::exit(1);
+                }
+                if report.pass_rate + 1e-9 < min_pass_rate {
+                    eprintln!(
+                        "DBP eval failed threshold: {:.1}% < {:.1}%",
+                        report.pass_rate * 100.0,
+                        min_pass_rate * 100.0
+                    );
+                    std::process::exit(2);
+                }
+            }
+            Err(err) => {
+                eprintln!("DBP eval error: {err}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
+
+    // CLI mode: `--export-lora [--out <path.jsonl>] [--format chatml|alpaca] [--jawi-only]`
+    if args.iter().any(|a| a == "--export-lora") {
+        let out_path = args
+            .windows(2)
+            .find(|w| w[0] == "--out")
+            .map(|w| PathBuf::from(&w[1]))
+            .unwrap_or_else(|| cfg.project_root.join("data").join("eval").join("arkib_lora_sft.jsonl"));
+        let fmt_str = args
+            .windows(2)
+            .find(|w| w[0] == "--format")
+            .map(|w| w[1].as_str())
+            .unwrap_or("chatml");
+        let format = match crate::eval_harness::LoraExportFormat::from_str_val(fmt_str) {
+            Ok(f) => f,
+            Err(e) => {
+                eprintln!("{e}");
+                std::process::exit(1);
+            }
+        };
+        let jawi_only = args.iter().any(|a| a == "--jawi-only");
+        let opts = crate::eval_harness::LoraExportOptions {
+            format,
+            include_jawi_verified: true,
+            include_dbp_glossary: !jawi_only,
+            include_id_to_my_gate: !jawi_only,
+            max_lexicon_rows: 1000,
+        };
+        let base_data = cfg.project_root.join("data");
+        match crate::eval_harness::export_lora_dataset_to_file(&base_data, &out_path, &opts) {
+            Ok(manifest) => {
+                println!("=== ArkibVision Phase 3 LoRA / SFT Export Summary ===");
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&manifest).unwrap_or_else(|_| "{}".into())
+                );
+            }
+            Err(err) => {
+                eprintln!("LoRA export error: {err}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
+
+    let worker_mode = match crate::queue::WorkerMode::parse_from_args(&args) {
+        Ok(m) => m,
+        Err(err) => {
+            eprintln!("CLI argument error: {err}");
+            std::process::exit(1);
+        }
+    };
 
     // CLI mode: `--migrate-from-json` idempotently migrates metadata.json, arkib_vectors.json,
     // and guest_face_audit.jsonl into PostgreSQL + pgvector and verifies row counts + audit hash chain.
@@ -204,7 +328,15 @@ async fn main() {
         crate::orchestrator::register_active_pg_audit_store(Arc::new(pg.clone()));
     }
 
-    let service = match ArkibService::new_with_storage(cfg.clone(), storage.clone()) {
+    let queue = match crate::queue::JobQueueBackend::from_env().await {
+        Ok(q) => Arc::new(q),
+        Err(err) => {
+            eprintln!("Fatal job queue initialization error: {err}");
+            std::process::exit(1);
+        }
+    };
+
+    let service = match ArkibService::new_with_backends(cfg.clone(), storage.clone(), queue.clone()) {
         Ok(s) => Arc::new(s),
         Err(err) => {
             eprintln!("Fatal startup error: {err}");
@@ -263,6 +395,46 @@ async fn main() {
         }
         return;
     }
+
+    // Standalone Phase 3 worker pool mode: `arkib-server --worker cpu|gpu|all`
+    if worker_mode.is_standalone_worker() {
+        let lanes = worker_mode.lanes();
+        let consumer_name = format!(
+            "worker-{:?}-{}",
+            worker_mode,
+            std::process::id()
+        )
+        .to_ascii_lowercase();
+        let lane_names: Vec<&str> = lanes.iter().map(|l| l.stream_name()).collect();
+        println!(
+            "ArkibVision Worker Pool ({consumer_name}) started | Queue: {} | Lanes: {:?}",
+            service.queue.backend_name(),
+            lane_names
+        );
+        let (tx, rx) = tokio::sync::watch::channel(false);
+        let worker_handle = tokio::spawn(crate::queue::run_worker_loop(
+            service.clone(),
+            service.queue.clone(),
+            lanes,
+            consumer_name,
+            rx,
+        ));
+        shutdown_signal().await;
+        let _ = tx.send(true);
+        let _ = worker_handle.await;
+        return;
+    }
+
+    // Combined mode (default when no `--worker` flag is passed): spawn a local background
+    // worker so async `/api/arkib/v1/analyze` jobs complete even with zero external Redis.
+    let (worker_shutdown_tx, worker_shutdown_rx) = tokio::sync::watch::channel(false);
+    let _local_worker_handle = tokio::spawn(crate::queue::run_worker_loop(
+        service.clone(),
+        service.queue.clone(),
+        worker_mode.lanes(),
+        format!("combined-worker-{}", std::process::id()),
+        worker_shutdown_rx,
+    ));
 
     let shared_admin_state = admin::AdminState {
         service: service.clone(),
@@ -328,14 +500,18 @@ async fn main() {
         cfg.librechat_url, cfg.port
     );
     println!(
-        "Storage Backend: {} | Inference Concurrency Cap: {}",
+        "Storage Backend: {} | Queue Backend: {} | Inference Concurrency Cap: {}",
         service.storage.backend_name(),
+        service.queue.backend_name(),
         crate::orchestrator::inference_concurrency_capacity()
     );
     println!("Roles Active: Guest (default, staging review) | Admin (valid admin_key required)");
 
     if let Err(err) = axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
+        .with_graceful_shutdown(async move {
+            shutdown_signal().await;
+            let _ = worker_shutdown_tx.send(true);
+        })
         .await
     {
         eprintln!("Server error: {err}");
@@ -356,6 +532,8 @@ mod tests {
         assert_eq!(before["status"].as_str(), Some("ok"));
         assert_eq!(before["storage_backend"].as_str(), Some("json_file"));
         assert_eq!(before["pg_connected"].as_bool(), Some(false));
+        assert_eq!(before["queue_backend"].as_str(), Some("local_in_process"));
+        assert_eq!(before["redis_connected"].as_bool(), Some(false));
         assert!(before["face_model_fallback_active"].is_boolean());
 
         let max_conc = before["inference_max_concurrent"]
@@ -381,5 +559,31 @@ mod tests {
             after["inference_in_flight"].as_u64().unwrap() < during_in_flight,
             "Expected inference_in_flight to decrement after permit drop"
         );
+    }
+
+    #[test]
+    fn test_phase3_docker_compose_contract() {
+        let compose = std::fs::read_to_string("docker-compose.phase3.yml")
+            .expect("docker-compose.phase3.yml must exist");
+        for required in [
+            "arkib-postgres:",
+            "arkib-caddy:",
+            "arkib-redis:",
+            "redis:7-alpine",
+            "127.0.0.1:${ARKIB_REDIS_PORT:-6379}:6379",
+            "--appendonly",
+            "redis-cli",
+            "arkib-worker-cpu:",
+            "arkib-worker-gpu:",
+            "\"--worker\", \"cpu\"",
+            "\"--worker\", \"gpu\"",
+            "OLLAMA_MAX_LOADED_MODELS",
+            "OLLAMA_NUM_PARALLEL",
+        ] {
+            assert!(
+                compose.contains(required),
+                "docker-compose.phase3.yml missing required entry: {required}"
+            );
+        }
     }
 }

@@ -1,0 +1,138 @@
+# ArkibVision Phase 3: National Archives Scale Infrastructure
+# PostgreSQL 16 + pgvector + Redis 7 Streams (AOF) + Caddy Reverse Proxy + Split CPU/GPU Worker Pools
+#
+# Quick start (infra only, running arkib-server locally):
+#   docker compose -f docker-compose.phase3.yml up -d
+#   set ARKIB_DATABASE_URL=postgres://arkib:arkib_phase2_dev@127.0.0.1:5432/arkibvision
+#   set ARKIB_REDIS_URL=redis://127.0.0.1:6379
+#   .\target\release\arkib-server.exe
+#
+# Full split worker pool mode (CPU + GPU workers):
+#   docker compose -f docker-compose.phase3.yml --profile workers up -d --build
+#   # Or start individual lanes:
+#   docker compose -f docker-compose.phase3.yml --profile cpu up -d
+#   docker compose -f docker-compose.phase3.yml --profile gpu up -d
+
+services:
+  arkib-postgres:
+    image: pgvector/pgvector:pg16
+    container_name: arkib-postgres
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${ARKIB_PG_PORT:-5432}:5432"
+    environment:
+      POSTGRES_DB: ${ARKIB_PG_DB:-arkibvision}
+      POSTGRES_USER: ${ARKIB_PG_USER:-arkib}
+      POSTGRES_PASSWORD: ${ARKIB_PG_PASSWORD:-arkib_phase2_dev}
+    volumes:
+      - arkib_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${ARKIB_PG_USER:-arkib} -d ${ARKIB_PG_DB:-arkibvision}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  arkib-redis:
+    image: redis:7-alpine
+    container_name: arkib-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec"]
+    ports:
+      - "127.0.0.1:${ARKIB_REDIS_PORT:-6379}:6379"
+    volumes:
+      - arkib_redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+
+  arkib-caddy:
+    image: caddy:2-alpine
+    container_name: arkib-caddy
+    restart: unless-stopped
+    ports:
+      - "${ARKIB_CADDY_HTTP_PORT:-8080}:8080"
+      # Production TLS (uncomment when binding a public domain in config/caddy/Caddyfile):
+      # - "${ARKIB_CADDY_PORT_80:-80}:80"
+      # - "${ARKIB_CADDY_PORT_443:-443}:443"
+    environment:
+      ARKIB_UPSTREAM: ${ARKIB_UPSTREAM:-host.docker.internal:8005}
+      LIBRECHAT_UPSTREAM: ${LIBRECHAT_UPSTREAM:-host.docker.internal:3080}
+    volumes:
+      - ./config/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - arkib_caddy_data:/data
+      - arkib_caddy_config:/config
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      arkib-postgres:
+        condition: service_healthy
+      arkib-redis:
+        condition: service_healthy
+
+  # CPU Worker Pool: YuNet face detection, PaddleOCR, PyMuPDF, ImageMagick, Kraken HTR,
+  # 4-layer forensics, conservation metrics, and archive search (`arkib:jobs:cpu`).
+  arkib-worker-cpu:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: arkib-worker-cpu
+    profiles: ["workers", "cpu"]
+    restart: unless-stopped
+    command: ["arkib-server", "--worker", "cpu"]
+    environment:
+      ARKIB_DATABASE_URL: postgres://${ARKIB_PG_USER:-arkib}:${ARKIB_PG_PASSWORD:-arkib_phase2_dev}@arkib-postgres:5432/${ARKIB_PG_DB:-arkibvision}
+      ARKIB_REDIS_URL: redis://arkib-redis:6379
+      ARKIB_OLLAMA_URL: ${ARKIB_OLLAMA_URL:-http://host.docker.internal:11434/api/chat}
+      ARKIB_MAX_CONCURRENT_INFERENCE: ${ARKIB_CPU_CONCURRENCY:-4}
+      ARKIB_SEMANTIC_PLANNER: ${ARKIB_SEMANTIC_PLANNER:-false}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ./data:/app/data
+      - ./models:/app/models:ro
+    depends_on:
+      arkib-postgres:
+        condition: service_healthy
+      arkib-redis:
+        condition: service_healthy
+
+  # GPU Worker Pool: qwen3-vl:4b vision, TranslateGemma DBP translation, and photo
+  # restoration/upscaling (`arkib:jobs:gpu`) isolated from CPU workers to prevent model thrashing.
+  arkib-worker-gpu:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: arkib-worker-gpu
+    profiles: ["workers", "gpu"]
+    restart: unless-stopped
+    command: ["arkib-server", "--worker", "gpu"]
+    environment:
+      ARKIB_DATABASE_URL: postgres://${ARKIB_PG_USER:-arkib}:${ARKIB_PG_PASSWORD:-arkib_phase2_dev}@arkib-postgres:5432/${ARKIB_PG_DB:-arkibvision}
+      ARKIB_REDIS_URL: redis://arkib-redis:6379
+      ARKIB_OLLAMA_URL: ${ARKIB_OLLAMA_URL:-http://host.docker.internal:11434/api/chat}
+      ARKIB_VISION_MODEL: ${ARKIB_VISION_MODEL:-qwen3-vl:4b-instruct-16k}
+      ARKIB_TRANSLATE_MODEL: ${ARKIB_TRANSLATE_MODEL:-translategemma:latest}
+      ARKIB_SEMANTIC_PLANNER: ${ARKIB_SEMANTIC_PLANNER:-true}
+      ARKIB_MAX_CONCURRENT_INFERENCE: ${ARKIB_GPU_CONCURRENCY:-2}
+      OLLAMA_MAX_LOADED_MODELS: ${OLLAMA_MAX_LOADED_MODELS:-2}
+      OLLAMA_NUM_PARALLEL: ${OLLAMA_NUM_PARALLEL:-2}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ./data:/app/data
+      - ./models:/app/models:ro
+    depends_on:
+      arkib-postgres:
+        condition: service_healthy
+      arkib-redis:
+        condition: service_healthy
+
+volumes:
+  arkib_pgdata:
+  arkib_redis_data:
+  arkib_caddy_data:
+  arkib_caddy_config:

@@ -357,13 +357,18 @@ pub fn check_route_auth(
         return Ok("preflight".to_string());
     }
 
-    let is_verify_route = method.eq_ignore_ascii_case("POST") && path == "/v1/jawi-feedback/verify";
+    let is_verify_route = (method.eq_ignore_ascii_case("POST")
+        && path == "/v1/jawi-feedback/verify")
+        || (method.eq_ignore_ascii_case("POST") && path == "/api/arkib/v1/export/lora");
     let is_protected = is_verify_route
         || ((method.eq_ignore_ascii_case("POST") || method.eq_ignore_ascii_case("DELETE"))
             && path == "/v1/jawi-feedback")
         || (method.eq_ignore_ascii_case("GET") && path == "/v1/live-trace")
         || (method.eq_ignore_ascii_case("POST") && path == "/v1/idp/analyze")
         || (method.eq_ignore_ascii_case("GET") && path == "/v1/audit/custody")
+        || (method.eq_ignore_ascii_case("POST") && path == "/api/arkib/v1/analyze")
+        || (method.eq_ignore_ascii_case("GET") && path.starts_with("/api/arkib/jobs/"))
+        || (method.eq_ignore_ascii_case("GET") && path == "/api/arkib/v1/eval/dbp")
         || (path.starts_with("/mcp/") && (path.ends_with("/sse") || path.contains("/messages")));
 
     if !is_protected {
@@ -402,7 +407,7 @@ pub async fn security_cors_and_auth_middleware(req: Request, next: Next) -> Resp
         .get(header::ORIGIN)
         .and_then(|v| v.to_str().ok())
         .map(str::to_string);
-    let is_v1 = path.starts_with("/v1/");
+    let is_v1 = path.starts_with("/v1/") || path.starts_with("/api/arkib/");
     let is_preflight = method.eq_ignore_ascii_case("OPTIONS");
 
     let api_key = std::env::var("ARKIB_API_KEY").ok();
@@ -458,7 +463,396 @@ pub fn direct_chat_router(service: Arc<ArkibService>) -> Router {
             "/v1/chat/completions",
             post(chat_completions_handler).options(cors_preflight_handler),
         )
+        .route(
+            "/api/arkib/v1/analyze",
+            post(analyze_v1_handler).options(cors_preflight_handler),
+        )
+        .route(
+            "/api/arkib/jobs/{job_id}",
+            get(job_status_handler).options(cors_preflight_handler),
+        )
+        .route(
+            "/api/arkib/v1/eval/dbp",
+            get(dbp_eval_v1_handler).options(cors_preflight_handler),
+        )
+        .route(
+            "/api/arkib/v1/export/lora",
+            post(lora_export_v1_handler).options(cors_preflight_handler),
+        )
         .with_state(service)
+}
+
+// ─── Phase 3 Frontend-Decoupled Typed API (`/api/arkib/v1/*`, `/api/arkib/jobs/{job_id}`) ─
+
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct AnalyzeV1Request {
+    #[serde(default)]
+    pub prompt: String,
+    #[serde(default)]
+    pub image_base64: Option<String>,
+    #[serde(default)]
+    pub file_base64: Option<String>,
+    #[serde(default)]
+    pub filename: Option<String>,
+    #[serde(default)]
+    pub mime_type: Option<String>,
+    #[serde(default)]
+    pub async_mode: Option<bool>,
+    #[serde(default)]
+    pub user: Option<String>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct AnalyzeV1Response {
+    pub reply_markdown: String,
+    pub lang: String,
+    pub plan_steps: Vec<String>,
+    pub ui_envelope: Option<crate::orchestrator::ArkibUiEnvelope>,
+    pub consent_challenge: Option<crate::planner::ConsentChallenge>,
+    pub job_id: Option<String>,
+}
+
+fn decode_raw_or_data_uri_base64(input: &str) -> Option<(Vec<u8>, Option<String>)> {
+    let trimmed = input.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let (declared_mime, b64_part) = if let Some((head, rest)) = trimmed.split_once(',') {
+        let mime = head
+            .strip_prefix("data:")
+            .and_then(|s| s.split(';').next())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        (mime, rest)
+    } else {
+        (None, trimmed)
+    };
+    let clean_b64: String = b64_part.chars().filter(|c| !c.is_whitespace()).collect();
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(clean_b64.as_bytes())
+        .ok()?;
+    Some((bytes, declared_mime))
+}
+
+fn persist_upload_bytes_for_analyze(
+    bytes: &[u8],
+    ext: &str,
+    is_guest: bool,
+    retain_guest: bool,
+) -> Option<(String, crate::orchestrator::TempFileGuard)> {
+    let fname = format!(
+        "arkib_v1_{}_{}.{}",
+        unix_now(),
+        uuid::Uuid::new_v4().simple(),
+        ext
+    );
+    if is_guest && !retain_guest {
+        let p = std::env::temp_dir().join(fname);
+        std::fs::write(&p, bytes).ok()?;
+        let p_str = p.to_string_lossy().to_string();
+        return Some((p_str, crate::orchestrator::TempFileGuard(Some(p))));
+    }
+    let dir = PathBuf::from("data").join("temp_chat_uploads");
+    let _ = std::fs::create_dir_all(&dir);
+    let p = dir.join(fname);
+    std::fs::write(&p, bytes).ok()?;
+    let p_str = p.to_string_lossy().to_string();
+    Some((p_str, crate::orchestrator::TempFileGuard(None)))
+}
+
+/// Pure handler core for `POST /api/arkib/v1/analyze` so unit tests can exercise it directly.
+pub async fn handle_analyze_v1(
+    service: Arc<ArkibService>,
+    headers: &HeaderMap,
+    req: AnalyzeV1Request,
+) -> (StatusCode, AnalyzeV1Response) {
+    let guest_ctx = build_guest_request_context(headers, &[], &service, req.user.as_deref());
+    let is_guest = guest_ctx.role == crate::orchestrator::AccessRole::Guest;
+    let retain_guest = guest_retain_images_enabled();
+
+    let mut prompt_text = req.prompt.clone();
+    let mut image_path: Option<String> = None;
+    let mut file_inspection: Option<crate::planner::FileInspection> = None;
+    let mut _temp_guard = crate::orchestrator::TempFileGuard(None);
+
+    let payload_b64 = req.image_base64.as_deref().or(req.file_base64.as_deref());
+    if let Some(raw_b64) = payload_b64
+        && let Some((bytes, uri_mime)) = decode_raw_or_data_uri_base64(raw_b64)
+    {
+        let mime_hint = req.mime_type.as_deref().or(uri_mime.as_deref());
+        let insp = crate::planner::inspect_file_magic_and_mime(
+            &bytes,
+            req.filename.as_deref(),
+            mime_hint,
+        );
+        if insp.kind.is_image() {
+            // For async jobs we keep the temp file until worker processes it; for sync Guest we delete on drop.
+            let keep_for_async = req.async_mode.unwrap_or(false);
+            if let Some((saved_path, guard)) = persist_upload_bytes_for_analyze(
+                &bytes,
+                insp.kind.default_extension(),
+                is_guest && !keep_for_async,
+                retain_guest || keep_for_async,
+            ) {
+                image_path = Some(saved_path);
+                _temp_guard = guard;
+            }
+        } else {
+            let extracted = match insp.kind {
+                crate::planner::DetectedFileKind::Pdf => extract_pdf_text_from_bytes(&bytes),
+                crate::planner::DetectedFileKind::Docx => extract_docx_text_from_bytes(&bytes),
+                crate::planner::DetectedFileKind::Xlsx => extract_xlsx_text_from_bytes(&bytes),
+                crate::planner::DetectedFileKind::Csv
+                | crate::planner::DetectedFileKind::Tsv
+                | crate::planner::DetectedFileKind::PlainText => String::from_utf8(bytes.clone())
+                    .ok()
+                    .map(|s| crate::orchestrator::sanitize_document_text(&s))
+                    .filter(|s| !s.is_empty()),
+                _ => None,
+            };
+            if let Some(doc_txt) = extracted {
+                let fname = req
+                    .filename
+                    .as_deref()
+                    .unwrap_or(insp.kind.default_extension());
+                prompt_text = format!(
+                    "{}\n\nAttached document(s):\n```md\nFilename: {fname}\n{doc_txt}\n```",
+                    prompt_text.trim()
+                );
+            }
+        }
+        file_inspection = Some(insp);
+    }
+
+    let has_img = image_path.is_some();
+    let is_en = if is_guest {
+        crate::orchestrator::prefers_english_for_guest_prompt(&req.prompt)
+    } else {
+        crate::orchestrator::prefers_english_for_image_prompt(&req.prompt)
+    };
+    let lang = if is_en { "en".to_string() } else { "ms".to_string() };
+
+    if req.async_mode.unwrap_or(false) {
+        let sem_plan = crate::planner::plan_hybrid(
+            &service.http,
+            &service.cfg,
+            &prompt_text,
+            has_img,
+            file_inspection.as_ref(),
+        )
+        .await;
+
+        // Fail-closed Guest biometric consent gate runs SYNCHRONOUSLY before enqueuing any job!
+        if let Err(challenge) = crate::planner::enforce_plan_guest_consent(
+            &sem_plan,
+            &guest_ctx,
+            image_path.as_deref(),
+            is_en,
+        ) {
+            return (
+                StatusCode::OK,
+                AnalyzeV1Response {
+                    reply_markdown: crate::orchestrator::guest_consent_notice_with_token(
+                        is_en,
+                        Some(&challenge.token),
+                    ),
+                    lang,
+                    plan_steps: sem_plan.step_names(),
+                    ui_envelope: None,
+                    consent_challenge: Some(challenge),
+                    job_id: None,
+                },
+            );
+        }
+
+        let job_id = format!("job_{}", uuid::Uuid::new_v4().simple());
+        let lane = sem_plan.target_queue_lane();
+        let payload = crate::queue::JobPayload {
+            job_id: job_id.clone(),
+            lane,
+            prompt: prompt_text,
+            image_path,
+            plan_steps: sem_plan.step_names(),
+            role: if is_guest { "guest" } else { "staff" }.to_string(),
+            consent_token: guest_ctx.consent_token.clone(),
+            consent_version: guest_ctx.consent_version.clone(),
+            session_id_hash: guest_ctx.session_id_hash.clone(),
+        };
+
+        return match service.queue.enqueue(payload).await {
+            Ok(_) => (
+                StatusCode::ACCEPTED,
+                AnalyzeV1Response {
+                    reply_markdown: if is_en {
+                        format!(
+                            "Queued analysis job `{job_id}` on `{}` worker lane.",
+                            lane.stream_name()
+                        )
+                    } else {
+                        format!(
+                            "Tugasan analisis `{job_id}` dimasukkan ke barisan pekerja `{}`.",
+                            lane.stream_name()
+                        )
+                    },
+                    lang,
+                    plan_steps: sem_plan.step_names(),
+                    ui_envelope: None,
+                    consent_challenge: None,
+                    job_id: Some(job_id),
+                },
+            ),
+            Err(err) => (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                AnalyzeV1Response {
+                    reply_markdown: format!("Failed to enqueue analysis job: {err}"),
+                    lang,
+                    plan_steps: sem_plan.step_names(),
+                    ui_envelope: None,
+                    consent_challenge: None,
+                    job_id: None,
+                },
+            ),
+        };
+    }
+
+    let outcome = crate::orchestrator::run_orchestrator_turn_structured(
+        &service,
+        &prompt_text,
+        image_path,
+        guest_ctx,
+        file_inspection.as_ref(),
+    )
+    .await;
+
+    (
+        StatusCode::OK,
+        AnalyzeV1Response {
+            reply_markdown: outcome.reply_markdown,
+            lang: outcome.lang,
+            plan_steps: outcome.plan_steps,
+            ui_envelope: outcome.ui_envelope,
+            consent_challenge: outcome.consent_challenge,
+            job_id: None,
+        },
+    )
+}
+
+async fn analyze_v1_handler(
+    State(service): State<Arc<ArkibService>>,
+    headers: HeaderMap,
+    Json(req): Json<AnalyzeV1Request>,
+) -> Response {
+    let (status, resp) = handle_analyze_v1(service, &headers, req).await;
+    (status, Json(resp)).into_response()
+}
+
+async fn job_status_handler(
+    State(service): State<Arc<ArkibService>>,
+    AxumPath(job_id): AxumPath<String>,
+) -> Response {
+    match service.queue.get_job(job_id.trim()).await {
+        Ok(Some(rec)) => (
+            StatusCode::OK,
+            Json(json!({
+                "job_id": rec.job_id,
+                "lane": rec.lane,
+                "status": rec.status,
+                "progress": rec.progress,
+                "result": rec.result,
+                "error": rec.error,
+            })),
+        )
+            .into_response(),
+        Ok(None) => (
+            StatusCode::NOT_FOUND,
+            Json(json!({
+                "error": "Job not found",
+                "job_id": job_id,
+            })),
+        )
+            .into_response(),
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": err })),
+        )
+            .into_response(),
+    }
+}
+
+async fn dbp_eval_v1_handler() -> Response {
+    match crate::eval_harness::run_default_dbp_eval_suite(None) {
+        Ok(report) => (StatusCode::OK, Json(report)).into_response(),
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": err })),
+        )
+            .into_response(),
+    }
+}
+
+#[derive(serde::Deserialize, Default)]
+struct LoraExportV1Request {
+    #[serde(default)]
+    format: Option<String>,
+    #[serde(default)]
+    include_jawi_verified: Option<bool>,
+    #[serde(default)]
+    include_dbp_glossary: Option<bool>,
+    #[serde(default)]
+    include_id_to_my_gate: Option<bool>,
+    #[serde(default)]
+    max_lexicon_rows: Option<usize>,
+}
+
+async fn lora_export_v1_handler(
+    State(service): State<Arc<ArkibService>>,
+    Json(req): Json<LoraExportV1Request>,
+) -> Response {
+    let format = match req
+        .format
+        .as_deref()
+        .map(crate::eval_harness::LoraExportFormat::from_str_val)
+    {
+        Some(Ok(f)) => f,
+        Some(Err(e)) => return (StatusCode::BAD_REQUEST, Json(json!({ "error": e }))).into_response(),
+        None => crate::eval_harness::LoraExportFormat::Chatml,
+    };
+    let opts = crate::eval_harness::LoraExportOptions {
+        format,
+        include_jawi_verified: req.include_jawi_verified.unwrap_or(true),
+        include_dbp_glossary: req.include_dbp_glossary.unwrap_or(true),
+        include_id_to_my_gate: req.include_id_to_my_gate.unwrap_or(true),
+        max_lexicon_rows: req.max_lexicon_rows.unwrap_or(500).min(5000),
+    };
+    let base = service.cfg.project_root.join("data");
+    let res = tokio::task::spawn_blocking(move || {
+        crate::eval_harness::build_lora_dataset_lines(&base, &opts)
+    })
+    .await
+    .unwrap_or_else(|e| Err(format!("LoRA export worker error: {e}")));
+
+    match res {
+        Ok((lines, manifest)) => {
+            let sample: Vec<Value> = lines
+                .iter()
+                .take(5)
+                .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+                .collect();
+            (
+                StatusCode::OK,
+                Json(json!({
+                    "manifest": manifest,
+                    "sample_rows": sample,
+                })),
+            )
+                .into_response()
+        }
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": err })),
+        )
+            .into_response(),
+    }
 }
 
 async fn cors_preflight_handler() -> Response {
@@ -1073,34 +1467,33 @@ pub fn extract_xlsx_text_from_bytes(bytes: &[u8]) -> Option<String> {
 
 fn decode_attached_file_data_uri_to_text(uri: &str, filename: &str) -> Option<String> {
     let trimmed = uri.trim();
-    let b64_part = if let Some((_, rest)) = trimmed.split_once(',') {
-        rest
+    let (declared_mime, b64_part) = if let Some((head, rest)) = trimmed.split_once(',') {
+        let mime = head
+            .strip_prefix("data:")
+            .and_then(|s| s.split(';').next())
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        (mime, rest)
     } else {
-        trimmed
+        (None, trimmed)
     };
     let clean_b64: String = b64_part.chars().filter(|c| !c.is_whitespace()).collect();
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(clean_b64.as_bytes())
         .ok()?;
-    let fname_low = filename.to_ascii_lowercase();
-    if bytes.starts_with(b"%PDF") || trimmed.contains("application/pdf") || fname_low.ends_with(".pdf") {
-        extract_pdf_text_from_bytes(&bytes)
-    } else if bytes.starts_with(b"PK\x03\x04")
-        || fname_low.ends_with(".xlsx")
-        || trimmed.contains("spreadsheetml")
-        || fname_low.ends_with(".docx")
-        || trimmed.contains("wordprocessingml")
-    {
-        if fname_low.ends_with(".docx") || trimmed.contains("wordprocessingml") {
+    let insp = crate::planner::inspect_file_magic_and_mime(&bytes, Some(filename), declared_mime);
+    match insp.kind {
+        crate::planner::DetectedFileKind::Pdf => extract_pdf_text_from_bytes(&bytes),
+        crate::planner::DetectedFileKind::Docx => {
             extract_docx_text_from_bytes(&bytes).or_else(|| extract_xlsx_text_from_bytes(&bytes))
-        } else {
+        }
+        crate::planner::DetectedFileKind::Xlsx => {
             extract_xlsx_text_from_bytes(&bytes).or_else(|| extract_docx_text_from_bytes(&bytes))
         }
-    } else {
-        String::from_utf8(bytes)
+        _ => String::from_utf8(bytes)
             .ok()
             .map(|s| crate::orchestrator::sanitize_document_text(&s))
-            .filter(|s| !s.is_empty())
+            .filter(|s| !s.is_empty()),
     }
 }
 
@@ -3730,5 +4123,130 @@ mod tests {
             wire.contains("data: [DONE]\n\n"),
             "Expected trailing [DONE] sentinel in SSE stream:\n{wire}"
         );
+    }
+
+    #[tokio::test]
+    async fn test_phase3_v1_analyze_typed_contract_guest_consent_and_async_job() {
+        let cfg = crate::config::AppConfig::load();
+        let service = Arc::new(ArkibService::new(cfg).expect("init ArkibService local mode"));
+        let headers = HeaderMap::new();
+
+        // 1. Synchronous text request -> typed JSON contract
+        let (st_sync, resp_sync) = handle_analyze_v1(
+            service.clone(),
+            &headers,
+            AnalyzeV1Request {
+                prompt: "List all public archive profiles".to_string(),
+                image_base64: None,
+                file_base64: None,
+                filename: None,
+                mime_type: None,
+                async_mode: Some(false),
+                user: Some("test-guest".to_string()),
+            },
+        )
+        .await;
+        assert_eq!(st_sync, StatusCode::OK);
+        assert_eq!(resp_sync.lang, "en");
+        assert_eq!(resp_sync.plan_steps, vec!["search_archive"]);
+        assert!(resp_sync.consent_challenge.is_none());
+        assert!(resp_sync.job_id.is_none());
+        assert!(!resp_sync.reply_markdown.trim().is_empty());
+
+        // 2. Unconsented Guest multi-intent biometric prompt with PNG image -> fail-closed ConsentChallenge
+        // (Even when async_mode=true, consent gate halts synchronously before enqueuing!)
+        let mut png_bytes = Vec::new();
+        let img = image::RgbImage::from_pixel(16, 16, image::Rgb([120, 120, 120]));
+        image::DynamicImage::ImageRgb8(img)
+            .write_to(&mut std::io::Cursor::new(&mut png_bytes), image::ImageFormat::Png)
+            .unwrap();
+        let png_b64 = base64::engine::general_purpose::STANDARD.encode(&png_bytes);
+
+        let (st_consent, resp_consent) = handle_analyze_v1(
+            service.clone(),
+            &headers,
+            AnalyzeV1Request {
+                prompt: "Identify who is in this photo and restore it".to_string(),
+                image_base64: Some(png_b64.clone()),
+                file_base64: None,
+                filename: Some("portrait.png".to_string()),
+                mime_type: Some("image/png".to_string()),
+                async_mode: Some(true),
+                user: Some("guest-consent-test".to_string()),
+            },
+        )
+        .await;
+        assert_eq!(st_consent, StatusCode::OK);
+        assert!(resp_consent.job_id.is_none(), "Unconsented biometric job must NOT enqueue");
+        let ch = resp_consent
+            .consent_challenge
+            .expect("Must return signed ConsentChallenge for unconsented Guest");
+        assert!(!ch.token.is_empty());
+        assert_eq!(ch.ttl_secs, crate::orchestrator::GUEST_CONSENT_TOKEN_TTL_SECS);
+        assert!(resp_consent.plan_steps.contains(&"identify_face".to_string()));
+        assert!(resp_consent.plan_steps.contains(&"restore_photo".to_string()));
+
+        // 3. Async mode non-biometric job -> 202 Accepted + job_id + local worker completion
+        let (st_async, resp_async) = handle_analyze_v1(
+            service.clone(),
+            &headers,
+            AnalyzeV1Request {
+                prompt: "List all public archive profiles".to_string(),
+                image_base64: None,
+                file_base64: None,
+                filename: None,
+                mime_type: None,
+                async_mode: Some(true),
+                user: Some("async-guest".to_string()),
+            },
+        )
+        .await;
+        assert_eq!(st_async, StatusCode::ACCEPTED);
+        let jid = resp_async.job_id.expect("async_mode=true must return job_id");
+
+        let queued = service
+            .queue
+            .get_job(&jid)
+            .await
+            .unwrap()
+            .expect("queued job must exist");
+        assert_eq!(queued.status, crate::queue::JobStatus::Queued);
+        assert_eq!(queued.lane, crate::queue::QueueLane::Cpu);
+
+        // Claim and execute via local worker helper, then verify Completed job status
+        let claimed = service
+            .queue
+            .claim_next(crate::queue::QueueLane::Cpu, "test-cpu-worker", 50)
+            .await
+            .unwrap()
+            .expect("worker must claim queued job");
+        crate::queue::process_claimed_job(&service, &service.queue, claimed).await;
+
+        let finished = service
+            .queue
+            .get_job(&jid)
+            .await
+            .unwrap()
+            .expect("completed job must exist");
+        assert_eq!(finished.status, crate::queue::JobStatus::Completed);
+        assert_eq!(finished.progress, 100);
+        assert!(finished.result.is_some());
+
+        // 4. Auth middleware covers /api/arkib/* routes when ARKIB_API_KEY is set
+        let err = check_route_auth("POST", "/api/arkib/v1/analyze", &headers, Some("k1"), None)
+            .unwrap_err();
+        assert_eq!(err.0, StatusCode::UNAUTHORIZED);
+        let err_job = check_route_auth("GET", "/api/arkib/jobs/abc", &headers, Some("k1"), None)
+            .unwrap_err();
+        assert_eq!(err_job.0, StatusCode::UNAUTHORIZED);
+        let err_lora = check_route_auth(
+            "POST",
+            "/api/arkib/v1/export/lora",
+            &headers,
+            Some("k1"),
+            Some("adm1"),
+        )
+        .unwrap_err();
+        assert_eq!(err_lora.0, StatusCode::UNAUTHORIZED);
     }
 }
