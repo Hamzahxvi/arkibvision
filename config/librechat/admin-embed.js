@@ -8548,7 +8548,7 @@
       if (md.querySelector('[data-a2ui-ba-grid="1"]')) return;
 
       var imgs = Array.prototype.slice.call(md.querySelectorAll('img[src]')).filter(function (img) {
-        return !img.closest('.a2ui-ba-grid, [data-arkib-compare-rendered="1"], .arkib-q-action-result, .arkib-zerof-action-result') && !img.getAttribute('data-a2ui-ba-done');
+        return !img.closest('.a2ui-ba-grid, [data-arkib-compare-rendered="1"], .arkib-q-results-stack, .arkib-q-action-result, .arkib-zerof-action-result') && !img.getAttribute('data-a2ui-ba-done');
       });
       if (imgs.length < 2) return;
 
@@ -11895,7 +11895,7 @@
         if ((act === 'identify_face' || act === 'restore_face') && faces <= 0) continue;
         var def = cat[act];
         if (!def) continue;
-        out.push({ key: String(out.length + 1), label: def.label, sub: def.sub, prompt: def.prompt });
+        out.push({ key: String(out.length + 1), actionId: act, label: def.label, sub: def.sub, prompt: def.prompt });
       }
       return out.length ? { isEn: isEn, choices: out } : null;
     }
@@ -11991,7 +11991,11 @@
           }
         });
         if (parsedLabels.length) {
-          box.appendChild(buildZeroFaceActionChips(zfIsEn, parsedLabels));
+          var zfWrap = buildZeroFaceActionChips(zfIsEn, parsedLabels);
+          var zfCardKey = computeArkibInlineCardKey(msgWrap, box, 'zf');
+          zfWrap.setAttribute('data-arkib-card-key', zfCardKey);
+          box.appendChild(zfWrap);
+          rehydrateArkibInlineResultsStack(zfWrap, getArkibConvIdFromLocation(), zfCardKey, 'arkib-zerof-action-result');
         }
       }
       // Compact 2-column / horizontal-row photo gallery layout with stacked caption & collapsible Tags (N) toggle
@@ -12441,6 +12445,8 @@
           }, true);
         }
         var isImageFollowupCard = !isWelcomeCard && !isProfileDisambig && !isDisclosedPublicArchiveCard && !isStaffProfileCard;
+        var qCardKey = computeArkibInlineCardKey(msgWrap, box, 'q');
+        qBox.setAttribute('data-arkib-card-key', qCardKey);
         async function runImageFollowupInline(choice) {
           if (qBox.getAttribute('data-arkib-q-busy') === '1') return;
           qBox.setAttribute('data-arkib-q-busy', '1');
@@ -12456,14 +12462,8 @@
             b.style.cursor = 'not-allowed';
           });
           ensureArkibConsentPulseStyle();
-          var resBox = qBox.querySelector('.arkib-q-action-result');
-          if (!resBox) {
-            resBox = document.createElement('div');
-            resBox.className = 'arkib-q-action-result';
-            resBox.setAttribute('data-arkib-compare-rendered', '1');
-            resBox.style.cssText = 'margin-top:10px;padding:10px 12px;border-radius:8px;border:1px solid rgba(148,163,184,0.35);font-size:13px;line-height:1.55;white-space:normal;';
-            qBox.appendChild(resBox);
-          }
+          var actionKey = normalizeArkibActionKey(choice);
+          var resBox = getOrCreateArkibActionPanel(qBox, actionKey, 'arkib-q-action-result');
           var escHtml = function (s) {
             return String(s || '')
               .replace(/&/g, '&amp;')
@@ -12560,16 +12560,14 @@
               throw new Error(qIsEn ? 'Empty response from server.' : 'Jawapan kosong daripada pelayan.');
             }
             var elapsedTotal = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
-            resBox.style.display = 'block';
-            resBox.style.borderColor = 'rgba(16, 163, 127, 0.4)';
-            resBox.style.background = 'rgba(16, 163, 127, 0.05)';
-            resBox.style.color = '';
-            resBox.innerHTML =
-              '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;padding-bottom:6px;border-bottom:1px solid rgba(128,128,128,0.2);">' +
-                '<span style="font-weight:600;font-size:13px;">' + escHtml(lbl) + '</span>' +
-                '<span style="font-size:11px;opacity:0.7;">' + escHtml(elapsedTotal + 's') + '</span>' +
-              '</div>' +
-              '<div>' + renderArkibInlineMarkdown(replyTxt) + '</div>';
+            renderArkibCompletedActionPanel(resBox, lbl, elapsedTotal, replyTxt);
+            saveArkibInlineActionResult(getArkibConvIdFromLocation(), qCardKey, {
+              actionKey: actionKey,
+              title: lbl,
+              elapsedSec: elapsedTotal,
+              rawMarkdown: replyTxt,
+              lang: qIsEn ? 'en' : 'bm'
+            });
           } catch (err) {
             var isTimeout = !!(err && err.name === 'AbortError');
             var errMsg = isTimeout
@@ -12643,6 +12641,9 @@
           runQChoice(qChoices[sel]);
         };
         box.appendChild(qBox);
+        if (isImageFollowupCard) {
+          rehydrateArkibInlineResultsStack(qBox, getArkibConvIdFromLocation(), qCardKey, 'arkib-q-action-result');
+        }
         void msgWrap;
       }
     });
@@ -13507,7 +13508,11 @@
     resEl.style.whiteSpace = 'normal';
     resEl.innerHTML = entry.html;
     if (entry.resultType === 'zero_face' && Array.isArray(entry.actionLabels) && entry.actionLabels.length && !resEl.querySelector('.arkib-zerof-actions')) {
-      resEl.appendChild(buildZeroFaceActionChips(entry.isEn !== false ? isEnConsent : false, entry.actionLabels));
+      var zfHydrated = buildZeroFaceActionChips(entry.isEn !== false ? isEnConsent : false, entry.actionLabels);
+      var zfHydKey = computeArkibInlineCardKey(msgWrap, resEl, 'zf');
+      zfHydrated.setAttribute('data-arkib-card-key', zfHydKey);
+      resEl.appendChild(zfHydrated);
+      rehydrateArkibInlineResultsStack(zfHydrated, getArkibConvIdFromLocation(), zfHydKey, 'arkib-zerof-action-result');
     }
     btnEl.disabled = !!entry.btnDisabled;
     btnEl.textContent = entry.btnLabel || (isEnConsent ? 'Check Again' : 'Semak Semula');
@@ -13548,6 +13553,272 @@
       : (label + ' bagi gambar ini.');
   }
 
+  // ─── Stacked Inline Action Results & Persistent localStorage Cache (LRU <= 25 convs) ───
+  var INLINE_RESULTS_PREFIX = 'arkib_inline_results_v1:';
+  var INLINE_RESULTS_MAX_CONVS = 25;
+
+  function getArkibConvIdFromLocation() {
+    try {
+      var p = String(window.location.pathname || '').replace(/\/+$/, '');
+      var m = p.match(/^\/c\/(?!new$)([a-zA-Z0-9_-]+)/);
+      return m ? m[1] : '';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  function hashArkibShortString(str) {
+    var h = 2166136261;
+    var s = String(str || '');
+    for (var i = 0; i < s.length; i++) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return (h >>> 0).toString(36);
+  }
+
+  function computeArkibInlineCardKey(msgWrap, box, kind) {
+    var prefix = kind || 'q';
+    try {
+      if (msgWrap && msgWrap.getAttribute) {
+        var mid = msgWrap.getAttribute('data-message-id') || '';
+        if (mid && !/^:r[0-9a-z]+:$/i.test(mid)) {
+          return prefix + '_mid_' + mid.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48);
+        }
+      }
+      var allTurns = Array.prototype.slice.call(document.querySelectorAll('main .agent-turn, main [data-testid*="message"]'));
+      var tIdx = msgWrap ? allTurns.indexOf(msgWrap) : -1;
+      var rawText = '';
+      var srcEl = box || msgWrap;
+      if (srcEl) {
+        var clone = srcEl.cloneNode(true);
+        if (clone.querySelectorAll) {
+          clone.querySelectorAll('.sh-q-root, .arkib-q-results-stack, .arkib-zerof-actions, .arkib-guest-consent-wrap').forEach(function (n) {
+            try { n.remove(); } catch (_) {}
+          });
+        }
+        rawText = String(clone.textContent || '')
+          .replace(/<!--\s*ARKIB_(?:UI|CONSENT):[\s\S]*?-->/gi, '')
+          .replace(/\s+/g, ' ')
+          .trim()
+          .slice(0, 180);
+      }
+      return prefix + '_t' + (tIdx >= 0 ? tIdx : 'x') + '_' + hashArkibShortString(rawText);
+    } catch (_) {
+      return prefix + '_fallback';
+    }
+  }
+
+  function normalizeArkibActionKey(choiceOrLabel) {
+    if (choiceOrLabel && typeof choiceOrLabel === 'object') {
+      if (choiceOrLabel.actionId) {
+        return String(choiceOrLabel.actionId).trim().toLowerCase().replace(/[^a-z0-9_-]+/g, '_');
+      }
+      var combined = String((choiceOrLabel.label || '') + ' ' + (choiceOrLabel.prompt || '')).toLowerCase();
+      if (/authenticity|ketulenan|ai\s*signs|tanda\s*ai|tampering/.test(combined)) return 'check_auth';
+      if (/assess.*quality|nilai\s*kualiti|resolution.*lighting|resolusi.*pencahayaan|damage.*conservation|kerosakan\s*dokumen/.test(combined)) return 'assess_quality';
+      if (/face_restore|restore\s*face|pulihara\s*wajah/.test(combined)) return 'restore_face';
+      if (/identify.*face|kenal\s*pasti\s*wajah/.test(combined)) return 'identify_face';
+      if (/super-resolution|4[x×]|tajamkan\s*lagi/.test(combined)) return 'super_res_4x';
+      if (/restore|enhance|pulihara|pulihkan/.test(combined)) return 'restore_photo';
+      if (/signboard|papan\s*tanda/.test(combined)) return 'read_signboard';
+      if (/transcribe|ocr|jawi|baca\s*&?\s*transkripsi/.test(combined)) return 'ocr_text';
+      if (/translate|terjemah|dbp/.test(combined)) return 'translate_dbp';
+      if (/describe|terangkan/.test(combined)) return 'describe_image';
+      var base = String(choiceOrLabel.label || choiceOrLabel.key || 'action');
+      return base.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 48) || 'action';
+    }
+    var lblLow = String(choiceOrLabel || '').toLowerCase();
+    if (/authenticity|ketulenan|ai\s*signs|tanda\s*ai/.test(lblLow)) return 'check_auth';
+    if (/assess.*quality|nilai\s*kualiti/.test(lblLow)) return 'assess_quality';
+    if (/restore|enhance|pulih|tingkatkan/.test(lblLow)) return 'restore_photo';
+    if (/ocr|jawi|text|teks/.test(lblLow)) return 'ocr_text';
+    if (/history|sejarah|context|konteks/.test(lblLow)) return 'history_context';
+    if (/tag|caption|kapsyen/.test(lblLow)) return 'archival_tags';
+    if (/detail|setting|perincian|latar/.test(lblLow)) return 'visual_details';
+    return lblLow.replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 48) || 'action';
+  }
+
+  function sanitizeArkibMarkdownForCache(rawMarkdown, aggressiveStripDataUri) {
+    var md = String(rawMarkdown || '');
+    var maxDataLen = aggressiveStripDataUri ? 1 : 120000;
+    return md.replace(/!\[([^\]]*)\]\((data:image\/[^)\s]+)\)/gi, function (full, alt, uri) {
+      if (uri.length >= maxDataLen) {
+        return alt ? ('*[' + alt + ' — inline image omitted from local cache]*') : '';
+      }
+      return full;
+    });
+  }
+
+  function evictOldArkibInlineResultConvs(keepConvId, maxConvs) {
+    try {
+      var limit = typeof maxConvs === 'number' ? maxConvs : INLINE_RESULTS_MAX_CONVS;
+      var byConv = {};
+      for (var i = 0; i < localStorage.length; i++) {
+        var k = localStorage.key(i);
+        if (!k || k.indexOf(INLINE_RESULTS_PREFIX) !== 0) continue;
+        var rest = k.slice(INLINE_RESULTS_PREFIX.length);
+        var sep = rest.indexOf(':');
+        if (sep <= 0) continue;
+        var cid = rest.slice(0, sep);
+        var ts = 0;
+        try {
+          var parsed = JSON.parse(localStorage.getItem(k) || 'null');
+          if (parsed && typeof parsed.updatedAt === 'number') ts = parsed.updatedAt;
+        } catch (_) {}
+        if (!byConv[cid]) byConv[cid] = { cid: cid, keys: [], updatedAt: ts };
+        byConv[cid].keys.push(k);
+        if (ts > byConv[cid].updatedAt) byConv[cid].updatedAt = ts;
+      }
+      var convList = Object.keys(byConv).map(function (cid) { return byConv[cid]; });
+      if (convList.length <= limit) return;
+      convList.sort(function (a, b) { return a.updatedAt - b.updatedAt; });
+      var excess = convList.length - limit;
+      for (var j = 0; j < convList.length && excess > 0; j++) {
+        if (keepConvId && convList[j].cid === keepConvId) continue;
+        convList[j].keys.forEach(function (rk) {
+          try { localStorage.removeItem(rk); } catch (_) {}
+        });
+        excess--;
+      }
+    } catch (_) {}
+  }
+
+  function loadArkibInlineResultsEntry(convId, cardKey) {
+    if (!convId || !cardKey) return null;
+    try {
+      var raw = localStorage.getItem(INLINE_RESULTS_PREFIX + convId + ':' + cardKey);
+      if (!raw) return null;
+      var parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object' || !parsed.actions || typeof parsed.actions !== 'object') return null;
+      return parsed;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function saveArkibInlineActionResult(convId, cardKey, item) {
+    if (!convId || !cardKey || !item || !item.actionKey) return false;
+    var storageKey = INLINE_RESULTS_PREFIX + convId + ':' + cardKey;
+    var existing = loadArkibInlineResultsEntry(convId, cardKey) || {
+      convId: convId,
+      cardKey: cardKey,
+      updatedAt: Date.now(),
+      order: [],
+      actions: {}
+    };
+    if (!Array.isArray(existing.order)) existing.order = [];
+    if (existing.order.indexOf(item.actionKey) === -1) {
+      existing.order.push(item.actionKey);
+    }
+    var nowTs = Date.now();
+    existing.updatedAt = nowTs;
+    existing.actions[item.actionKey] = {
+      actionKey: item.actionKey,
+      title: String(item.title || item.actionKey),
+      elapsedSec: Number(item.elapsedSec) || 1,
+      rawMarkdown: sanitizeArkibMarkdownForCache(item.rawMarkdown, false),
+      lang: item.lang === 'bm' ? 'bm' : 'en',
+      savedAt: nowTs
+    };
+    try {
+      evictOldArkibInlineResultConvs(convId, INLINE_RESULTS_MAX_CONVS);
+      localStorage.setItem(storageKey, JSON.stringify(existing));
+      return true;
+    } catch (_quotaErr) {
+      try {
+        evictOldArkibInlineResultConvs(convId, Math.max(5, Math.floor(INLINE_RESULTS_MAX_CONVS / 2)));
+        Object.keys(existing.actions).forEach(function (ak) {
+          existing.actions[ak].rawMarkdown = sanitizeArkibMarkdownForCache(existing.actions[ak].rawMarkdown, true);
+        });
+        localStorage.setItem(storageKey, JSON.stringify(existing));
+        return true;
+      } catch (_) {
+        return false;
+      }
+    }
+  }
+
+  function ensureArkibResultsStack(container) {
+    if (!container) return null;
+    var stack = container.querySelector('.arkib-q-results-stack');
+    if (!stack) {
+      stack = document.createElement('div');
+      stack.className = 'arkib-q-results-stack';
+      stack.setAttribute('data-arkib-compare-rendered', '1');
+      stack.style.cssText = 'margin-top:10px;display:flex;flex-direction:column;gap:8px;';
+      container.appendChild(stack);
+    }
+    return stack;
+  }
+
+  function getOrCreateArkibActionPanel(container, actionKey, panelClassName) {
+    var stack = ensureArkibResultsStack(container);
+    if (!stack) return null;
+    var cls = panelClassName || 'arkib-q-action-result';
+    var existing = null;
+    var children = stack.children || [];
+    for (var i = 0; i < children.length; i++) {
+      if (children[i].getAttribute && children[i].getAttribute('data-arkib-action-id') === actionKey) {
+        existing = children[i];
+        break;
+      }
+    }
+    if (existing) return existing;
+    var panel = document.createElement('div');
+    panel.className = cls;
+    panel.setAttribute('data-arkib-action-id', actionKey);
+    panel.setAttribute('data-arkib-compare-rendered', '1');
+    panel.style.cssText = 'padding:10px 12px;border-radius:8px;border:1px solid rgba(148,163,184,0.35);font-size:13px;line-height:1.55;white-space:normal;';
+    stack.appendChild(panel);
+    return panel;
+  }
+
+  function renderArkibCompletedActionPanel(panel, title, elapsedSec, rawMarkdown) {
+    if (!panel) return;
+    var esc = function (s) {
+      return String(s || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    };
+    panel.style.display = 'block';
+    panel.style.borderColor = 'rgba(16, 163, 127, 0.4)';
+    panel.style.background = 'rgba(16, 163, 127, 0.05)';
+    panel.style.color = '';
+    panel.setAttribute('data-arkib-compare-rendered', '1');
+    panel.innerHTML =
+      '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;padding-bottom:6px;border-bottom:1px solid rgba(128,128,128,0.2);">' +
+        '<span style="font-weight:600;font-size:13px;">' + esc(title) + '</span>' +
+        '<span style="font-size:11px;opacity:0.7;">' + esc((Number(elapsedSec) || 1) + 's') + '</span>' +
+      '</div>' +
+      '<div>' + renderArkibInlineMarkdown(rawMarkdown) + '</div>';
+  }
+
+  function rehydrateArkibInlineResultsStack(container, convId, cardKey, panelClassName) {
+    if (!container || !convId || !cardKey) return 0;
+    var entry = loadArkibInlineResultsEntry(convId, cardKey);
+    if (!entry || !entry.actions) return 0;
+    var keys = Array.isArray(entry.order) && entry.order.length
+      ? entry.order.slice()
+      : Object.keys(entry.actions).sort(function (a, b) {
+          return ((entry.actions[a] && entry.actions[a].savedAt) || 0) - ((entry.actions[b] && entry.actions[b].savedAt) || 0);
+        });
+    var count = 0;
+    keys.forEach(function (ak) {
+      var rec = entry.actions[ak];
+      if (!rec || !rec.rawMarkdown) return;
+      var panel = getOrCreateArkibActionPanel(container, rec.actionKey || ak, panelClassName);
+      if (panel) {
+        renderArkibCompletedActionPanel(panel, rec.title || ak, rec.elapsedSec || 1, rec.rawMarkdown);
+        count++;
+      }
+    });
+    return count;
+  }
+
   function ensureArkibConsentPulseStyle() {
     if (!document.getElementById('arkib-consent-pulse-style')) {
       var pStyle = document.createElement('style');
@@ -13561,7 +13832,7 @@
     var allImgs = Array.prototype.slice.call(document.querySelectorAll('main img[src]')).filter(function (im) {
       var s = im.getAttribute('src') || '';
       if (!s || /favicon|avatar|icon|logo|\/public\/profile-photo\/|\/staff\/profile-photo\//i.test(s)) return false;
-      if (im.closest && im.closest('.arkib-q-action-result, .arkib-zerof-action-result, .arkib-guest-consent-result, [data-a2ui-ba-grid="1"], [data-a2ui-signboard-card="1"]')) return false;
+      if (im.closest && im.closest('.arkib-q-results-stack, .arkib-q-action-result, .arkib-zerof-action-result, .arkib-guest-consent-result, [data-a2ui-ba-grid="1"], [data-a2ui-signboard-card="1"]')) return false;
       return true;
     });
     var uploadedImgs = allImgs.filter(function (im) {
@@ -13774,14 +14045,14 @@
 
       ensureArkibConsentPulseStyle();
 
-      var resBox = actionsWrap.querySelector('.arkib-zerof-action-result');
-      if (!resBox) {
-        resBox = document.createElement('div');
-        resBox.className = 'arkib-zerof-action-result';
-        resBox.setAttribute('data-arkib-compare-rendered', '1');
-        resBox.style.cssText = 'margin-top:10px;padding:10px 12px;border-radius:8px;border:1px solid rgba(148,163,184,0.35);font-size:13px;line-height:1.55;white-space:normal;';
-        actionsWrap.appendChild(resBox);
+      var zfActionKey = normalizeArkibActionKey(lbl);
+      var zfCardKey = actionsWrap.getAttribute('data-arkib-card-key') || '';
+      if (!zfCardKey) {
+        var zfMsgWrap = actionsWrap.closest('[data-testid*="message"], .message-render, .agent-turn, article, .group');
+        zfCardKey = computeArkibInlineCardKey(zfMsgWrap, actionsWrap.parentElement, 'zf');
+        actionsWrap.setAttribute('data-arkib-card-key', zfCardKey);
       }
+      var resBox = getOrCreateArkibActionPanel(actionsWrap, zfActionKey, 'arkib-zerof-action-result');
 
       var escHtml = function (s) {
         return String(s || '')
@@ -13884,16 +14155,14 @@
           throw new Error(isEn ? 'Empty analysis response from server.' : 'Jawapan analisis kosong daripada pelayan.');
         }
         var elapsedTotal = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
-        resBox.style.display = 'block';
-        resBox.style.borderColor = 'rgba(16, 163, 127, 0.4)';
-        resBox.style.background = 'rgba(16, 163, 127, 0.05)';
-        resBox.style.color = '';
-        resBox.innerHTML =
-          '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;padding-bottom:6px;border-bottom:1px solid rgba(128,128,128,0.2);">' +
-            '<span style="font-weight:600;font-size:13px;">' + escHtml(lbl) + '</span>' +
-            '<span style="font-size:11px;opacity:0.7;">' + escHtml(elapsedTotal + 's') + '</span>' +
-          '</div>' +
-          '<div>' + renderArkibInlineMarkdown(replyTxt) + '</div>';
+        renderArkibCompletedActionPanel(resBox, lbl, elapsedTotal, replyTxt);
+        saveArkibInlineActionResult(getArkibConvIdFromLocation(), zfCardKey, {
+          actionKey: zfActionKey,
+          title: lbl,
+          elapsedSec: elapsedTotal,
+          rawMarkdown: replyTxt,
+          lang: isEn ? 'en' : 'bm'
+        });
       } catch (err) {
         var isTimeout = !!(err && err.name === 'AbortError');
         var errMsg = isTimeout
@@ -14156,7 +14425,12 @@
           } else if (isZeroFace) {
             savedDynamicLabels = parseZeroFaceActionLabelsFromMarkdown(replyTxt);
             if (savedDynamicLabels.length) {
-              cRes.appendChild(buildZeroFaceActionChips(isEnConsent, savedDynamicLabels));
+              var zfConsentWrap = buildZeroFaceActionChips(isEnConsent, savedDynamicLabels);
+              var zfConsentMsg = wrap && wrap.closest ? wrap.closest('[data-testid*="message"], .message-render, .agent-turn, article, .group') : null;
+              var zfConsentKey = computeArkibInlineCardKey(zfConsentMsg, cRes, 'zf');
+              zfConsentWrap.setAttribute('data-arkib-card-key', zfConsentKey);
+              cRes.appendChild(zfConsentWrap);
+              rehydrateArkibInlineResultsStack(zfConsentWrap, getArkibConvIdFromLocation(), zfConsentKey, 'arkib-zerof-action-result');
             }
           }
         }

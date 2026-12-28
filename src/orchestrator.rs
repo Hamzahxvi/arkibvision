@@ -9115,6 +9115,279 @@ async fn call_layer1_reasoning(base: &Path, user_text: &str) -> String {
     "Sila muat naik imej atau nyatakan tugasan khusus (contoh: baca Jawi, terjemah DBP, pulihara imej, cam wajah, atau semak ketulenan).".into()
 }
 
+fn humanize_quality_grade(raw: &str, is_en: bool) -> &'static str {
+    match raw.to_ascii_uppercase().as_str() {
+        "EXCELLENT" => if is_en { "Excellent" } else { "Cemerlang" },
+        "ARCHIVAL_HIGH" => if is_en { "Archival High" } else { "Tinggi Arkib" },
+        "GOOD" => if is_en { "Good" } else { "Baik" },
+        "FAIR" => if is_en { "Fair" } else { "Sederhana" },
+        "POOR" => if is_en { "Poor" } else { "Lemah" },
+        "LOW_RESOLUTION" => if is_en { "Low Resolution" } else { "Resolusi Rendah" },
+        "HIGH_READABILITY" => if is_en { "Sharp / High Clarity" } else { "Tajam / Kejelasan Tinggi" },
+        "MODERATE_READABILITY" => if is_en { "Moderate Clarity" } else { "Kejelasan Sederhana" },
+        "LOW_READABILITY" => if is_en { "Blurry / Low Clarity" } else { "Kabur / Kejelasan Rendah" },
+        "BALANCED" => if is_en { "Balanced" } else { "Seimbang" },
+        "UNDEREXPOSED_DARK" => if is_en { "Underexposed (Dark)" } else { "Kurang Dedahan (Gelap)" },
+        "OVEREXPOSED_WASHED_OUT" => if is_en { "Overexposed (Washed Out)" } else { "Terlebih Dedahan (Pudar Cerah)" },
+        "LOW_CONTRAST_FLAT" => if is_en { "Low Contrast (Flat)" } else { "Kontras Rendah (Rata)" },
+        _ => if is_en { "Assessed" } else { "Dinilai" },
+    }
+}
+
+fn humanize_damage_severity(raw: &str, is_en: bool) -> &'static str {
+    match raw.to_ascii_lowercase().as_str() {
+        "none" => if is_en { "None" } else { "Tiada" },
+        "light" => if is_en { "Light" } else { "Ringan" },
+        "medium" => if is_en { "Medium" } else { "Sederhana" },
+        "heavy" => if is_en { "Heavy" } else { "Berat" },
+        _ => if is_en { "Unknown" } else { "Tidak diketahui" },
+    }
+}
+
+fn format_conservation_assessment(res: &Value, is_en: bool) -> String {
+    let heading = if is_en {
+        "### Image Quality & Conservation Assessment"
+    } else {
+        "### Penilaian Kualiti & Pemuliharaan Imej"
+    };
+
+    if let Some(status) = res.get("status").and_then(Value::as_str)
+        && matches!(status, "error" | "unresolved")
+    {
+        let reason = res
+            .get("reason")
+            .and_then(Value::as_str)
+            .unwrap_or(if is_en {
+                "Unable to analyze the image."
+            } else {
+                "Tidak dapat menganalisis imej."
+            });
+        return format!("{heading}\n- **Status:** {reason}");
+    }
+
+    let Some(iq) = res.get("image_quality").and_then(Value::as_object) else {
+        let fallback = res.get("summary").and_then(Value::as_str).unwrap_or(if is_en {
+            "Image quality & conservation assessment completed."
+        } else {
+            "Penilaian kualiti & pemuliharaan selesai."
+        });
+        return format!("{heading}\n{fallback}");
+    };
+
+    let mut lines: Vec<String> = vec![heading.to_string()];
+
+    // 1. Overall quality score
+    let overall_score = iq
+        .get("overall_score")
+        .and_then(Value::as_f64)
+        .unwrap_or(0.0);
+    let overall_grade = humanize_quality_grade(
+        iq.get("overall_grade").and_then(Value::as_str).unwrap_or(""),
+        is_en,
+    );
+    if is_en {
+        lines.push(format!(
+            "- **Overall Quality:** {:.0}/100 ({overall_grade})",
+            overall_score
+        ));
+    } else {
+        lines.push(format!(
+            "- **Kualiti Keseluruhan:** {:.0}/100 ({overall_grade})",
+            overall_score
+        ));
+    }
+
+    // 2. Resolution & dimensions
+    if let Some(res_obj) = iq.get("resolution").and_then(Value::as_object) {
+        let w = res_obj.get("width").and_then(Value::as_u64).unwrap_or(0);
+        let h = res_obj.get("height").and_then(Value::as_u64).unwrap_or(0);
+        let mp = res_obj
+            .get("megapixels")
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0);
+        let r_score = res_obj.get("score").and_then(Value::as_f64).unwrap_or(0.0);
+        let r_grade = humanize_quality_grade(
+            res_obj.get("grade").and_then(Value::as_str).unwrap_or(""),
+            is_en,
+        );
+        if is_en {
+            lines.push(format!(
+                "- **Resolution & Dimensions:** {w} × {h} px ({mp:.2} MP) — Score {:.0}/100 ({r_grade})",
+                r_score
+            ));
+        } else {
+            lines.push(format!(
+                "- **Resolusi & Dimensi:** {w} × {h} px ({mp:.2} MP) — Skor {:.0}/100 ({r_grade})",
+                r_score
+            ));
+        }
+    }
+
+    // 3. Sharpness / blur & clarity
+    if let Some(read_obj) = iq.get("readability").and_then(Value::as_object) {
+        let sharp = read_obj
+            .get("sharpness_index")
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0);
+        let dr = read_obj
+            .get("dynamic_range")
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0);
+        let s_score = read_obj.get("score").and_then(Value::as_f64).unwrap_or(0.0);
+        let s_grade = humanize_quality_grade(
+            read_obj.get("grade").and_then(Value::as_str).unwrap_or(""),
+            is_en,
+        );
+        if is_en {
+            lines.push(format!(
+                "- **Sharpness & Blur:** Sharpness index {sharp:.1}, dynamic range {dr:.0} — Score {:.0}/100 ({s_grade})",
+                s_score
+            ));
+        } else {
+            lines.push(format!(
+                "- **Ketajaman & Kekaburan:** Indeks ketajaman {sharp:.1}, julat dinamik {dr:.0} — Skor {:.0}/100 ({s_grade})",
+                s_score
+            ));
+        }
+    }
+
+    // 4. Lighting & exposure
+    if let Some(lit_obj) = iq.get("lighting").and_then(Value::as_object) {
+        let luma = lit_obj
+            .get("mean_luminance")
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0);
+        let contrast = lit_obj
+            .get("contrast_stddev")
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0);
+        let dark_clip = lit_obj
+            .get("dark_clipped_pct")
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0);
+        let bright_clip = lit_obj
+            .get("bright_clipped_pct")
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0);
+        let l_score = lit_obj.get("score").and_then(Value::as_f64).unwrap_or(0.0);
+        let l_cond = humanize_quality_grade(
+            lit_obj
+                .get("condition")
+                .and_then(Value::as_str)
+                .unwrap_or(""),
+            is_en,
+        );
+        if is_en {
+            lines.push(format!(
+                "- **Lighting & Exposure:** {l_cond} — Mean luminance {luma:.1}, contrast σ {contrast:.1}, shadow/highlight clipping {dark_clip:.1}% / {bright_clip:.1}% — Score {:.0}/100",
+                l_score
+            ));
+        } else {
+            lines.push(format!(
+                "- **Pencahayaan & Pendedahan:** {l_cond} — Kecerahan purata {luma:.1}, kontras σ {contrast:.1}, keratan gelap/cerah {dark_clip:.1}% / {bright_clip:.1}% — Skor {:.0}/100",
+                l_score
+            ));
+        }
+    }
+
+    // 5. Noise / damage assessment
+    if let Some(dmg) = res.get("damage_assessment").and_then(Value::as_object) {
+        let sev = humanize_damage_severity(
+            dmg.get("overall_severity")
+                .and_then(Value::as_str)
+                .unwrap_or("none"),
+            is_en,
+        );
+        let faded = humanize_damage_severity(
+            dmg.get("faded")
+                .and_then(|v| v.get("level"))
+                .and_then(Value::as_str)
+                .unwrap_or("none"),
+            is_en,
+        );
+        let aging = humanize_damage_severity(
+            dmg.get("aging")
+                .and_then(|v| v.get("level"))
+                .and_then(Value::as_str)
+                .unwrap_or("none"),
+            is_en,
+        );
+        let mold = humanize_damage_severity(
+            dmg.get("mold")
+                .and_then(|v| v.get("level"))
+                .and_then(Value::as_str)
+                .unwrap_or("none"),
+            is_en,
+        );
+        let tear = humanize_damage_severity(
+            dmg.get("tear")
+                .and_then(|v| v.get("level"))
+                .and_then(Value::as_str)
+                .unwrap_or("none"),
+            is_en,
+        );
+        if is_en {
+            lines.push(format!(
+                "- **Damage & Aging Assessment:** Overall: {sev} (Fading: {faded}, Aging/Yellowing: {aging}, Mold/Spotting: {mold}, Tears/Noise: {tear})"
+            ));
+        } else {
+            lines.push(format!(
+                "- **Penilaian Kerosakan & Penuaan:** Keseluruhan: {sev} (Pudar: {faded}, Penuaan/Kekuningan: {aging}, Kulat/Bintik: {mold}, Koyak/Hingar: {tear})"
+            ));
+        }
+    }
+
+    // 6. Conservation recommendation
+    if let Some(sugs) = res
+        .get("conservation_healing_suggestions")
+        .and_then(Value::as_array)
+        && !sugs.is_empty()
+    {
+        lines.push(if is_en {
+            "- **Conservation Recommendation:**".to_string()
+        } else {
+            "- **Cadangan Pemuliharaan:**".to_string()
+        });
+        for sug in sugs.iter().take(3) {
+            let treatment = sug
+                .get("treatment")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim();
+            let first_action = sug
+                .get("actions")
+                .and_then(Value::as_array)
+                .and_then(|a| a.first())
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim();
+            if !treatment.is_empty() && !first_action.is_empty() {
+                lines.push(format!("  - **{treatment}:** {first_action}"));
+            } else if !treatment.is_empty() {
+                lines.push(format!("  - **{treatment}**"));
+            }
+        }
+    }
+
+    if let Some(enh_rec) = res.get("enhancement_recommended").and_then(Value::as_bool) {
+        if enh_rec {
+            lines.push(if is_en {
+                "- **Next Action:** Enhancement recommended — run **Restore & Enhance Photograph** to improve clarity and tonal balance.".to_string()
+            } else {
+                "- **Tindakan Disyorkan:** Pemulihan digalakkan — jalankan **Pulihara & Tingkatkan Kualiti Foto** untuk meningkatkan kejelasan dan keseimbangan tona.".to_string()
+            });
+        } else {
+            lines.push(if is_en {
+                "- **Next Action:** Digital quality is already solid; no urgent restoration is required.".to_string()
+            } else {
+                "- **Tindakan Disyorkan:** Kualiti digital sudah baik; tiada pemulihan segera diperlukan.".to_string()
+            });
+        }
+    }
+
+    lines.join("\n")
+}
+
 /// Execute an ordered `ExecutionPlan` across specialist agents using the typed `AgentMessage` bus,
 /// with verifiable Runtime Adaptation, Self-Reflection logging, and Safety Gate enforcement.
 pub async fn execute_plan(
@@ -9168,9 +9441,24 @@ pub async fn execute_plan(
         match step.agent.as_str() {
             "image_restoration" => {
                 if step.action == "assess_conservation" {
+                    let (prompt_only, _) = split_prompt_and_attached_doc(&current_text);
+                    let is_en = prefers_english_for_image_prompt(&prompt_only);
+                    if current_image.trim().is_empty()
+                        && let Some(last_img) = resolve_latest_chat_upload_image()
+                    {
+                        current_image = last_img;
+                    }
                     trace_push(
-                        "Assessing document quality",
-                        "Checking blur, aging, illumination & damage signals",
+                        if is_en {
+                            "Assessing image quality"
+                        } else {
+                            "Menilai kualiti imej"
+                        },
+                        if is_en {
+                            "Inspecting resolution, sharpness/blur, lighting & conservation signals"
+                        } else {
+                            "Menyemak resolusi, ketajaman/kabur, pencahayaan & isyarat pemuliharaan"
+                        },
                         "tool",
                     );
                     let res = call_tool(
@@ -9179,11 +9467,24 @@ pub async fn execute_plan(
                         json!({ "image_path": current_image }),
                     )
                     .await;
-                    let summary = res
-                        .get("summary")
-                        .and_then(Value::as_str)
-                        .unwrap_or("Penilaian kualiti & pemuliharaan selesai.");
-                    sections.push(format!("### Penilaian Kualiti Imej\n{summary}"));
+                    let overall_s = res
+                        .pointer("/image_quality/overall_score")
+                        .and_then(Value::as_f64);
+                    trace_update_last(
+                        if is_en {
+                            "Image quality assessed"
+                        } else {
+                            "Penilaian kualiti imej selesai"
+                        },
+                        match overall_s {
+                            Some(sc) if is_en => format!("Overall quality score: {sc:.0}/100"),
+                            Some(sc) => format!("Skor kualiti keseluruhan: {sc:.0}/100"),
+                            None if is_en => "Conservation metrics computed".to_string(),
+                            None => "Metrik pemuliharaan dikira".to_string(),
+                        },
+                        "done",
+                    );
+                    sections.push(format_conservation_assessment(&res, is_en));
                     bus_msg.payload = res;
                 } else {
                     let mode = step
@@ -11738,10 +12039,57 @@ pub fn is_guest_explicit_visual_description_prompt(prompt: &str) -> bool {
         || low.contains("setting of this")
 }
 
+/// Returns true when a Guest Mode prompt with an attached image explicitly asks for
+/// non-biometric authenticity/forensics or image-quality/conservation analysis,
+/// and does NOT ask to identify a person or face.
+pub fn is_guest_non_biometric_analysis_prompt(prompt: &str) -> bool {
+    let low = prompt.trim().to_ascii_lowercase();
+    if low.is_empty() {
+        return false;
+    }
+    if is_guest_prohibited_identity_or_describe_prompt(&low)
+        || low.contains("who is")
+        || low.contains("siapa")
+        || low.contains("identify")
+        || low.contains("face")
+        || low.contains("tokoh")
+        || low.contains("wajah")
+    {
+        return false;
+    }
+    let wants_forensics = low.contains("authenticity")
+        || low.contains("tamper")
+        || low.contains("ai signs")
+        || low.contains("ai-generation")
+        || low.contains("ai-generated")
+        || low.contains("forensic")
+        || low.contains("metadata")
+        || low.contains("ketulenan")
+        || low.contains("tanda ai")
+        || low.contains("suntingan ai")
+        || low.contains("forensik");
+    let wants_quality = low.contains("assess image quality")
+        || low.contains("image quality")
+        || low.contains("document quality")
+        || low.contains("resolution")
+        || low.contains("blur")
+        || low.contains("clarity")
+        || low.contains("damage")
+        || low.contains("conservation")
+        || low.contains("fading")
+        || low.contains("nilai kualiti")
+        || low.contains("kualiti imej")
+        || low.contains("kualiti dokumen")
+        || low.contains("tahap kejelasan")
+        || low.contains("kerosakan")
+        || low.contains("pemuliharaan");
+    wants_forensics || wants_quality
+}
+
 /// Returns true if a Guest Mode turn should pass through the Guest face governance/consent gate.
-/// Non-face document restoration, Jawi HTR, OCR, translation, forensics, explicit visual-description
-/// prompts (e.g. "Describe this", "Generate archival tags", "What building is this"), and attached
-/// PDFs/spreadsheets bypass the Guest face consent gate cleanly.
+/// Non-face document restoration, Jawi HTR, OCR, translation, forensics, image quality/conservation,
+/// explicit visual-description prompts (e.g. "Describe this", "Generate archival tags", "What building
+/// is this"), and attached PDFs/spreadsheets bypass the Guest face consent gate cleanly.
 pub fn guest_turn_requires_face_gate(user_text: &str, has_img: bool, sticky: bool) -> bool {
     let (prompt_only, attached_doc) = split_prompt_and_attached_doc(user_text);
     if is_guest_prohibited_identity_or_describe_prompt(&prompt_only) {
@@ -11777,7 +12125,9 @@ pub fn guest_turn_requires_face_gate(user_text: &str, has_img: bool, sticky: boo
         || low_p.contains("ringkas")
         || low_p.contains("summarize")
         || low_p.contains("baca ");
-    !(wants_doc_or_non_face_tool || is_guest_explicit_visual_description_prompt(&prompt_only))
+    !(wants_doc_or_non_face_tool
+        || is_guest_non_biometric_analysis_prompt(&prompt_only)
+        || is_guest_explicit_visual_description_prompt(&prompt_only))
 }
 
 /// Returns `true` when `prompt` is a follow-up referring to a previously uploaded image
@@ -13991,6 +14341,153 @@ mod tests {
         // 3. Prohibited person-description prompts remain strictly gated
         assert!(guest_turn_requires_face_gate("Describe this person", true, false));
         assert!(guest_turn_requires_face_gate("Describe this face", true, false));
+    }
+
+    #[test]
+    fn test_guest_authenticity_and_quality_bypass_face_consent_while_who_is_this_gates() {
+        let authenticity_prompt =
+            "Analyze authenticity, metadata, tampering, or AI-generation signs";
+        let quality_prompt =
+            "Assess image quality: inspect resolution, lighting, blur, and image clarity";
+
+        // 1. Authenticity/forensics prompt bypasses Guest face gate and routes to media_forensics
+        assert!(
+            !guest_turn_requires_face_gate(authenticity_prompt, true, false),
+            "Authenticity prompt must bypass Guest face-consent gate"
+        );
+        let auth_plan = plan_deterministic(authenticity_prompt, true);
+        assert!(
+            auth_plan
+                .steps
+                .iter()
+                .any(|s| s.agent == "media_forensics" && s.action == "detect_authenticity"),
+            "Expected media_forensics/detect_authenticity for authenticity prompt, got {:?}",
+            auth_plan.steps
+        );
+
+        // 2. Image quality prompt bypasses Guest face gate and routes to image_restoration/assess_conservation
+        assert!(
+            !guest_turn_requires_face_gate(quality_prompt, true, false),
+            "Image quality prompt must bypass Guest face-consent gate"
+        );
+        let quality_plan = plan_deterministic(quality_prompt, true);
+        assert!(
+            quality_plan
+                .steps
+                .iter()
+                .any(|s| s.agent == "image_restoration" && s.action == "assess_conservation"),
+            "Expected image_restoration/assess_conservation for quality prompt, got {:?}",
+            quality_plan.steps
+        );
+
+        // 3. BM equivalents also bypass the Guest face-consent gate
+        for bm_prompt in [
+            "Semak ketulenan dan tanda AI pada gambar ini",
+            "Nilai kualiti imej dan tahap kejelasan gambar ini",
+        ] {
+            assert!(
+                !guest_turn_requires_face_gate(bm_prompt, true, false),
+                "BM non-biometric prompt '{bm_prompt}' must bypass Guest face-consent gate"
+            );
+        }
+
+        // 4. Biometric / identity / bare image prompts remain strictly gated
+        for gated_prompt in [
+            "Who is this",
+            "Siapakah tokoh dalam foto ini?",
+            "Check authenticity and identify this face",
+            "",
+        ] {
+            assert!(
+                guest_turn_requires_face_gate(gated_prompt, true, false),
+                "Prompt '{gated_prompt}' must still trigger Guest face-consent gate"
+            );
+        }
+        assert_eq!(
+            evaluate_guest_face_pre_consent_status("Who is this", true, false, false, false),
+            Some(GuestFaceStatus::ConsentRequired)
+        );
+    }
+
+    #[test]
+    fn test_assess_conservation_formats_metrics_en_and_bm() {
+        let sample_payload = json!({
+            "file": "sample_photo.jpg",
+            "image_quality": {
+                "overall_score": 76.0,
+                "overall_grade": "GOOD",
+                "resolution": {
+                    "width": 1600,
+                    "height": 1200,
+                    "megapixels": 1.92,
+                    "score": 98.0,
+                    "grade": "ARCHIVAL_HIGH"
+                },
+                "lighting": {
+                    "mean_luminance": 128.5,
+                    "contrast_stddev": 46.2,
+                    "dark_clipped_pct": 1.4,
+                    "bright_clipped_pct": 0.3,
+                    "score": 88.0,
+                    "condition": "BALANCED"
+                },
+                "readability": {
+                    "sharpness_index": 21.4,
+                    "dynamic_range": 172.0,
+                    "score": 72.0,
+                    "grade": "MODERATE_READABILITY"
+                }
+            },
+            "damage_assessment": {
+                "overall_severity": "light",
+                "faded": { "level": "light", "score": 0.31 },
+                "aging": { "level": "none", "score": 0.12 },
+                "mold": { "level": "none", "score": 0.04 },
+                "tear": { "level": "none", "score": 0.05 }
+            },
+            "conservation_healing_suggestions": [
+                {
+                    "issue": "faded",
+                    "severity": "light",
+                    "treatment": "UV Protection, High-DPI Master Scan & Digital Contrast Recovery",
+                    "actions": [
+                        "Eliminate UV/daylight exposure; store in opaque archival boxes."
+                    ]
+                }
+            ],
+            "enhancement_recommended": true
+        });
+
+        let en_prompt =
+            "Assess image quality: inspect resolution, lighting, blur, and image clarity";
+        assert!(
+            prefers_english_for_image_prompt(en_prompt),
+            "English quality prompt must select English output"
+        );
+        let en_out = format_conservation_assessment(&sample_payload, true);
+        assert!(en_out.contains("### Image Quality & Conservation Assessment"), "{en_out}");
+        assert!(en_out.contains("76/100 (Good)"), "{en_out}");
+        assert!(en_out.contains("1600 × 1200 px (1.92 MP)"), "{en_out}");
+        assert!(en_out.contains("Sharpness index 21.4"), "{en_out}");
+        assert!(en_out.contains("Balanced"), "{en_out}");
+        assert!(en_out.contains("Damage & Aging Assessment"), "{en_out}");
+        assert!(en_out.contains("Conservation Recommendation"), "{en_out}");
+        assert!(
+            !en_out.contains("Penilaian kualiti & pemuliharaan selesai"),
+            "Must not emit sparse BM fallback on English prompt: {en_out}"
+        );
+
+        let bm_prompt = "Nilai kualiti resolusi, pencahayaan, dan kejelasan gambar ini.";
+        assert!(
+            !prefers_english_for_image_prompt(bm_prompt),
+            "BM quality prompt must select Bahasa Malaysia output"
+        );
+        let bm_out = format_conservation_assessment(&sample_payload, false);
+        assert!(bm_out.contains("### Penilaian Kualiti & Pemuliharaan Imej"), "{bm_out}");
+        assert!(bm_out.contains("1600 × 1200 px (1.92 MP)"), "{bm_out}");
+        assert!(bm_out.contains("Indeks ketajaman 21.4"), "{bm_out}");
+        assert!(bm_out.contains("Seimbang"), "{bm_out}");
+        assert!(bm_out.contains("Cadangan Pemuliharaan"), "{bm_out}");
     }
 
     #[test]
