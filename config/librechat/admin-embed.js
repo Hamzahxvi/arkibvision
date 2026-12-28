@@ -11951,11 +11951,13 @@
       var hasPositiveFaceTrace = /\b([1-9]\d*\s*(?:face\(s\)|faces?|wajah)\s*(?:detected|dikesan)|(?:faces_detected|detected_faces)\s*[:=]\s*[1-9]\d*)\b/i.test(turnFullText);
       var txtNoNegatedHuman = txtNoUnknownTag
         .replace(/\bmuka\s+surat\b/gi, '')
+        .replace(/\b(clock|watch|dial|building|rock|cliff|mountain|coin|north|south|east|west|front|back|outer|inner|flat)\s+faces?\b/gi, '')
         .replace(/\b(?:no|without|tiada|bukan|tanpa)\s+(?:visible\s+|human\s+|clear\s+|detected\s+|any\s+|sebarang\s+|seorang\s+)?(?:person|people|man|woman|men|women|boy|girl|child|human|humans|face|faces|portrait|potret|figure|figures|group|individu|orang|lelaki|wanita|kanak-kanak|wajah|tokoh)\b/gi, '');
       var hasHumanTextCue = /\b(person|people|man|woman|men|women|boy|girl|child|human|face|faces|selfie|group(?:\s+photo)?|portrait|figure|figures|tokoh|potret|individu|orang|lelaki|wanita|kanak-kanak|wajah|Padanan Wajah Berdaftar)\b/i.test(txtNoNegatedHuman);
+      var hasExplicitPersonCue = /\b(person|people|man|woman|men|women|boy|girl|child|portrait|selfie|group|tokoh|potret|individu|orang|lelaki|wanita)\b/i.test(txtNoNegatedHuman);
       var isAnimal = /\b(cat|kitten|dog|puppy|bird|animal|pet|kucing|anjing|haiwan)\b/i.test(txtNoUnknownTag);
       var isObjectScene = /\b(car|motorcycle|building|house|street|landscape|scenery|architecture|tree|flower|food|object|toy|kereta|motosikal|bangunan|jalan|landskap|pemandangan|seni bina|senibina|objek)\b/i.test(txtNoUnknownTag);
-      var hasPositiveHumanEvidence = !noFacesDetected && !isAnimal && (hasPositiveFaceTrace || hasHumanTextCue);
+      var hasPositiveHumanEvidence = !noFacesDetected && !isAnimal && (hasPositiveFaceTrace || (hasHumanTextCue && (!isObjectScene || hasExplicitPersonCue)));
       var isHuman = hasPositiveHumanEvidence && !hasOcrText;
       var hasHumanOrObj = isHuman || isAnimal || isObjectScene || (!hasOcrText && /\b(photo|foto|image|gambar|blurry|kabur)\b/i.test(txtNoUnknownTag));
       if (!isForensicReply && (isWelcomeCard || isProfileDisambig || isDisclosedPublicArchiveCard || isStaffProfileCard || isSceneSignEnhanced || isGeneralEnhanced || hasOcrText || hasHumanOrObj)) {
