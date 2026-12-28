@@ -11948,9 +11948,15 @@
       var txtNoUnknownTag = txt.replace(/\[Unknown word[^\]]*\]/gi, '');
       var turnFullText = ((msgWrap && msgWrap.textContent) || '') + '\n' + txt;
       var noFacesDetected = /\b(no faces? detected|0 face\(s\) detected|0 faces detected|tiada wajah dikesan|0 wajah dikesan|no human face detected|tiada wajah manusia dikesan)\b/i.test(turnFullText);
+      var hasPositiveFaceTrace = /\b([1-9]\d*\s*(?:face\(s\)|faces?|wajah)\s*(?:detected|dikesan)|(?:faces_detected|detected_faces)\s*[:=]\s*[1-9]\d*)\b/i.test(turnFullText);
+      var txtNoNegatedHuman = txtNoUnknownTag
+        .replace(/\bmuka\s+surat\b/gi, '')
+        .replace(/\b(?:no|without|tiada|bukan|tanpa)\s+(?:visible\s+|human\s+|clear\s+|detected\s+|any\s+|sebarang\s+|seorang\s+)?(?:person|people|man|woman|men|women|boy|girl|child|human|humans|face|faces|portrait|potret|figure|figures|group|individu|orang|lelaki|wanita|kanak-kanak|wajah|tokoh)\b/gi, '');
+      var hasHumanTextCue = /\b(person|people|man|woman|men|women|boy|girl|child|human|face|faces|selfie|group(?:\s+photo)?|portrait|figure|figures|tokoh|potret|individu|orang|lelaki|wanita|kanak-kanak|wajah|Padanan Wajah Berdaftar)\b/i.test(txtNoNegatedHuman);
       var isAnimal = /\b(cat|kitten|dog|puppy|bird|animal|pet|kucing|anjing|haiwan)\b/i.test(txtNoUnknownTag);
-      var isObjectScene = /\b(car|motorcycle|building|house|tree|flower|food|object|toy|kereta|motosikal|bangunan|objek)\b/i.test(txtNoUnknownTag);
-      var isHuman = !noFacesDetected && /\b(person|people|man|woman|boy|girl|child|human|face|faces|selfie|group photo|portrait|potret|individu|orang|lelaki|wanita|kanak-kanak|wajah|muka|Padanan Wajah Berdaftar)\b/i.test(txtNoUnknownTag) && !isAnimal && !hasOcrText;
+      var isObjectScene = /\b(car|motorcycle|building|house|street|landscape|scenery|architecture|tree|flower|food|object|toy|kereta|motosikal|bangunan|jalan|landskap|pemandangan|seni bina|senibina|objek)\b/i.test(txtNoUnknownTag);
+      var hasPositiveHumanEvidence = !noFacesDetected && !isAnimal && (hasPositiveFaceTrace || hasHumanTextCue);
+      var isHuman = hasPositiveHumanEvidence && !hasOcrText;
       var hasHumanOrObj = isHuman || isAnimal || isObjectScene || (!hasOcrText && /\b(photo|foto|image|gambar|blurry|kabur)\b/i.test(txtNoUnknownTag));
       if (!isForensicReply && (isWelcomeCard || isProfileDisambig || isDisclosedPublicArchiveCard || isStaffProfileCard || isSceneSignEnhanced || isGeneralEnhanced || hasOcrText || hasHumanOrObj)) {
         var qChoices = [];
@@ -12075,14 +12081,14 @@
           if (qIsEn) {
             qChoices = [
               { key: '1', label: 'Read Signboard Text (Jawi & Rumi DBP)', sub: 'Extract and verify Jawi and Rumi DBP text from the signboard', prompt: 'Read and transcribe all Jawi and Rumi text on the signboard in this image using DBP spelling.' },
-              { key: '2', label: noFacesDetected ? 'Restore & Enhance Photograph' : 'Identify Person / Object in Image', sub: noFacesDetected ? 'Sharpen and improve photo clarity with before & after comparison' : 'Identify people or objects from the archive directory', prompt: noFacesDetected ? 'Restore and enhance the last uploaded photograph, and show before & after comparison.' : 'Identify the people or objects visible in this image.' },
+              { key: '2', label: (!hasPositiveHumanEvidence || noFacesDetected) ? 'Restore & Enhance Photograph' : 'Identify Person / Object in Image', sub: (!hasPositiveHumanEvidence || noFacesDetected) ? 'Sharpen and improve photo clarity with before & after comparison' : 'Identify people or objects from the archive directory', prompt: (!hasPositiveHumanEvidence || noFacesDetected) ? 'Restore and enhance the last uploaded photograph, and show before & after comparison.' : 'Identify the people or objects visible in this image.' },
               { key: '3', label: 'Check Authenticity & AI Signs', sub: 'Analyze authenticity, metadata, tampering, or AI-generation signs', prompt: 'Check the authenticity of this image and analyze any signs of editing or AI generation.' },
               { key: '4', label: 'Assess Image Quality', sub: 'Inspect resolution, lighting, blur, and image clarity', prompt: 'Assess the resolution, lighting, blur, and overall quality of this image.' }
             ];
           } else {
             qChoices = [
               { key: '1', label: 'Baca Teks Papan Tanda (Jawi & Rumi DBP)', sub: 'Ekstrak dan sahkan tulisan Jawi serta Rumi DBP daripada papan tanda', prompt: 'Baca dan transkripsikan semua tulisan Jawi dan Rumi pada papan tanda dalam gambar ini mengikut ejaan DBP.' },
-              { key: '2', label: noFacesDetected ? 'Pulihara & Tingkatkan Kualiti Foto' : 'Cam Individu / Objek dalam Gambar', sub: noFacesDetected ? 'Tajamkan dan tingkatkan kejelasan foto serta bandingkan sebelum & selepas' : 'Kenal pasti individu atau objek daripada direktori arkib', prompt: noFacesDetected ? 'Pulihkan dan tingkatkan kualiti foto yang dimuat naik serta paparkan perbandingan sebelum dan selepas.' : 'Kenal pasti individu atau objek yang kelihatan dalam gambar ini.' },
+              { key: '2', label: (!hasPositiveHumanEvidence || noFacesDetected) ? 'Pulihara & Tingkatkan Kualiti Foto' : 'Cam Individu / Objek dalam Gambar', sub: (!hasPositiveHumanEvidence || noFacesDetected) ? 'Tajamkan dan tingkatkan kejelasan foto serta bandingkan sebelum & selepas' : 'Kenal pasti individu atau objek daripada direktori arkib', prompt: (!hasPositiveHumanEvidence || noFacesDetected) ? 'Pulihkan dan tingkatkan kualiti foto yang dimuat naik serta paparkan perbandingan sebelum dan selepas.' : 'Kenal pasti individu atau objek yang kelihatan dalam gambar ini.' },
               { key: '3', label: 'Semak Ketulenan & Tanda AI', sub: 'Analisis ketulenan gambar, metadata, atau tanda janaan AI', prompt: 'Semak ketulenan gambar ini dan analisis sebarang tanda suntingan atau AI.' },
               { key: '4', label: 'Nilai Kualiti Imej', sub: 'Semak resolusi, pencahayaan, dan tahap kejelasan foto', prompt: 'Nilai kualiti resolusi, pencahayaan, dan kejelasan gambar ini.' }
             ];
@@ -12115,7 +12121,7 @@
           }
         } else if (hasOcrText && hasHumanOrObj) {
           qIsEn = detectConvIsEn();
-          if (noFacesDetected) {
+          if (noFacesDetected || !hasPositiveHumanEvidence) {
             qChoices = qIsEn ? [
               { key: '1', label: 'Restore & Enhance Photograph', sub: 'Improve image clarity and compare before & after', prompt: 'Restore and enhance the last uploaded photograph, and show before & after comparison.' },
               { key: '2', label: 'Check Authenticity & AI Signs', sub: 'Detect any manipulation, editing, or AI generation', prompt: 'Check the authenticity of this image and analyze any signs of editing or AI generation.' },
